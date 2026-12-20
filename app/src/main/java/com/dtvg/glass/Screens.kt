@@ -351,6 +351,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     val playerBackdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
         backgroundColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
     )
+    Box(Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier.fillMaxSize().background(Color.Black).miuixLayerBackdrop(playerBackdrop),
     ) {
@@ -377,7 +378,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 PlayerFab(
                     miuixOr(if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, miuixSym(if (muted) "volume_off" else "volume_up")),
                     if (muted) "取消静音" else "静音",
-                    tint = if (muted) Color(0xFFFFD60A) else Color.White,
+                    tint = if (muted) Color(0xFFFF2D55) else Color.White,
                 ) {
                     pokeControls()
                     muted = !muted
@@ -557,19 +558,33 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                         .background(cx.surfaceContainer.copy(alpha = 0.86f)),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         RemoteImage(s.avatar, s.key, s.name, Modifier.size(32.dp).clip(CircleShape))
                         Column {
                             top.yukonga.miuix.kmp.basic.Text(s.name, color = hostText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            top.yukonga.miuix.kmp.basic.Text(if (s.isLive) "直播中 · ${s.viewer}" else "未开播", color = hostSub, fontSize = 11.sp)
+                            top.yukonga.miuix.kmp.basic.Text(if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播", color = hostSub, fontSize = 11.sp)
                         }
                     }
                 }
             }
-            top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = { state.toggleFollow(s) }) {
-                Icon(miuixSym(if (state.isFollowed(s)) "fav_fill" else "fav"), contentDescription = "关注", tint = if (state.isFollowed(s)) Color(0xFFFFD60A) else Color.White, modifier = Modifier.size(22.dp))
+            val followedNow = state.isFollowed(s)
+            val heartScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            var heartNonce by remember { mutableStateOf(0) }
+            LaunchedEffect(heartNonce) {
+                if (heartNonce > 0) {
+                    heartScale.snapTo(0.6f)
+                    heartScale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f))
+                }
+            }
+            top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = { heartNonce += 1; state.toggleFollow(s) }) {
+                Icon(
+                    miuixSym(if (followedNow) "fav_fill" else "fav"),
+                    contentDescription = "关注",
+                    tint = if (followedNow) Color(0xFFFF2D55) else Color.White,
+                    modifier = Modifier.size(22.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
+                )
             }
         }
         // title pills
@@ -631,6 +646,8 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 PText(hud ?: "", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
             }
         }
+    }
+    }
         if (showSheet && !inPip) {
             top.yukonga.miuix.kmp.glass.GlassBottomSheet(
                 show = true,
@@ -650,19 +667,21 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             }
         }
     }
-    }
 }
 
 @Composable
 fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.White, onClick: () -> Unit) {
-    top.yukonga.miuix.kmp.basic.Surface(
-        modifier = Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onClick),
-        shape = CircleShape,
-        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surfaceContainer,
-    ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Icon(icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-        }
+    // icon swaps (mute/unmute, play/pause) pop with a spring instead of hard-cutting
+    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+    LaunchedEffect(icon) {
+        pop.snapTo(0.7f)
+        pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 600f))
+    }
+    top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onClick) {
+        Icon(
+            icon, contentDescription = label, tint = tint,
+            modifier = Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+        )
     }
 }
 

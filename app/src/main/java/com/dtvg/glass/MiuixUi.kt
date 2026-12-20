@@ -22,6 +22,10 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -313,7 +317,7 @@ fun MiuixApp(state: AppState) {
                     MiuixDock(
                         state = state,
                         tabs = tabs,
-                        selected = if (state.screen in tabScreens) pagerState.currentPage else dockIndex,
+                        selected = if (state.screen in tabScreens) pagerState.targetPage else dockIndex,
                         onNavigate = onNavigate,
                         onAllPlatforms = { showPlatforms = true },
                         pageBackdrop = pageBackdrop,
@@ -390,7 +394,7 @@ fun MiuixApp(state: AppState) {
                             backdrop = backdrop,
                             title = "${group.name} · 全部分类",
                         ) {
-                            LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 16.dp)) {
                                 itemsIndexed(group.cates) { idx, c ->
                                     val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                                     BasicComponent(
@@ -449,27 +453,27 @@ fun MiuixApp(state: AppState) {
                     }
                 }
                 if (showPlatforms) MiuixPlatformsSheet(state, backdrop) { showPlatforms = false }
+            if (state.showBiliLoginSheet) {
+                BilibiliWebLoginSheet(
+                    state = state,
+                    backdrop = backdrop,
+                    onDismissRequest = { state.showBiliLoginSheet = false },
+                    onLoggedIn = {
+                        state.biliLoginNonce += 1
+                        state.showBiliLoginSheet = false
+                    },
+                    onCookieCaptured = { cookie ->
+                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                            state.api.saveBilibiliCookie(cookie)
+                            state.biliLoginNonce += 1
+                        }
+                    },
+                )
+            }
             }
         }
         }
         }
-    }
-    if (state.showBiliLoginSheet) {
-        BilibiliWebLoginSheet(
-            state = state,
-            backdrop = backdrop,
-            onDismissRequest = { state.showBiliLoginSheet = false },
-            onLoggedIn = {
-                state.biliLoginNonce += 1
-                state.showBiliLoginSheet = false
-            },
-            onCookieCaptured = { cookie ->
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    state.api.saveBilibiliCookie(cookie)
-                    state.biliLoginNonce += 1
-                }
-            },
-        )
     }
         }
 }
@@ -535,16 +539,6 @@ private fun MiuixTopBar(
                     )
                 }
             }
-            if (state.screen == Screen.HOME) {
-                GlassIconButton(onClick = onAllPlatforms) {
-                    Icon(
-                        imageVector = allPlatformsSymbolIcon(),
-                        contentDescription = "全部平台",
-                        tint = miuixColors().onBackground,
-                        modifier = Modifier.size(22.dp),
-                    )
-                }
-            }
         },
     )
 }
@@ -565,6 +559,7 @@ private fun MiuixDock(
             FloatingDock(
                 backdrop = kyantBackdrop,
                 state = state,
+                selectedIndex = selected,
                 onNavigate = onNavigate,
                 onAllPlatforms = onAllPlatforms,
             )
@@ -606,7 +601,10 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
         backdrop = backdrop,
         title = "全部平台",
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        ) {
             TextField(
                 value = filter,
                 onValueChange = { filter = it },
@@ -672,7 +670,7 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
                     top.yukonga.miuix.kmp.basic.Badge()
                 }
                 if (s.viewer.isNotBlank() && s.viewer != "—") {
-                    Text(s.viewer, color = c.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(formatViewerText(s.viewer), color = c.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
             Column(
@@ -682,6 +680,7 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
             ) {
                 Text(s.title, color = c.onBackground, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteImage(s.avatar, s.key, s.name, Modifier.size(18.dp).clip(CircleShape))
                     Text(s.name, color = c.onSurfaceVariantSummary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (showPlatform) {
                         Text(s.platform.title, color = c.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -715,29 +714,28 @@ fun MiuixListRow(
         ) {
             Box(Modifier.size(width = 110.dp, height = 68.dp).clip(RoundedCornerShape(12.dp))) {
                 RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
-                if (s.isLive) {
-                    top.yukonga.miuix.kmp.basic.Badge(modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (s.isLive) top.yukonga.miuix.kmp.basic.Badge()
+                    if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
+                        Text(formatViewerText(s.viewer), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(s.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${s.name} · ${if (s.isLive) s.viewer else "未开播"} · ${s.platform.title}",
+                    if (s.isLive) "${s.name} · ${s.platform.title}" else "${s.name} · 未开播 · ${s.platform.title}",
                     fontSize = 13.sp,
                     color = c.onSurfaceVariantSummary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector(),
-                contentDescription = if (followed) "取消关注" else "关注",
-                tint = if (followed) c.primary else c.onSurfaceVariantSummary,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleFollow),
-            )
+            FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
     }
 }
@@ -1135,6 +1133,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
 
 @Composable
 fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
+    var confirmClearRecent by remember { mutableStateOf(false) }
     val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
     val items = all.filter { state.recentFilter == null || it.platform == state.recentFilter }
     if (all.isEmpty()) {
@@ -1171,15 +1170,12 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             )
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("最近播放 · ${items.size} 条", fontSize = 13.sp, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.weight(1f))
-                TextButton(text = if (state.recentFilter == null) "清空" else "清空${state.recentFilter?.title ?: ""}", onClick = {
-                    if (state.recentFilter == null) {
-                        state.recent.clear()
-                    } else {
-                        state.recent.removeAll { key -> state.rooms.firstOrNull { it.key == key }?.platform == state.recentFilter }
-                    }
-                })
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SmallTitle("最近播放 · ${items.size} 条") }
+                TextButton(
+                    text = if (state.recentFilter == null) "清空" else "清空${state.recentFilter?.title ?: ""}",
+                    onClick = { confirmClearRecent = true },
+                )
             }
         }
         items(items, key = { it.key }) { s ->
@@ -1190,6 +1186,35 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 onToggleFollow = { state.toggleFollow(s) },
                 onDelete = { state.removeRecent(s) },
             )
+        }
+    }
+    if (confirmClearRecent) {
+        MiuixGlassDialog(
+            backdrop = null,
+            show = true,
+            title = "清空最近播放",
+            summary = if (state.recentFilter == null) "将清空全部最近播放记录，关注和设置不受影响。" else "将清空${state.recentFilter?.title ?: ""}的最近播放记录。",
+            onDismissRequest = { confirmClearRecent = false },
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { confirmClearRecent = false },
+                ) { Text("取消", fontSize = 16.sp, color = miuixColors().onSurface) }
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        if (state.recentFilter == null) {
+                            state.recent.clear()
+                        } else {
+                            state.recent.removeAll { key -> state.rooms.firstOrNull { it.key == key }?.platform == state.recentFilter }
+                        }
+                        state.persist()
+                        confirmClearRecent = false
+                    },
+                    role = GlassDialogButtonRole.Primary,
+                ) { Text("清空", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = miuixColors().onPrimary) }
+            }
         }
     }
 }
@@ -1271,7 +1296,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             if (state.searchHistory.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("搜索历史", fontSize = 13.sp, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.weight(1f))
+                        Box(Modifier.weight(1f)) { SmallTitle("搜索历史") }
                         TextButton(text = "清空", onClick = { state.clearSearchHistory() })
                     }
                 }

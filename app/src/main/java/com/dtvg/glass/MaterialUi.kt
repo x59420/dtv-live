@@ -25,6 +25,10 @@ import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -272,7 +276,7 @@ fun MaterialApp(state: AppState) {
                             MaterialBottomBar(
                                 state = state,
                                 tabs = tabs,
-                                selected = if (state.screen in tabScreens) pagerState.currentPage else dockIndex,
+                                selected = if (state.screen in tabScreens) pagerState.targetPage else dockIndex,
                                 onNavigate = onNavigate,
                                 onAllPlatforms = { showPlatforms = true },
                             )
@@ -335,26 +339,26 @@ fun MaterialApp(state: AppState) {
                         if (state.showCateSheet) MaterialCateSheet(state)
                         if (state.showPicker) MaterialPickerSheet(state)
                         if (showPlatforms) MaterialPlatformsSheet(state) { showPlatforms = false }
+                            if (state.showBiliLoginSheet) {
+                                BilibiliWebLoginSheet(
+                                    state = state,
+                                    onDismissRequest = { state.showBiliLoginSheet = false },
+                                    onLoggedIn = {
+                                        state.biliLoginNonce += 1
+                                        state.showBiliLoginSheet = false
+                                    },
+                                    onCookieCaptured = { cookie ->
+                                        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                            state.api.saveBilibiliCookie(cookie)
+                                            state.biliLoginNonce += 1
+                                        }
+                                    },
+                                )
+                            }
                     }
                 }
             }
         }
-    }
-    if (state.showBiliLoginSheet) {
-        BilibiliWebLoginSheet(
-            state = state,
-            onDismissRequest = { state.showBiliLoginSheet = false },
-            onLoggedIn = {
-                state.biliLoginNonce += 1
-                state.showBiliLoginSheet = false
-            },
-            onCookieCaptured = { cookie ->
-                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                    state.api.saveBilibiliCookie(cookie)
-                    state.biliLoginNonce += 1
-                }
-            },
-        )
     }
         }
 }
@@ -400,11 +404,6 @@ private fun MaterialTopBar(
             if (state.screen == Screen.PLATFORM) {
                 IconButton(onClick = { state.navigate(Screen.SEARCH) }) {
                     Icon(Icons.Filled.Search, contentDescription = "搜索")
-                }
-            }
-            if (state.screen == Screen.HOME) {
-                IconButton(onClick = onAllPlatforms) {
-                    Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", modifier = Modifier.size(22.dp))
                 }
             }
         },
@@ -460,7 +459,10 @@ private fun MaterialPlatformsSheet(state: AppState, onDismiss: () -> Unit) {
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+        Column(
+            Modifier.fillMaxWidth().imePadding().heightIn(max = 560.dp)
+                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+        ) {
             Text("全部平台", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -517,7 +519,7 @@ private fun MaterialCateSheet(state: AppState) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
             Text("${group.name} · 全部分类", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(8.dp))
-            LazyColumn(Modifier.fillMaxWidth()) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = 480.dp)) {
                 itemsIndexed(group.cates) { idx, c ->
                     val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                     ListItem(
@@ -605,7 +607,7 @@ fun MaterialCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, m
             ) {
                 if (s.isLive) Badge()
                 if (s.viewer.isNotBlank() && s.viewer != "—") {
-                    Text(s.viewer, color = c.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(formatViewerText(s.viewer), color = c.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
             Column(
@@ -615,6 +617,7 @@ fun MaterialCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, m
             ) {
                 Text(s.title, color = c.onBackground, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteImage(s.avatar, s.key, s.name, Modifier.size(18.dp).clip(CircleShape))
                     Text(s.name, color = c.onSurfaceVariant, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                     if (showPlatform) {
                         Text(s.platform.title, color = c.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
@@ -648,29 +651,28 @@ fun MaterialListRow(
         ) {
             Box(Modifier.size(width = 110.dp, height = 68.dp).clip(RoundedCornerShape(12.dp))) {
                 RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
-                if (s.isLive) {
-                    Badge(modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    if (s.isLive) Badge()
+                    if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
+                        Text(formatViewerText(s.viewer), color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(s.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    "${s.name} · ${if (s.isLive) s.viewer else "未开播"} · ${s.platform.title}",
+                    if (s.isLive) "${s.name} · ${s.platform.title}" else "${s.name} · 未开播 · ${s.platform.title}",
                     fontSize = 13.sp,
                     color = c.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            Icon(
-                imageVector = (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector(),
-                contentDescription = if (followed) "取消关注" else "关注",
-                tint = if (followed) c.primary else c.onSurfaceVariant,
-                modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .clickable(onClick = onToggleFollow),
-            )
+            FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
     }
 }
@@ -747,7 +749,7 @@ private fun MaterialSwipeToDeleteRow(
 
 @Composable
 private fun MaterialFilterTabs(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
-    PrimaryTabRow(
+    PrimaryScrollableTabRow(
         selectedTabIndex = selected,
         modifier = modifier,
         containerColor = Color.Transparent,
@@ -1179,6 +1181,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, onOpen: (Stre
 
 @Composable
 fun MaterialRecent(state: AppState, innerPadding: PaddingValues, onOpen: (Streamer) -> Unit) {
+    var confirmClearRecent by remember { mutableStateOf(false) }
     val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
     val items = all.filter { state.recentFilter == null || it.platform == state.recentFilter }
     if (all.isEmpty()) {
@@ -1214,15 +1217,11 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, onOpen: (Stream
             )
         }
         item {
-            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("最近播放 · ${items.size} 条", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
-                TextButton(onClick = {
-                    if (state.recentFilter == null) {
-                        state.recent.clear()
-                    } else {
-                        state.recent.removeAll { key -> state.rooms.firstOrNull { it.key == key }?.platform == state.recentFilter }
-                    }
-                }) { Text(if (state.recentFilter == null) "清空" else "清空${state.recentFilter?.title ?: ""}") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { MaterialSectionTitle("最近播放 · ${items.size} 条") }
+                TextButton(onClick = { confirmClearRecent = true }) {
+                    Text(if (state.recentFilter == null) "清空" else "清空${state.recentFilter?.title ?: ""}")
+                }
             }
         }
         items(items, key = { it.key }) { s ->
@@ -1234,6 +1233,27 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, onOpen: (Stream
                 onDelete = { state.removeRecent(s) },
             )
         }
+    }
+    if (confirmClearRecent) {
+        AlertDialog(
+            onDismissRequest = { confirmClearRecent = false },
+            title = { Text("清空最近播放") },
+            text = { Text(if (state.recentFilter == null) "将清空全部最近播放记录，关注和设置不受影响。" else "将清空${state.recentFilter?.title ?: ""}的最近播放记录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (state.recentFilter == null) {
+                        state.recent.clear()
+                    } else {
+                        state.recent.removeAll { key -> state.rooms.firstOrNull { it.key == key }?.platform == state.recentFilter }
+                    }
+                    state.persist()
+                    confirmClearRecent = false
+                }) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearRecent = false }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -1306,7 +1326,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, onOpen: (Stream
             if (state.searchHistory.isNotEmpty()) {
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Text("搜索历史", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        Box(Modifier.weight(1f)) { MaterialSectionTitle("搜索历史") }
                         TextButton(onClick = { state.clearSearchHistory() }) { Text("清空") }
                     }
                 }

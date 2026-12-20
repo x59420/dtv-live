@@ -122,3 +122,13 @@ object DemoData {
         return listOf(c[0], c[1], Color(0xFF1A1A1E))
     }
 }
+
+/** Raw counts (Douyu followed snapshot: "3436585") -> "343.7万"; already-formatted text untouched. */
+fun formatViewerText(raw: String): String {
+    val t = raw.trim()
+    val n = t.toLongOrNull() ?: return raw
+    if (n < 10000) return t
+    val w = n / 10000.0
+    val ws = String.format(java.util.Locale.US, "%.1f", w).trimEnd('0').trimEnd('.')
+    return ws + "万"
+}

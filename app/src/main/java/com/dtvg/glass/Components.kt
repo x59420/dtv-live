@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -46,6 +47,8 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
+import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.Movie
@@ -161,6 +164,7 @@ fun allPlatformsSymbolIcon(): ImageVector =
 fun FloatingDock(
     backdrop: Backdrop,
     state: AppState,
+    selectedIndex: Int = -1,
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
 ) {
@@ -188,8 +192,9 @@ fun FloatingDock(
             Box(modifier = Modifier.weight(1f)) {
                 LiquidBottomTabs(
                     selectedTabIndex = {
-                        val idx = tabs.indexOfFirst { it.screen == state.screen }
-                        if (idx >= 0) idx else lastDockIndex.intValue
+                        // pager targetPage: follows taps and swipes immediately,
+                        // state.screen only settles after the page animation
+                        if (selectedIndex in tabs.indices) selectedIndex else lastDockIndex.intValue
                     },
                     onTabSelected = { index -> onNavigate(tabs.getOrNull(index)?.screen ?: Screen.HOME) },
                     backdrop = backdrop,
@@ -235,5 +240,41 @@ fun FloatingDock(
                 Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(20.dp))
             }
         }
+    }
+}
+
+/** Follow heart: red fill + spring bounce on toggle (miuix folme-style spring). */
+@Composable
+fun FollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
+    var nonce by remember { mutableStateOf(0) }
+    val scale = remember { androidx.compose.animation.core.Animatable(1f) }
+    androidx.compose.runtime.LaunchedEffect(nonce) {
+        if (nonce > 0) {
+            scale.snapTo(0.6f)
+            scale.animateTo(1f, androidx.compose.animation.core.spring(
+                dampingRatio = 0.45f, stiffness = 500f,
+            ))
+        }
+    }
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (followed) Color(0xFFFF2D55) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        label = "heartTint",
+    )
+    Box(
+        modifier = modifier.size(40.dp).clip(CircleShape).clickable {
+            nonce += 1
+            onToggle()
+        },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector(),
+            contentDescription = if (followed) "取消关注" else "关注",
+            tint = tint,
+            modifier = Modifier.size(iconSize).graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            },
+        )
     }
 }
