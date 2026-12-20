@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.offset
@@ -289,24 +290,81 @@ fun MaterialApp(state: AppState) {
         initialPage = tabScreens.indexOf(state.screen).coerceAtLeast(0),
         pageCount = { tabScreens.size },
     )
-    LaunchedEffect(pagerState.settledPage) {
-        if (state.screen in tabScreens) state.screen = tabScreens[pagerState.settledPage]
+    // Only a user-dragged swipe may drive state.screen from the pager. A tap
+    // sets state.screen first and animates the pager after it; letting the
+    // still-settled old page write back during that animation overwrote the
+    // tap, so the tab occasionally bounced back and never switched.
+    val pagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    var pagerWasDragged by remember { mutableStateOf(false) }
+    // Tap intent: the tab a tap asked for, until the pager settles on it.
+    // While it is pending, pager write-back must never overwrite the tap:
+    // a far tap (page 0 -> 3) settles through intermediate pages, and a
+    // stale "was dragged" flag used to write those intermediates into
+    // state.screen, cancelling the tap (tab bounced back, no switch).
+    var tapIntent by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pagerDragged) {
+        if (pagerDragged) {
+            // A real finger swipe supersedes any pending tap.
+            pagerWasDragged = true
+            tapIntent = null
+        }
     }
+    LaunchedEffect(pagerState.settledPage) {
+        val intent = tapIntent
+        when {
+            intent != null -> {
+                if (pagerState.settledPage == intent) {
+                    tapIntent = null
+                    pagerWasDragged = false
+                }
+                // Intermediate settled pages during a tap animation are
+                // ignored: the tap target stays in state.screen.
+            }
+            pagerWasDragged && state.screen in tabScreens -> {
+                pagerWasDragged = false
+                state.screen = tabScreens[pagerState.settledPage]
+            }
+        }
+    }
+    // Keyed on isScrollInProgress too: if a tap lands while the pager is still
+    // scrolling/flinging, animateScrollToPage is cancelled; retry once the
+    // pager rests instead of leaving state.screen and the page disagreeing.
     LaunchedEffect(state.screen) {
         val idx = tabScreens.indexOf(state.screen)
         // Also animate when idx == settledPage but the pager is parked mid-page:
         // rapid taps A->B->A cancel the first animation, and the old
         // settledPage != idx check then skipped the trip back, leaving half a page.
-        if (idx >= 0 && (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)) {
+        if (idx >= 0 && !pagerDragged &&
+            (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)
+        ) {
+            // Record intent before animating so settled-page write-back
+            // cannot overwrite this tap mid-flight. animateScrollToPage
+            // also cancels any competing snap-guard animation: latest
+            // tap always wins.
+            tapIntent = idx
             pagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
+        }
+    }
+    // Tap-intent watchdog: if the tap animation was cancelled by anything
+    // other than a finger swipe and the pager never settled on the target,
+    // drive it there again instead of leaving the tap rejected.
+    LaunchedEffect(tapIntent) {
+        val intent = tapIntent ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(1200)
+        if (tapIntent == intent && pagerState.settledPage != intent && !pagerDragged) {
+            pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec)
+        }
+        if (tapIntent == intent && pagerState.settledPage == intent) {
+            tapIntent = null
+            pagerWasDragged = false
         }
     }
     // Snap guard: if a swipe/animation is interrupted and the pager comes to rest
     // between pages, settle onto the nearest whole page instead of staying half-way.
     LaunchedEffect(pagerState.isScrollInProgress) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+        if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
             kotlinx.coroutines.delay(80)
-            if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+            if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
                 pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = PagerNavigationSpringSpec)
             }
         }
@@ -316,6 +374,9 @@ fun MaterialApp(state: AppState) {
             if (target == state.screen && target != Screen.PLATFORM) {
                 state.requestScrollTop()
             } else {
+                val idx = tabScreens.indexOf(target)
+                if (idx >= 0) tapIntent = idx
+                pagerWasDragged = false
                 state.screen = target
             }
         }
@@ -403,7 +464,7 @@ fun MaterialApp(state: AppState) {
                             MaterialBottomBar(
                                 state = state,
                                 tabs = tabs,
-                                selected = if (shellScreen in tabScreens) pagerState.targetPage else dockIndex,
+                                selected = if (shellScreen in tabScreens && pagerDragged) pagerState.targetPage else dockIndex,
                                 onNavigate = onNavigate,
                                 onAllPlatforms = { showPlatforms = true },
                             )
@@ -420,6 +481,10 @@ fun MaterialApp(state: AppState) {
                             Screen.THEME -> MaterialThemeSettings(state, innerPadding, themeScrollBehavior)
                             else -> {
                                 val interceptPagerGestures = state.pagerInterceptionMode == 1
+                                // Recent rows own horizontal drags (Material
+                                // SwipeToDismissBox right-swipe delete); the
+                                // pager must not steal them on that page.
+                                val onRecentPage = tabScreens.getOrNull(pagerState.settledPage) == Screen.RECENT
                                 val pagerFlingBehavior = PagerDefaults.flingBehavior(
                                     state = pagerState,
                                     snapAnimationSpec = PagerNavigationSpringSpec,
@@ -433,12 +498,12 @@ fun MaterialApp(state: AppState) {
                                         } else {
                                             PagerInterceptionMode.Native
                                         },
-                                        enabled = true,
+                                        enabled = !onRecentPage,
                                     ),
                                     state = pagerState,
                                     beyondViewportPageCount = 0,
                                     overscrollEffect = null,
-                                    userScrollEnabled = !interceptPagerGestures,
+                                    userScrollEnabled = !interceptPagerGestures && !onRecentPage,
                                     pageNestedScrollConnection = if (interceptPagerGestures) {
                                         PagerGestureNestedScrollConnection
                                     } else {
@@ -1061,6 +1126,7 @@ private fun MaterialSwipeToDeleteRow(
     onDelete: () -> Unit,
 ) {
     val dismissState = rememberSwipeToDismissBoxState(
+        positionalThreshold = { totalDistance -> totalDistance * 0.25f },
         confirmValueChange = { value ->
             if (value == SwipeToDismissBoxValue.StartToEnd) onDelete()
             true
@@ -2423,7 +2489,8 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
     }
 }
 
-/** KernelSU ThemePreviewCard: one centred phone frame at 40% width, screen ratio. */
+/** Theme preview: silhouette of the actual home screen (top bar, category
+ *  tabs, cover-card grid, original bottom bar) in current scheme colours. */
 @Composable
 private fun MaterialThemePreviewCard() {
     val configuration = LocalConfiguration.current
@@ -2432,43 +2499,78 @@ private fun MaterialThemePreviewCard() {
     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
         Surface(
             modifier = Modifier.fillMaxWidth(0.4f).aspectRatio(screenRatio),
-            color = colorScheme.surfaceContainer,
+            color = colorScheme.surface,
             shape = RoundedCornerShape(20.dp),
             border = BorderStroke(1.dp, color = colorScheme.outlineVariant),
         ) {
             Column {
-                Box(
-                    modifier = Modifier.height(48.dp).fillMaxWidth(),
-                    contentAlignment = Alignment.TopStart,
+                // Top bar: page title + search action, like the real home page.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 14.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize().padding(start = 12.dp, top = 16.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "DTV",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colorScheme.onSurface,
-                        )
+                    Text(
+                        text = "首页",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = colorScheme.onSurface,
+                        modifier = Modifier.weight(1f),
+                    )
+                    Icon(
+                        Icons.Filled.Search, null,
+                        tint = colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+                // Category tabs row.
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    listOf(true, false, false).forEach { selected ->
+                        Surface(
+                            color = if (selected) colorScheme.primaryContainer else colorScheme.surfaceContainerHigh,
+                            shape = RoundedCornerShape(50),
+                            modifier = Modifier.width(if (selected) 30.dp else 24.dp).height(12.dp),
+                        ) {}
                     }
                 }
-                BoxWithConstraints(modifier = Modifier.weight(1f)) {
-                    val showInfoCard = maxHeight >= 72.dp
-                    Column(
-                        modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp, vertical = 2.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Surface(
-                            color = colorScheme.secondaryContainer,
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier.fillMaxWidth().height(40.dp),
-                        ) {}
-                        if (showInfoCard) {
-                            Surface(
-                                color = colorScheme.surfaceBright,
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.fillMaxWidth().weight(1f),
-                            ) {}
+                // Cover-card grid: two columns of one-piece cards, avatar/name
+                // line inside the same card surface, no cover/info layering.
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    repeat(2) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            repeat(2) {
+                                Surface(
+                                    color = colorScheme.surfaceContainerHigh,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.weight(1f).aspectRatio(4f / 5f),
+                                ) {
+                                    Box(modifier = Modifier.fillMaxSize()) {
+                                        Row(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                                .padding(6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Surface(
+                                                color = colorScheme.surfaceContainerHighest,
+                                                shape = CircleShape,
+                                                modifier = Modifier.size(10.dp),
+                                            ) {}
+                                            Surface(
+                                                color = colorScheme.surfaceContainerHighest,
+                                                shape = RoundedCornerShape(50),
+                                                modifier = Modifier.weight(1f).height(6.dp),
+                                            ) {}
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }

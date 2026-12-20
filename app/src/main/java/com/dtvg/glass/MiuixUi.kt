@@ -120,6 +120,12 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
+import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
@@ -238,58 +244,15 @@ private fun CategoryTabs(
         )
         return
     }
-    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
-    LaunchedEffect(selected) {
-        runCatching { listState.animateScrollToItem(selected, scrollOffset = -64) }
-    }
-    LazyRow(
-        state = listState,
+    // GlassScrollableTabRow: unselected pills are glass, selected is solid
+    // primary; each pill sizes to its label and the row scrolls (no truncation).
+    GlassScrollableTabRow(
+        tabs = tabs,
+        selectedIndex = selected,
+        onSelect = onSelect,
+        backdrop = null,
         modifier = modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        itemsIndexed(tabs) { idx, label ->
-            val on = idx == selected
-            val container by androidx.compose.animation.animateColorAsState(
-                if (on) miuixColors().primaryContainer else miuixColors().surfaceContainer,
-                label = "catTabContainer",
-            )
-            val content by androidx.compose.animation.animateColorAsState(
-                if (on) miuixColors().onPrimaryContainer else miuixColors().onSurfaceVariantSummary,
-                label = "catTabContent",
-            )
-            val outline by androidx.compose.animation.animateColorAsState(
-                if (on) miuixColors().primary else Color.Transparent,
-                label = "catTabOutline",
-            )
-            val scale by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (on) 1f else 0.96f,
-                animationSpec = androidx.compose.animation.core.spring(
-                    dampingRatio = androidx.compose.animation.core.Spring.DampingRatioMediumBouncy,
-                    stiffness = androidx.compose.animation.core.Spring.StiffnessMedium,
-                ),
-                label = "catTabScale",
-            )
-            Box(
-                modifier = Modifier
-                    .graphicsLayer { scaleX = scale; scaleY = scale }
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(container)
-                    .border(1.dp, outline, RoundedCornerShape(percent = 50))
-                    .clickable { onSelect(idx) }
-                    .padding(horizontal = 16.dp, vertical = 8.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    label,
-                    style = MiuixTheme.textStyles.body2,
-                    fontWeight = if (on) FontWeight.Medium else FontWeight.Normal,
-                    color = content,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-    }
+    )
 }
 
 /**
@@ -384,33 +347,75 @@ fun MiuixApp(state: AppState) {
     // dock capsule back and the page never switched.
     val pagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
     var pagerWasDragged by remember { mutableStateOf(false) }
-    LaunchedEffect(pagerDragged) { if (pagerDragged) pagerWasDragged = true }
+    // Tap intent: the tab a tap asked for, until the pager settles on it.
+    // While it is pending, pager write-back must never overwrite the tap:
+    // a far tap (page 0 -> 3) settles through intermediate pages, and a
+    // stale "was dragged" flag used to write those intermediates into
+    // state.screen, cancelling the tap (tab bounced back, no switch).
+    var tapIntent by remember { mutableStateOf<Int?>(null) }
+    LaunchedEffect(pagerDragged) {
+        if (pagerDragged) {
+            // A real finger swipe supersedes any pending tap.
+            pagerWasDragged = true
+            tapIntent = null
+        }
+    }
     LaunchedEffect(pagerState.settledPage) {
-        if (pagerWasDragged && state.screen in tabScreens) {
-            pagerWasDragged = false
-            state.screen = tabScreens[pagerState.settledPage]
+        val intent = tapIntent
+        when {
+            intent != null -> {
+                if (pagerState.settledPage == intent) {
+                    tapIntent = null
+                    pagerWasDragged = false
+                }
+                // Intermediate settled pages during a tap animation are
+                // ignored: the tap target stays in state.screen.
+            }
+            pagerWasDragged && state.screen in tabScreens -> {
+                pagerWasDragged = false
+                state.screen = tabScreens[pagerState.settledPage]
+            }
         }
     }
     // Keyed on isScrollInProgress too: if a tap's pager animation is cancelled
     // (interrupted touch, snap guard), retry once the pager rests instead of
     // leaving state.screen and the visible page disagreeing.
-    LaunchedEffect(state.screen, pagerState.isScrollInProgress) {
+    LaunchedEffect(state.screen) {
         val idx = tabScreens.indexOf(state.screen)
         // Also animate when idx == settledPage but the pager is parked mid-page:
         // rapid taps A->B->A cancel the first animation, and the old
         // settledPage != idx check then skipped the trip back, leaving half a page.
-        if (idx >= 0 && !pagerState.isScrollInProgress &&
+        if (idx >= 0 && !pagerDragged &&
             (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)
         ) {
+            // Record intent before animating so settled-page write-back
+            // cannot overwrite this tap mid-flight. animateScrollToPage
+            // also cancels any competing snap-guard animation: latest
+            // tap always wins.
+            tapIntent = idx
             pagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
+        }
+    }
+    // Tap-intent watchdog: if the tap animation was cancelled by anything
+    // other than a finger swipe and the pager never settled on the target,
+    // drive it there again instead of leaving the tap rejected.
+    LaunchedEffect(tapIntent) {
+        val intent = tapIntent ?: return@LaunchedEffect
+        kotlinx.coroutines.delay(1200)
+        if (tapIntent == intent && pagerState.settledPage != intent && !pagerDragged) {
+            pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec)
+        }
+        if (tapIntent == intent && pagerState.settledPage == intent) {
+            tapIntent = null
+            pagerWasDragged = false
         }
     }
     // Snap guard: if a swipe/animation is interrupted and the pager comes to rest
     // between pages, settle onto the nearest whole page instead of staying half-way.
     LaunchedEffect(pagerState.isScrollInProgress) {
-        if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+        if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
             kotlinx.coroutines.delay(80)
-            if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+            if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
                 pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = PagerNavigationSpringSpec)
             }
         }
@@ -420,6 +425,9 @@ fun MiuixApp(state: AppState) {
             if (target == state.screen && target != Screen.PLATFORM) {
                 state.requestScrollTop()
             } else {
+                val idx = tabScreens.indexOf(target)
+                if (idx >= 0) tapIntent = idx
+                pagerWasDragged = false
                 state.screen = target
             }
         }
@@ -520,6 +528,7 @@ fun MiuixApp(state: AppState) {
             } else state.screen == forced
             Box(Modifier.fillMaxSize().background(surface)) {
                 Scaffold(
+                    containerColor = surface,
                     contentWindowInsets = miuixPageHorizontalInsets(),
                     topBar = {
                         MiuixTopBar(
@@ -705,7 +714,7 @@ fun MiuixApp(state: AppState) {
         }
         // Read outside the NavDisplay builder: the builder only reruns when its lambda
         // changes, so capturing the toggle here is what makes it take effect (KernelSU).
-        val swipeDismiss = if (state.enableSwipeDismiss) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
+        val swipeDismiss = if (state.enablePredictiveBack && state.enableSwipeDismiss) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
         NavDisplay(
             backStack = navBackStack,
             effects = NavDisplayEffects(
@@ -819,7 +828,9 @@ private fun MiuixDock(
     }
     // default Miuix dock: KernelSU's GlassNavigationBar (glass capsule that floats at the bottom)
     val icons = dockSymbolIcons()
-    Box(Modifier.fillMaxWidth().navigationBarsPadding(), contentAlignment = Alignment.Center) {
+    var showPlatformPopup by remember { mutableStateOf(false) }
+    val platformAnchor = rememberGlassPopupAnchor()
+    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
         GlassNavigationBar(
             items = tabs.mapIndexed { i, tab ->
                 GlassNavigationItem(icon = icons[i], label = tab.label, contentDescription = tab.label)
@@ -827,26 +838,50 @@ private fun MiuixDock(
             selectedIndex = selected,
             onSelect = { idx -> tabs.getOrNull(idx)?.let { onNavigate(it.screen) } },
             backdrop = if (state.miuixBlur) pageBackdrop else null,
-            // Fixed at the component's own default height; the all-platforms
-            // button is the same height (Miuix glass, sampling the page
-            // backdrop like the bar) so it never stretches the bar taller.
-            height = GlassNavigationBarDefaults.Height,
+            // Fixed at the component's own default height. The all-platforms
+            // circle is optically smaller than the bar height: a circle whose
+            // diameter equals the bar height reads larger than the wide
+            // capsule beside it, so it is inset to look level with the bar
+            // while never stretching the bar taller.
+            // height omitted: GlassNavigationBarDefaults.Height (54dp) is the
+            // component default minimum; captions must not wrap taller.
             modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 400.dp),
             trailingAction = {
                 GlassIconButton(
-                    onClick = onAllPlatforms,
+                    onClick = { showPlatformPopup = true },
                     backdrop = if (state.miuixBlur) pageBackdrop else null,
-                    size = GlassNavigationBarDefaults.Height,
+                    size = GlassNavigationBarDefaults.Height - 6.dp,
+                    modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = (GlassNavigationBarDefaults.Height - 6.dp) / 2),
                 ) {
                     Icon(
                         imageVector = allPlatformsSymbolIcon(),
                         contentDescription = "全部平台",
                         tint = miuixColors().onBackground,
-                        modifier = Modifier.size(28.dp),
+                        modifier = Modifier.size(GlassNavigationBarDefaults.IconSize * 0.9f)
+                            .glassPopupAnchorContent(platformAnchor),
                     )
                 }
             },
         )
+        // Button morphs/grows into the platform menu (GlassTransformPopup),
+        // not a separate bottom sheet.
+        GlassTransformPopup(
+            show = showPlatformPopup,
+            onDismissRequest = { showPlatformPopup = false },
+            anchor = platformAnchor,
+            backdrop = if (state.miuixBlur) pageBackdrop else null,
+            anchorContent = {
+                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = miuixColors().onBackground, modifier = Modifier.size(GlassNavigationBarDefaults.IconSize * 0.9f))
+            },
+        ) {
+            Platform.entries.forEach { p ->
+                GlassPopupItem(text = p.title, onClick = {
+                    showPlatformPopup = false
+                    state.platform = p
+                    onNavigate(Screen.PLATFORM)
+                })
+            }
+        }
     }
 }
 
@@ -992,7 +1027,7 @@ fun MiuixListRow(
                 ) {
                     if (s.isLive) top.yukonga.miuix.kmp.basic.Badge()
                     if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
-                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2.copy(fontSize = MiuixTheme.textStyles.footnote2.fontSize * 0.82f), fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
@@ -1014,11 +1049,11 @@ fun MiuixListRow(
             Text(
                 s.platform.title,
                 color = c.primary,
-                style = MiuixTheme.textStyles.footnote2,
+                style = MiuixTheme.textStyles.footnote2.copy(fontSize = MiuixTheme.textStyles.footnote2.fontSize * 0.82f),
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 4.dp),
             )
         }
       }
@@ -1577,14 +1612,14 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                         contentDescription = null,
                         tint = miuixColors().onSurfaceVariantSummary,
-                        modifier = Modifier.size(24.dp),
+                        modifier = Modifier.padding(start = 8.dp).size(20.dp),
                     )
                 },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
                         SearchClearButton(
                             onClick = { queryField.clearText(); state.query = "" },
-                            modifier = Modifier.size(24.dp),
+                            modifier = Modifier.padding(end = 8.dp),
                         )
                     }
                 },

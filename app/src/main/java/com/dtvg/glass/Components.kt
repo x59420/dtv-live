@@ -63,6 +63,11 @@ import top.yukonga.miuix.kmp.icon.symbol.RecentTasks
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchor
+import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 
@@ -104,7 +109,7 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Uni
     val shown = if (dragging) fraction else animated
     Column(Modifier.fillMaxWidth().heightIn(max = (screenH * shown).dp)) {
         Box(
-            Modifier.fillMaxWidth().height(28.dp)
+            Modifier.fillMaxWidth().height(40.dp)
                 .pointerInput(Unit) {
                     detectVerticalDragGestures(
                         onDragStart = { dragging = true },
@@ -112,7 +117,7 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Uni
                             dragging = false
                             when {
                                 fraction < 0.34f -> onDismiss()
-                                fraction < 0.68f -> fraction = 0.5f
+                                fraction < 0.62f -> fraction = 0.5f
                                 else -> fraction = 0.86f
                             }
                         },
@@ -128,7 +133,7 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Uni
         }
         // fill=false: short content keeps its natural height instead of
         // stretching to the cap; long content is capped and scrolls/pulls up.
-        Box(Modifier.fillMaxWidth().weight(1f, fill = false)) { content() }
+        Box(Modifier.fillMaxWidth().weight(1f)) { content() }
     }
 }
 
@@ -148,8 +153,11 @@ fun CoverGradient(key: String, modifier: Modifier = Modifier) {
  * miuix-ui and miuix-glass sources: no such API), so this follows the closest
  *规范 shape instead: a spring-settled reveal (Animatable, like the foundation
  * anchored-draggable pattern) with the Miuix Symbol Delete icon + label on the
- * theme error colour. Drag left to reveal, tap the revealed action to delete,
- * drag far past the reveal to delete directly, tap the open row to close it.
+ * theme error colour. Swipe RIGHT to reveal the delete action on the left
+ * (same direction the user performs and Material's StartToEnd uses), tap the
+ * revealed action to delete, swipe far past the reveal to delete directly,
+ * tap the open row to close it. Previously this only revealed on a left
+ * swipe, so a right swipe just dragged the card right over empty space.
  */
 @Composable
 fun SwipeToDeleteRow(
@@ -174,11 +182,13 @@ fun SwipeToDeleteRow(
         }
     }
     Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(rowRadius))) {
+        // Delete action layer underneath, anchored to the LEFT edge: it is
+        // uncovered as the card slides right.
         Box(
             modifier = Modifier.matchParentSize().background(MiuixTheme.colorScheme.error),
-            contentAlignment = Alignment.CenterEnd,
+            contentAlignment = Alignment.CenterStart,
         ) {
-            if (offsetX.value < -4f) {
+            if (offsetX.value > 4f) {
                 Column(
                     modifier = Modifier.size(width = 92.dp, height = 64.dp)
                         .clickable(onClick = onDelete),
@@ -211,21 +221,21 @@ fun SwipeToDeleteRow(
                             change.consume()
                             val next = offsetX.value + dragAmount
                             val resisted = when {
-                                next > 0f -> next * 0.25f
-                                next < -deletePx -> -deletePx + (next + deletePx) * 0.22f
+                                next < 0f -> next * 0.25f
+                                next > deletePx -> deletePx + (next - deletePx) * 0.22f
                                 else -> next
                             }
                             scope.launch { offsetX.snapTo(resisted) }
                         },
                         onDragEnd = {
                             when {
-                                offsetX.value < -deletePx -> onDelete()
-                                offsetX.value < -(revealPx * 0.45f) -> settle(-revealPx)
+                                offsetX.value > deletePx -> onDelete()
+                                offsetX.value > revealPx * 0.45f -> settle(revealPx)
                                 else -> settle(0f)
                             }
                         },
                         onDragCancel = {
-                            settle(if (offsetX.value < -(revealPx * 0.45f)) -revealPx else 0f)
+                            settle(if (offsetX.value > revealPx * 0.45f) revealPx else 0f)
                         },
                     )
                 },
@@ -234,7 +244,7 @@ fun SwipeToDeleteRow(
                 streamer, followed,
                 onOpen = {
                     // Tapping an open row closes it instead of opening the room.
-                    if (offsetX.value < -4f) settle(0f) else onOpen()
+                    if (offsetX.value > 4f) settle(0f) else onOpen()
                 },
                 onToggleFollow = onToggleFollow,
                 modifier = Modifier.padding(horizontal = 4.dp),
@@ -334,6 +344,8 @@ fun FloatingDock(
         }
     }
     val containerColor = if (light) Color(0xFFFAFAFA).copy(0.78f) else Color(0xFF121212).copy(0.78f)
+    var showPlatformPopup by remember { mutableStateOf(false) }
+    val platformAnchor = rememberGlassPopupAnchor()
 
     Box(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
@@ -394,24 +406,44 @@ fun FloatingDock(
                     }
                 }
             }
-            // Same height as the Liquid dock itself (64dp, LiquidBottomTabs'
-            // own height): enlarged to match, never taller than the bar.
+            // Optically level with the Liquid dock (64dp): a circle at the
+            // full bar height reads larger than the wide capsule beside it,
+            // so the button is inset to 56dp to look the same height.
             Box(
                 modifier = Modifier
-                    .size(64.dp)
+                    .size(56.dp)
                     .drawBackdrop(
                         backdrop = backdrop,
                         shape = { CircleShape },
-                        effects = { vibrancy(); blur(8.dp.toPx()); lens(32.dp.toPx(), 32.dp.toPx()) },
+                        effects = { vibrancy(); blur(8.dp.toPx()); lens(28.dp.toPx(), 28.dp.toPx()) },
                         highlight = { Highlight.Default },
                         shadow = { Shadow(radius = 14.dp, alpha = if (dark) 0.8f else 0.5f) },
                         onDrawSurface = { drawRect(containerColor) },
                     )
                     .clip(CircleShape)
-                    .clickable(onClick = onAllPlatforms),
+                    .glassPopupAnchor(platformAnchor, cornerRadius = 28.dp)
+                    .clickable { showPlatformPopup = true },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(28.dp))
+                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(24.dp).glassPopupAnchorContent(platformAnchor))
+            }
+        }
+        // Optically level Liquid glass button morphs/grows into the platform menu.
+        GlassTransformPopup(
+            show = showPlatformPopup,
+            onDismissRequest = { showPlatformPopup = false },
+            anchor = platformAnchor,
+            backdrop = null,
+            anchorContent = {
+                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(24.dp))
+            },
+        ) {
+            Platform.entries.forEach { p ->
+                GlassPopupItem(text = p.title, onClick = {
+                    showPlatformPopup = false
+                    state.platform = p
+                    onNavigate(Screen.PLATFORM)
+                })
             }
         }
     }

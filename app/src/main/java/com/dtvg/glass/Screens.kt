@@ -506,7 +506,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     zoomToFill = false,
                     onVideoAspectRatioChanged = { videoAspect = it },
                     onError = { msg ->
-                        if (miuixStyle && msg.startsWith("__retry_http__:") && !httpRetried) {
+                        if (msg.startsWith("__retry_http__:") && !httpRetried) {
                             // Play the http variant instead of displaying the
                             // marker+URL as an error over a black picture.
                             httpRetried = true
@@ -514,7 +514,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                             streamLoading = false
                             streamUrl = msg.removePrefix("__retry_http__:")
                         } else {
-                            streamError = if (miuixStyle) sanitizeStreamError(msg) else msg
+                            streamError = sanitizeStreamError(msg)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
@@ -536,7 +536,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             } else if (streamError != null && streamUrl == null) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     PText("播放失败", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline2, materialStyle = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    PText(if (miuixStyle) sanitizeStreamError(streamError) else streamError ?: "", color = Color.White.copy(alpha = 0.75f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    PText(sanitizeStreamError(streamError), color = Color.White.copy(alpha = 0.75f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     PTextButton("重试") {
                         streamLoading = true; streamError = null; streamUrl = null
@@ -552,8 +552,8 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     // Error over a playing picture: generic text + retry, never
                     // the raw stream address.
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PText(if (miuixStyle) sanitizeStreamError(streamError) else streamError ?: "", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall)
-                        if (miuixStyle) PTextButton("重试") { httpRetried = false; refreshStream() }
+                        PText(sanitizeStreamError(streamError), color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall)
+                        PTextButton("重试") { httpRetried = false; refreshStream() }
                     }
                 }
             }
@@ -1058,39 +1058,17 @@ private fun MiuixOptionTabs(
         )
         return
     }
-    val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-    val listState = rememberLazyListState()
-    LaunchedEffect(safe, tabs.size) { listState.animateScrollToItem(safe) }
-    LazyRow(
-        state = listState,
-        horizontalArrangement = Arrangement.spacedBy(9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        itemsIndexed(tabs) { idx, label ->
-            val isSel = idx == safe
-            top.yukonga.miuix.kmp.basic.Card(
-                modifier = Modifier.height(top.yukonga.miuix.kmp.basic.TabRowDefaults.TabRowHeight),
-                cornerRadius = top.yukonga.miuix.kmp.basic.TabRowDefaults.TabRowCornerRadius,
-                insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-                colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
-                    color = if (isSel) c.surfaceContainer else c.surface,
-                    contentColor = if (isSel) c.onBackground else c.onSurfaceVariantSummary,
-                ),
-                onClick = { onSelect(idx) },
-            ) {
-                Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
-                    top.yukonga.miuix.kmp.basic.Text(
-                        label,
-                        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1,
-                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
-        }
-    }
+    // GlassScrollableTabRow glass pills (unselected glass, selected solid),
+    // adaptive width + horizontal scroll for long option labels.
+    top.yukonga.miuix.kmp.glass.GlassScrollableTabRow(
+        tabs = tabs,
+        selectedIndex = safe,
+        onSelect = onSelect,
+        backdrop = backdrop,
+        modifier = Modifier.fillMaxWidth(),
+    )
 }
+
 
 
 /** Material-version of the player settings sheet: Material rows/tabs/fields throughout,
