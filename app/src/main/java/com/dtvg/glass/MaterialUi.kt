@@ -190,8 +190,10 @@ fun MaterialApp(state: AppState) {
     }
     // Predictive back progress drives the page transform (same as the Miuix shell)
     val backProgress = remember { Animatable(0f) }
+    var swipeFraction by remember { mutableFloatStateOf(0f) }
+    val isSubpage = state.screen == Screen.SEARCH || state.screen == Screen.THEME
     if (state.screen != Screen.HOME) {
-        if (state.enablePredictiveBack) {
+        if (state.enablePredictiveBack && isSubpage) {
             PredictiveBackHandler { progress ->
                 try {
                     progress.collect { backProgress.snapTo(it.progress) }
@@ -220,10 +222,27 @@ fun MaterialApp(state: AppState) {
             )
         }
     } else {
+        Box(Modifier.fillMaxSize()) {
+        // Previous page underneath during back gestures, like KernelSU NavDisplay:
+        // the subpage slides/scales away and reveals the page it came from.
+        val gestureP = maxOf(backProgress.value, swipeFraction)
+        if (isSubpage && gestureP > 0f) {
+            Box(
+                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).graphicsLayer {
+                    val sc = 0.92f + 0.08f * gestureP
+                    scaleX = sc
+                    scaleY = sc
+                    alpha = 0.6f + 0.4f * gestureP
+                }
+            ) {
+                if (state.screen == Screen.THEME) MaterialSettings(state, PaddingValues(0.dp)) else MaterialPlatform(state, PaddingValues(0.dp), onOpen = {})
+            }
+        }
         SwipeBackBox(
             state = state,
             enabled = state.screen == Screen.SEARCH || state.screen == Screen.THEME,
             onBack = handleBack,
+            onOffsetFraction = { swipeFraction = it },
         ) {
             Box(
                 Modifier.fillMaxSize()
@@ -337,6 +356,7 @@ fun MaterialApp(state: AppState) {
             },
         )
     }
+        }
 }
 
 @Composable

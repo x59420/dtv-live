@@ -230,8 +230,10 @@ fun MiuixApp(state: AppState) {
     // Predictive back progress drives the page transform below (follow + spring back on
     // cancel); discarding it made the gesture look like it did nothing.
     val backProgress = remember { Animatable(0f) }
+    var swipeFraction by remember { mutableFloatStateOf(0f) }
+    val isSubpage = state.screen == Screen.SEARCH || state.screen == Screen.THEME
     if (state.screen != Screen.HOME) {
-        if (state.enablePredictiveBack) {
+        if (state.enablePredictiveBack && isSubpage) {
             PredictiveBackHandler { progress ->
                 try {
                     progress.collect { backProgress.snapTo(it.progress) }
@@ -261,10 +263,27 @@ fun MiuixApp(state: AppState) {
             )
         }
     } else {
+        Box(Modifier.fillMaxSize()) {
+        // Previous page underneath during back gestures, like KernelSU NavDisplay:
+        // the subpage slides/scales away and reveals the page it came from.
+        val gestureP = maxOf(backProgress.value, swipeFraction)
+        if (isSubpage && gestureP > 0f) {
+            Box(
+                Modifier.fillMaxSize().background(surface).graphicsLayer {
+                    val sc = 0.92f + 0.08f * gestureP
+                    scaleX = sc
+                    scaleY = sc
+                    alpha = 0.6f + 0.4f * gestureP
+                }
+            ) {
+                if (state.screen == Screen.THEME) MiuixSettings(state, PaddingValues(0.dp), scrollBehavior, backdrop) else MiuixPlatform(state, PaddingValues(0.dp), scrollBehavior, onOpen = {})
+            }
+        }
         SwipeBackBox(
             state = state,
             enabled = state.screen == Screen.SEARCH || state.screen == Screen.THEME,
             onBack = handleBack,
+            onOffsetFraction = { swipeFraction = it },
         ) {
         Box(
             Modifier.fillMaxSize().background(surface).graphicsLayer {
@@ -452,6 +471,7 @@ fun MiuixApp(state: AppState) {
             },
         )
     }
+        }
 }
 
 @Composable
@@ -1810,6 +1830,7 @@ internal fun SwipeBackBox(
     state: AppState,
     enabled: Boolean = true,
     onBack: () -> Unit,
+    onOffsetFraction: (Float) -> Unit = {},
     content: @Composable () -> Unit,
 ) {
     if (!enabled || !state.enableSwipeDismiss) {
@@ -1841,9 +1862,10 @@ internal fun SwipeBackBox(
                                         offset.animateTo(size.width.toFloat(), tween(220))
                                         onBack()
                                         offset.snapTo(0f)
+                                        onOffsetFraction(0f)
                                     }
                                 } else {
-                                    swipeScope.launch { offset.animateTo(0f, spring()) }
+                                    swipeScope.launch { offset.animateTo(0f, spring()); onOffsetFraction(0f) }
                                 }
                             }
                             break
@@ -1868,6 +1890,7 @@ internal fun SwipeBackBox(
                             lastTime = now
                         }
                         swipeScope.launch { offset.snapTo(dx.coerceAtLeast(0f)) }
+                        onOffsetFraction((dx / size.width).coerceIn(0f, 1f))
                     }
                 }
             }
