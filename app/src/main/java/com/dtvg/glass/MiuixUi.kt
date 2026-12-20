@@ -1817,6 +1817,7 @@ internal fun SwipeBackBox(
         return
     }
     val offset = remember(state.screen) { Animatable(0f) }
+    val swipeScope = rememberCoroutineScope()
     val density = LocalDensity.current
     val threshold = with(density) { 72.dp.toPx() }
     Box(
@@ -1836,11 +1837,13 @@ internal fun SwipeBackBox(
                         if (!change.pressed) {
                             if (dragging) {
                                 if (offset.value > threshold || velocity > 1000f) {
-                                    offset.animateTo(size.width.toFloat(), tween(220))
-                                    onBack()
-                                    offset.snapTo(0f)
+                                    swipeScope.launch {
+                                        offset.animateTo(size.width.toFloat(), tween(220))
+                                        onBack()
+                                        offset.snapTo(0f)
+                                    }
                                 } else {
-                                    offset.animateTo(0f, spring())
+                                    swipeScope.launch { offset.animateTo(0f, spring()) }
                                 }
                             }
                             break
@@ -1864,7 +1867,7 @@ internal fun SwipeBackBox(
                             lastX = change.position.x
                             lastTime = now
                         }
-                        offset.snapTo(dx.coerceAtLeast(0f))
+                        swipeScope.launch { offset.snapTo(dx.coerceAtLeast(0f)) }
                     }
                 }
             }

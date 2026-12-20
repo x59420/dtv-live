@@ -686,20 +686,36 @@ private fun MaterialSwipeToDeleteRow(
             modifier = Modifier.fillMaxWidth()
                 .offset { IntOffset(offsetX.toInt(), 0) }
                 .pointerInput(streamer.key) {
-                    androidx.compose.foundation.gestures.detectDragGestures(
-                        onDragEnd = {
-                            if (offsetX < -(revealPx + 48f)) onDelete()
-                            else offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
-                        },
-                        onDragCancel = {
-                            offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
-                        },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        val next = offsetX + dragAmount.x
-                        offsetX = if (next < -revealPx) {
-                            -revealPx + (next + revealPx) * 0.22f
-                        } else next.coerceAtMost(0f)
+                    awaitPointerEventScope {
+                        while (true) {
+                            val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+                            var lastX = down.position.x
+                            var dragging = false
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) {
+                                    if (dragging) {
+                                        if (offsetX < -(revealPx + 48f)) onDelete()
+                                        else offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
+                                    }
+                                    break
+                                }
+                                val dxTotal = change.position.x - down.position.x
+                                val dyTotal = change.position.y - down.position.y
+                                if (!dragging && kotlin.math.abs(dxTotal) > viewConfiguration.touchSlop &&
+                                    kotlin.math.abs(dxTotal) > kotlin.math.abs(dyTotal)
+                                ) dragging = true
+                                if (dragging) {
+                                    change.consume()
+                                    val next = offsetX + (change.position.x - lastX)
+                                    offsetX = if (next < -revealPx) {
+                                        -revealPx + (next + revealPx) * 0.22f
+                                    } else next.coerceAtMost(0f)
+                                }
+                                lastX = change.position.x
+                            }
+                        }
                     }
                 },
         ) {
