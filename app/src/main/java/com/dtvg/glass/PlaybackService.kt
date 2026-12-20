@@ -11,7 +11,6 @@ import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
-import android.os.Bundle
 import android.os.IBinder
 import androidx.media3.common.Player
 import kotlinx.coroutines.CoroutineScope

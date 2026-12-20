@@ -69,19 +69,11 @@ class AppState(context: Context) {
     var screen by mutableStateOf(Screen.HOME)
     // persistent scroll states so returning from player keeps the previous position
     val homeGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
-    val platformGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
     val platformGridStates = mutableStateMapOf<Platform, androidx.compose.foundation.lazy.grid.LazyGridState>()
     // scroll position per platform category key (level-1/2/3 combination)
     val platformScrollPositions = mutableStateMapOf<String, Pair<Int, Int>>()
     val recentListState = androidx.compose.foundation.lazy.LazyListState()
     val searchListState = androidx.compose.foundation.lazy.LazyListState()
-    val settingsScrollState = androidx.compose.foundation.ScrollState(0)
-    val homeFilterRowState = androidx.compose.foundation.lazy.LazyListState()
-    val recentFilterRowState = androidx.compose.foundation.lazy.LazyListState()
-    val searchPlatformRowState = androidx.compose.foundation.lazy.LazyListState()
-    val platformGroupRowState = androidx.compose.foundation.lazy.LazyListState()
-    val platformCateRowState = androidx.compose.foundation.lazy.LazyListState()
-    val platformSubRowState = androidx.compose.foundation.lazy.LazyListState()
     var loadedRoomsKey by mutableStateOf<String?>(null)
     val backStack = mutableStateListOf<Screen>()
     var playerReturnScreen by mutableStateOf(Screen.HOME)
@@ -147,7 +139,6 @@ class AppState(context: Context) {
     // Demo rows are gone; the old demo keys only matter as "is this a legacy key" filter.
     // Instead of materialising every demo Streamer at startup (hundreds of allocations before
     // the first frame), recognise them by their generated "platform-i-seed" room-id shape.
-    private val demoKeys = emptySet<String>()
     val rooms = mutableStateListOf<Streamer>()
     val followed = mutableStateListOf<String>().apply {
         addAll(prefs.getStringSet("followed", emptySet())!!.filter { !isLegacyDemoKey(it) })
@@ -165,19 +156,12 @@ class AppState(context: Context) {
     var searchPlatform by mutableStateOf<Platform?>(null) // null = all
     var homeFilter by mutableStateOf<Platform?>(null)
     var recentFilter by mutableStateOf<Platform?>(null)
-    var pinnedEditing by mutableStateOf(false)
     var catSel by mutableStateOf(mapOf<Platform, CatSel>())
     var currentStreamer by mutableStateOf<Streamer?>(null)
     var miniStreamer by mutableStateOf<Streamer?>(null)
     var playerFullscreen by mutableStateOf(false)
     var appInForeground by mutableStateOf(true)
     var inPiP by mutableStateOf(false)
-    var topScrollPx by androidx.compose.runtime.mutableFloatStateOf(0f)
-    /** Quantised 0..50 scroll progress; only changes when the bucket changes, so the top bar
-     *  does not recompose (and re-run its backdrop blur) on every scroll frame. */
-    var topScrollBucket by androidx.compose.runtime.mutableIntStateOf(0)
-    /** 0f = at top, 1f = scrolled enough to show the frosted bar (same formula as upstream). */
-    var topBlur by androidx.compose.runtime.mutableFloatStateOf(0f)
     var scrollTopRequest by androidx.compose.runtime.mutableIntStateOf(0)
     fun requestScrollTop() { scrollTopRequest += 1 }
     var layoutSeg by mutableStateOf("自动")
@@ -188,7 +172,6 @@ class AppState(context: Context) {
     val danmuBlockKeywords = mutableStateListOf<String>()
     var useRealStream by mutableStateOf(true)
     var pageLimits by mutableStateOf(mapOf<String, Int>())
-    var lastHomeRefreshAt by androidx.compose.runtime.mutableLongStateOf(0L)
     var showBiliLoginSheet by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
@@ -324,15 +307,6 @@ class AppState(context: Context) {
         }
         persist()
     }
-    fun togglePin(key: String) {
-        if (key in pinned) { pinned.remove(key); toast("已取消置顶") } else { pinned.add(key); toast("已置顶") }
-        persist()
-    }
-    fun removePin(key: String) {
-        pinned.remove(key)
-        toast("已取消置顶")
-        persist()
-    }
     fun setPinnedOrder(list: List<String>) {
         pinned.clear(); pinned.addAll(list); persist()
     }
@@ -381,13 +355,7 @@ class AppState(context: Context) {
             loader.diskCache?.clear()
         }
         toast("已清理图片缓存")
-    }
-    fun clearData() {
-        followed.clear(); pinned.clear(); recent.clear(); searchHistory.clear()
-        persist()
-        toast("已清除本地记录")
-    }
-    suspend fun loadDouyuSubs(cate2Id: String) {
+    }    suspend fun loadDouyuSubs(cate2Id: String) {
         if (cachedSubsCate == cate2Id && remoteSubs.isNotEmpty()) return
         cachedSubsCate = cate2Id
         subsCache[cate2Id]?.let { cached ->

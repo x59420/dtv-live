@@ -4,15 +4,15 @@ package com.dtvg.glass
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.filter
 import androidx.compose.runtime.withFrameNanos
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import kotlinx.coroutines.launch
@@ -27,41 +27,26 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.onGloballyPositioned
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.shapes.RoundedRectangle
-import com.kyant.backdrop.effects.colorControls
-import com.kyant.shapes.Capsule
 import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.BrightnessMedium
@@ -70,9 +55,7 @@ import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.VolumeOff
-import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.ArrowBack
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.VolumeUp as MxVolumeUp
@@ -88,24 +71,23 @@ import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill as MxFavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness as MxDisplayBrightness
 import top.yukonga.miuix.kmp.icon.symbol.Close1 as MxClose
 import top.yukonga.miuix.kmp.symbol.toImageVector
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.material3.LinearProgressIndicator as MaterialLinearProgressIndicator
+import androidx.compose.material3.ripple
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -117,26 +99,22 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.roundToInt
 
 fun groupIdx(sel: Int, groups: List<CategoryGroup>) = sel.coerceIn(0, (groups.size - 1).coerceAtLeast(0))
 fun cateIdx(sel: Int, group: CategoryGroup) = sel.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
@@ -154,7 +132,6 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     LaunchedEffect(s.key) { state.layoutSeg = state.defaultRatio; state.dmArea = state.defaultDmArea }
     var showDanmaku by remember { mutableStateOf(state.danmakuOn) }
     var prevDanmakuOn by remember { mutableStateOf(state.danmakuOn) }
-    var hud by remember { mutableStateOf<String?>(null) }
     // System-style on-screen indicator for the brightness/volume drag: picture in the middle,
     // icon + progress bar. (kind 0 = brightness, 1 = volume)
     var hudLevel by remember { mutableStateOf<Float?>(null) }
@@ -196,12 +173,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     val inPip = state.inPiP || (ctx as? android.app.Activity)?.isInPictureInPictureMode == true
     val sysControls = remember(ctx) { SystemControls(ctx) }
     val scope = rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(s.key) { DebugLog.append(ctx, "PLAYER enter ${s.key} ${s.name}") }
-    fun hudShow(text: String) {
-        hud = text
-        scope.launch { kotlinx.coroutines.delay(800); if (hud == text) hud = null }
-    }
-    fun hudLevelShow(kind: Int, level: Float) {
+    androidx.compose.runtime.LaunchedEffect(s.key) { DebugLog.append(ctx, "PLAYER enter ${s.key} ${s.name}") }    fun hudLevelShow(kind: Int, level: Float) {
         hudKind = kind
         hudLevel = level.coerceIn(0f, 1f)
         hudSeq += 1
@@ -373,7 +345,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     )
     Box(Modifier.fillMaxSize()) {
     Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black).miuixLayerBackdrop(playerBackdrop),
+        modifier = Modifier.fillMaxSize().background(if (miuixStyle) Color.Black else cs.surface).miuixLayerBackdrop(playerBackdrop),
     ) {
         // 16:9 or 4:3 or full aspect surface
         val aspect = when (state.layoutSeg) { "16:9" -> 16f / 9f; "4:3" -> 4f / 3f; else -> null }
@@ -390,7 +362,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
         }
         @Composable
         fun PlayerLeftControls() {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 // Column.spacedBy also adds a 10dp gap after the spacer, so 30dp + gap makes
                 // the left column the same total height as the right one (150dp); centred,
                 // mute then lines up with refresh and play/pause with fullscreen.
@@ -408,7 +380,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 PlayerFab(
                     miuixOr(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, miuixSym(if (paused) "play" else "pause")),
                     if (paused) "播放" else "暂停",
-                    tint = Color.White, backdrop = videoBackdrop,
+                    backdrop = videoBackdrop,
                 ) {
                     pokeControls()
                     paused = !paused
@@ -419,13 +391,62 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
         }
         @Composable
         fun PlayerRightControls() {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlayerFab(miuixOr(Icons.Filled.Settings, miuixSym("settings")), "设置", backdrop = videoBackdrop) { pokeControls(); showSheet = true }
                 PlayerFab(miuixOr(Icons.Filled.Refresh, miuixSym("refresh")), "刷新", backdrop = videoBackdrop) { pokeControls(); refreshStream() }
                 if (videoAspect != null && videoAspect!! >= 1f) {
                     PlayerFab(miuixOr(if (state.playerFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, miuixSym("fullscreen")), "全屏", backdrop = videoBackdrop) {
                         pokeControls()
                         state.playerFullscreen = !state.playerFullscreen
+                    }
+                }
+            }
+        }
+        // Material media controls: one bottom control bar instead of the Miuix side columns.
+        // Play/pause is the emphasised primary button in the middle; mute/refresh/settings/
+        // fullscreen are tonal buttons. Same actions as PlayerLeft/RightControls.
+        @Composable
+        fun MaterialBottomControls() {
+            Surface(
+                shape = MaterialTheme.shapes.extraLarge,
+                color = cs.surfaceContainer,
+                shadowElevation = 6.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PlayerFab(
+                        if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                        if (muted) "取消静音" else "静音",
+                        tint = if (muted) Color(0xFFFF2D55) else Color.Unspecified,
+                    ) {
+                        pokeControls()
+                        muted = !muted
+                        val p = exoPlayer
+                        if (p != null) p.volume = if (muted) 0f else 1f
+                    }
+                    PlayerFab(Icons.Filled.Refresh, "刷新") { pokeControls(); refreshStream() }
+                    PlayerFab(
+                        if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        if (paused) "播放" else "暂停",
+                        emphasis = true,
+                    ) {
+                        pokeControls()
+                        paused = !paused
+                        val p = exoPlayer
+                        if (p != null) { if (paused) p.pause() else p.play() }
+                    }
+                    PlayerFab(Icons.Filled.Settings, "设置") { pokeControls(); showSheet = true }
+                    if (videoAspect != null && videoAspect!! >= 1f) {
+                        PlayerFab(
+                            if (state.playerFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                            "全屏",
+                        ) {
+                            pokeControls()
+                            state.playerFullscreen = !state.playerFullscreen
+                        }
                     }
                 }
             }
@@ -467,18 +488,18 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             }
             if (!inPip) {
             if (!state.useRealStream) {
-                Box(Modifier.align(Alignment.BottomStart).padding(12.dp)) {
-                    PText("已关闭真实直播流（演示模式）", color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = if (miuixStyle) 12.dp else 112.dp)) {
+                    PText("已关闭真实直播流（演示模式）", color = Color.White.copy(alpha = 0.7f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall)
                 }
             } else if (streamLoading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    PText("加载播放地址中…", color = Color.White, fontSize = 13.sp)
+                    PText("加载播放地址中…", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodyMedium)
                 }
             } else if (streamError != null && streamUrl == null) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    PText("播放失败", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                    PText(streamError ?: "", color = Color.White.copy(alpha = 0.75f), fontSize = 12.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-                    Spacer(Modifier.height(10.dp))
+                    PText("播放失败", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline2, materialStyle = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    PText(streamError ?: "", color = Color.White.copy(alpha = 0.75f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
                     PTextButton("重试") {
                         streamLoading = true; streamError = null; streamUrl = null
                         scope.launch {
@@ -490,7 +511,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 }
             } else if (streamError != null && streamUrl != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    PText(streamError ?: "", color = Color.White, fontSize = 12.sp)
+                    PText(streamError ?: "", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall)
                 }
             }
             }
@@ -509,20 +530,13 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                         else -> "弹幕连接中…"
                     }
                     Row(
-                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 56.dp),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = if (miuixStyle) 56.dp else 112.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PText(msg, color = Color.White.copy(alpha = 0.7f), fontSize = 11.sp)
+                        PText(msg, color = Color.White.copy(alpha = 0.7f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall)
                         if (danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
-                            PText(
-                                "重试",
-                                color = Color.White,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(Color.White.copy(alpha = 0.18f))
-                                    .clickable { danmakuRetry += 1 }.padding(horizontal = 8.dp, vertical = 3.dp),
-                            )
+                            PTextButton("重试") { danmakuRetry += 1 }
                         }
                     }
                 }
@@ -536,8 +550,12 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 Modifier.align(Alignment.TopStart).fillMaxWidth().padding(top = splitTop).height(splitVideoHeight),
             ) {
                 if (controlsVisible) {
-                    Box(Modifier.align(Alignment.CenterStart).padding(start = 14.dp)) { PlayerLeftControls() }
-                    Box(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)) { PlayerRightControls() }
+                    if (miuixStyle) {
+                        Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { PlayerLeftControls() }
+                        Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { PlayerRightControls() }
+                    } else {
+                        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { MaterialBottomControls() }
+                    }
                 }
             }
             Box(
@@ -557,52 +575,75 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
         if (state.playerFullscreen && !inPip) {
             PScrim(
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
-                corner = 999.dp,
-            ) { PText("全屏播放中", color = Color.White, fontSize = 11.sp, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+                corner = 999.dp, // pill
+            ) { PText("全屏播放中", color = if (miuixStyle) Color.White else cs.onSurface, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         }
         if (!inPip) {
-        // top glass controls
+        if (!miuixStyle) {
+            // Material top scrim so the title row stays readable over the picture
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))),
+            )
+        }
+        // top controls: Miuix glass capsule / Material title row
         Row(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (miuixStyle) {
                 top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onExit, backdrop = videoBackdrop) {
-                    Icon(miuixSym("back"), contentDescription = "返回", tint = Color.White, modifier = Modifier.size(22.dp))
+                    Icon(miuixSym("back"), contentDescription = "返回", tint = Color.White, modifier = Modifier.size(24.dp))
                 }
             } else {
-                IconButton(
-                    onClick = onExit,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = cs.surfaceContainerHighest.copy(alpha = 0.86f),
-                        contentColor = cs.onSurface,
-                    ),
-                ) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回", modifier = Modifier.size(22.dp))
+                // FilledTonal defaults: secondaryContainer / onSecondaryContainer, 24dp icon
+                FilledTonalIconButton(onClick = onExit) {
+                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
                 }
             }
             val hostText = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer else cs.onSurface
             val hostSub = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary else cs.onSurfaceVariant
-            run {
-                val capsuleColor = if (miuixStyle) {
-                    top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.86f)
-                } else {
-                    cs.surfaceContainerHighest.copy(alpha = 0.86f)
-                }
-                Box(
-                    Modifier.weight(1f).height(44.dp).clip(RoundedCornerShape(50))
-                        .background(capsuleColor),
+            if (miuixStyle) {
+                // Miuix Card (default surfaceContainer/onSurfaceContainer) as the capsule;
+                // 44dp height aligns with the flanking GlassIconButtons.
+                top.yukonga.miuix.kmp.basic.Card(
+                    modifier = Modifier.weight(1f).height(44.dp),
+                    cornerRadius = 22.dp,
+                    insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().fillMaxHeight().padding(horizontal = 12.dp),
+                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         RemoteImage(s.avatar, s.key, s.name, Modifier.size(32.dp).clip(CircleShape))
                         Column {
-                            PText(s.name, color = hostText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                            PText(if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播", color = hostSub, fontSize = 11.sp)
+                            top.yukonga.miuix.kmp.basic.Text(s.name, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2, color = hostText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            top.yukonga.miuix.kmp.basic.Text(if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = hostSub, maxLines = 1)
                         }
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            s.name,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.75f),
+                            maxLines = 1,
+                        )
                     }
                 }
             }
@@ -618,29 +659,28 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             val heartIcon = if (miuixStyle) {
                 miuixSym(if (followedNow) "fav_fill" else "fav")
             } else if (followedNow) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder
-            val heartTint = if (followedNow) Color(0xFFFF2D55) else if (miuixStyle) Color.White else cs.onSurface
+            val heartTint = if (followedNow) Color(0xFFFF2D55) else if (miuixStyle) Color.White else cs.onSurfaceVariant
             if (miuixStyle) {
                 top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = { heartNonce += 1; state.toggleFollow(s) }, backdrop = videoBackdrop) {
                     Icon(
                         heartIcon,
                         contentDescription = "关注",
                         tint = heartTint,
-                        modifier = Modifier.size(22.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
+                        modifier = Modifier.size(24.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
                     )
                 }
             } else {
-                IconButton(
+                // FilledTonal defaults (secondaryContainer); only the followed red is overridden
+                FilledTonalIconButton(
                     onClick = { heartNonce += 1; state.toggleFollow(s) },
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = cs.surfaceContainerHighest.copy(alpha = 0.86f),
-                        contentColor = heartTint,
-                    ),
+                    colors = if (followedNow) IconButtonDefaults.filledTonalIconButtonColors(contentColor = heartTint)
+                        else IconButtonDefaults.filledTonalIconButtonColors(),
                 ) {
                     Icon(
                         heartIcon,
                         contentDescription = "关注",
                         tint = heartTint,
-                        modifier = Modifier.size(22.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
+                        modifier = Modifier.graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
                     )
                 }
             }
@@ -651,22 +691,38 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val pillColor = if (miuixStyle) {
-                top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.82f)
+            if (miuixStyle) {
+                top.yukonga.miuix.kmp.basic.Card(
+                    cornerRadius = 999.dp,
+                    insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                ) {
+                    top.yukonga.miuix.kmp.basic.Text(s.title, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             } else {
-                cs.surfaceContainerHighest.copy(alpha = 0.82f)
-            }
-            val pillText = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface else cs.onSurface
-            Box(
-                Modifier.clip(RoundedCornerShape(50)).background(pillColor)
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-            ) {
-                PText(s.title, color = pillText, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = cs.surfaceContainerHigh,
+                ) {
+                    Text(
+                        s.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = cs.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                    )
+                }
             }
         }
         if (!splitLayout && controlsVisible) {
-            Box(Modifier.align(Alignment.CenterStart).padding(start = 14.dp)) { PlayerLeftControls() }
-            Box(Modifier.align(Alignment.CenterEnd).padding(end = 14.dp)) { PlayerRightControls() }
+            if (miuixStyle) {
+                Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { PlayerLeftControls() }
+                Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { PlayerRightControls() }
+            } else {
+                Box(
+                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+                ) { MaterialBottomControls() }
+            }
         }
         // gesture indicator: brightness / volume, centred on the picture (system style)
         val level = hudLevel
@@ -677,11 +733,11 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     .height(cfg.screenWidthDp.dp * 9f / 16f)
             } else Modifier.align(Alignment.Center).fillMaxWidth().height(120.dp)
             Box(surfaceModifier, contentAlignment = Alignment.Center) {
-                PScrim(corner = 20.dp) {
+                PScrim(corner = 16.dp) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 22.dp, vertical = 16.dp),
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Icon(
                             imageVector = when {
@@ -690,23 +746,23 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                                 else -> miuixOr(Icons.Filled.VolumeUp, miuixSym("volume_up"))
                             },
                             contentDescription = if (hudKind == 0) "亮度" else "音量",
-                            tint = Color.White,
+                            tint = if (miuixStyle) Color.White else cs.onSurface,
                             modifier = Modifier.size(36.dp),
                         )
-                        Box(
-                            Modifier.width(140.dp).height(8.dp).clip(RoundedCornerShape(4.dp)).background(Color.White.copy(alpha = 0.28f)),
-                        ) {
-                            Box(
-                                Modifier.fillMaxHeight().fillMaxWidth(level).clip(RoundedCornerShape(4.dp)).background(Color.White),
+                        // 140dp is the HUD width; track/height/colours are each component's defaults
+                        if (miuixStyle) {
+                            top.yukonga.miuix.kmp.basic.LinearProgressIndicator(
+                                progress = { level },
+                                modifier = Modifier.width(140.dp),
+                            )
+                        } else {
+                            MaterialLinearProgressIndicator(
+                                progress = { level },
+                                modifier = Modifier.width(140.dp),
                             )
                         }
                     }
                 }
-            }
-        }
-        if (hud != null && !inPip) {
-            PScrim(modifier = Modifier.align(Alignment.Center), corner = 16.dp) {
-                PText(hud ?: "", color = Color.White, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp))
             }
         }
     }
@@ -719,8 +775,10 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     backdrop = playerBackdrop,
                     title = "播放设置",
                 ) {
+                  ExpandableSheetContent(onDismiss = { showSheet = false }) {
                     MiuixPlayerSettings(
                         state, { showSheet = false }, playbackOptions, selectedLine, selectedQuality, ::reloadWith,
+                        backdrop = playerBackdrop,
                         showDanmaku = showDanmaku,
                         onShowDanmakuChange = { on ->
                             showDanmaku = on
@@ -728,12 +786,12 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                             state.persist()
                         },
                     )
+                  }
                 }
             } else {
                 ModalBottomSheet(
                     onDismissRequest = { showSheet = false },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-                    containerColor = cs.surfaceContainerLow,
+                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
                 ) {
                     Text(
                         "播放设置",
@@ -757,7 +815,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
 }
 
 @Composable
-fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.White, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null, onClick: () -> Unit) {
+fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.Unspecified, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null, emphasis: Boolean = false, onClick: () -> Unit) {
     // icon swaps (mute/unmute, play/pause) pop with a spring instead of hard-cutting
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(icon) {
@@ -767,27 +825,45 @@ fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.White, backd
     if (LocalMiuixStyle.current) {
         top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onClick, backdrop = backdrop) {
             Icon(
-                icon, contentDescription = label, tint = tint,
-                modifier = Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                icon, contentDescription = label,
+                tint = if (tint == Color.Unspecified) Color.White else tint,
+                modifier = Modifier.size(24.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
             )
         }
     } else {
-        IconButton(
-            onClick = onClick,
-            colors = IconButtonDefaults.filledIconButtonColors(
-                containerColor = Color.Black.copy(alpha = 0.45f),
-                contentColor = tint,
-            ),
-        ) {
-            Icon(
-                icon, contentDescription = label, tint = tint,
-                modifier = Modifier.size(20.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-            )
+        // Material media buttons at component defaults: Filled = primary/onPrimary,
+        // FilledTonal = secondaryContainer/onSecondaryContainer. Only the muted red
+        // overrides the content colour. Emphasis keeps the expressive 56dp/28dp size.
+        if (emphasis) {
+            FilledIconButton(
+                onClick = onClick,
+                modifier = Modifier.size(56.dp),
+            ) {
+                Icon(
+                    icon, contentDescription = label,
+                    modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                )
+            }
+        } else {
+            FilledTonalIconButton(
+                onClick = onClick,
+                colors = if (tint == Color.Unspecified) IconButtonDefaults.filledTonalIconButtonColors()
+                    else IconButtonDefaults.filledTonalIconButtonColors(contentColor = tint),
+            ) {
+                Icon(
+                    icon, contentDescription = label,
+                    tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint,
+                    modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                )
+            }
         }
     }
 }
 
-/** Miuix-version of the player settings sheet: cards + Miuix preference rows + TabRow chips. */
+/** Miuix-version of the player settings sheet: SmallTitle groups, adaptive-width
+ * scrollable option labels (basic.TabRow is equal-width and truncates long labels),
+ * GlassSegmentedTabRow for two-option groups, SwitchPreference inside a Card like
+ * the settings page. imePadding keeps the sheet content hugging the keyboard. */
 @Composable
 private fun MiuixPlayerSettings(
     state: AppState,
@@ -796,49 +872,56 @@ private fun MiuixPlayerSettings(
     selectedLine: String?,
     selectedQuality: String?,
     reload: (String?, String?) -> Unit,
+    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     showDanmaku: Boolean = true,
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
     val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
     var newKw by remember { mutableStateOf("") }
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         top.yukonga.miuix.kmp.basic.SmallTitle("画面比例")
-        top.yukonga.miuix.kmp.basic.TabRow(
+        MiuixOptionTabs(
             tabs = listOf("自动", "16:9", "4:3"),
-            selectedTabIndex = listOf("自动", "16:9", "4:3").indexOf(state.layoutSeg).coerceAtLeast(0),
-            onTabSelected = { state.layoutSeg = listOf("自动", "16:9", "4:3")[it]; state.persist() },
-        )
+            selected = listOf("自动", "16:9", "4:3").indexOf(state.layoutSeg).coerceAtLeast(0),
+            backdrop = backdrop,
+        ) { state.layoutSeg = listOf("自动", "16:9", "4:3")[it]; state.persist() }
         val o = opts
         if (o != null && o.lines.isNotEmpty()) {
-            top.yukonga.miuix.kmp.basic.SmallTitle("清晰度")
             val line = o.lines.firstOrNull { it.id == selectedLine } ?: o.lines.firstOrNull()
             val qs = line?.qualities.orEmpty()
-            top.yukonga.miuix.kmp.basic.TabRow(
-                tabs = qs.map { it.label },
-                selectedTabIndex = qs.indexOfFirst { it.id == selectedQuality }.coerceAtLeast(0),
-                onTabSelected = { reload(selectedLine, qs.getOrNull(it)?.id) },
-            )
+            if (qs.isNotEmpty()) {
+                top.yukonga.miuix.kmp.basic.SmallTitle("清晰度")
+                MiuixOptionTabs(
+                    tabs = qs.map { it.label },
+                    selected = qs.indexOfFirst { it.id == selectedQuality }.coerceAtLeast(0),
+                    backdrop = backdrop,
+                ) { reload(selectedLine, qs.getOrNull(it)?.id) }
+            }
             top.yukonga.miuix.kmp.basic.SmallTitle("线路")
-            top.yukonga.miuix.kmp.basic.TabRow(
+            MiuixOptionTabs(
                 tabs = o.lines.map { it.label },
-                selectedTabIndex = o.lines.indexOfFirst { it.id == selectedLine }.coerceAtLeast(0),
-                onTabSelected = { idx ->
-                    val l = o.lines.getOrNull(idx) ?: return@TabRow
+                selected = o.lines.indexOfFirst { it.id == selectedLine }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { idx ->
+                val l = o.lines.getOrNull(idx)
+                if (l != null) {
                     val q = l.qualities.firstOrNull { it.id == selectedQuality }?.id ?: l.qualities.firstOrNull()?.id
                     reload(l.id, q)
-                },
-            )
+                }
+            }
         }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕")
-        top.yukonga.miuix.kmp.preference.SwitchPreference(
-            title = "显示弹幕",
-            summary = "关闭后视频上不绘制滚动弹幕，下方列表也不显示",
-            checked = showDanmaku,
-            onCheckedChange = onShowDanmakuChange,
-        )
+        top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "显示弹幕",
+                summary = "关闭后视频上不绘制滚动弹幕，下方列表也不显示",
+                checked = showDanmaku,
+                onCheckedChange = onShowDanmakuChange,
+            )
+        }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕屏蔽关键词")
         top.yukonga.miuix.kmp.basic.TextField(
             value = newKw,
@@ -860,8 +943,8 @@ private fun MiuixPlayerSettings(
                         onClick = { state.removeBlockKeyword(kw) },
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            top.yukonga.miuix.kmp.basic.Text(kw, fontSize = 13.sp, color = c.onSurface)
-                            top.yukonga.miuix.kmp.basic.Text("✕", fontSize = 11.sp, color = c.onSurfaceVariantSummary)
+                            top.yukonga.miuix.kmp.basic.Text(kw, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
+                            Icon(miuixSym("close"), contentDescription = "删除关键词", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -869,26 +952,82 @@ private fun MiuixPlayerSettings(
         }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕字号")
         val sizes = listOf(12f to "小", 15f to "中", 18f to "大", 22f to "特大")
-        top.yukonga.miuix.kmp.basic.TabRow(
+        MiuixOptionTabs(
             tabs = sizes.map { it.second },
-            selectedTabIndex = sizes.indexOfFirst { it.first == state.dmSize }.coerceAtLeast(0),
-            onTabSelected = { state.dmSize = sizes[it].first; state.persist() },
-        )
+            selected = sizes.indexOfFirst { it.first == state.dmSize }.coerceAtLeast(0),
+            backdrop = backdrop,
+        ) { state.dmSize = sizes[it].first; state.persist() }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕不透明度")
         val opacities = listOf(1f to "100%", 0.8f to "80%", 0.6f to "60%", 0.4f to "40%")
-        top.yukonga.miuix.kmp.basic.TabRow(
+        MiuixOptionTabs(
             tabs = opacities.map { it.second },
-            selectedTabIndex = opacities.indexOfFirst { it.first == state.dmOpacity }.coerceAtLeast(0),
-            onTabSelected = { state.dmOpacity = opacities[it].first; state.persist() },
-        )
+            selected = opacities.indexOfFirst { it.first == state.dmOpacity }.coerceAtLeast(0),
+            backdrop = backdrop,
+        ) { state.dmOpacity = opacities[it].first; state.persist() }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕区域")
         val areas = listOf(1 to "上1/4", 2 to "上1/2", 3 to "上3/4", 4 to "全屏")
-        top.yukonga.miuix.kmp.basic.TabRow(
+        MiuixOptionTabs(
             tabs = areas.map { it.second },
-            selectedTabIndex = areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
-            onTabSelected = { state.dmArea = areas[it].first; state.persist() },
+            selected = areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
+            backdrop = backdrop,
+        ) { state.dmArea = areas[it].first; state.persist() }
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** Miuix option group: two options use GlassSegmentedTabRow (KernelSU module-repo
+ * form); more options are adaptive-width scrollable labels at TabRow height/corner
+ * and TabRow colours, so long quality/line names are never truncated. */
+@Composable
+private fun MiuixOptionTabs(
+    tabs: List<String>,
+    selected: Int,
+    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    onSelect: (Int) -> Unit,
+) {
+    if (tabs.isEmpty()) return
+    val safe = selected.coerceIn(0, tabs.lastIndex)
+    if (tabs.size == 2) {
+        top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
+            tabs = tabs,
+            selectedIndex = safe,
+            onSelect = onSelect,
+            backdrop = backdrop,
+            modifier = Modifier.fillMaxWidth(),
         )
-        Spacer(Modifier.height(20.dp))
+        return
+    }
+    val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+    val listState = rememberLazyListState()
+    LaunchedEffect(safe, tabs.size) { listState.animateScrollToItem(safe) }
+    LazyRow(
+        state = listState,
+        horizontalArrangement = Arrangement.spacedBy(9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        itemsIndexed(tabs) { idx, label ->
+            val isSel = idx == safe
+            top.yukonga.miuix.kmp.basic.Card(
+                modifier = Modifier.height(top.yukonga.miuix.kmp.basic.TabRowDefaults.TabRowHeight),
+                cornerRadius = top.yukonga.miuix.kmp.basic.TabRowDefaults.TabRowCornerRadius,
+                insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+                colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
+                    color = if (isSel) c.surfaceContainer else c.surface,
+                    contentColor = if (isSel) c.onBackground else c.onSurfaceVariantSummary,
+                ),
+                onClick = { onSelect(idx) },
+            ) {
+                Box(Modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
+                    top.yukonga.miuix.kmp.basic.Text(
+                        label,
+                        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -911,20 +1050,11 @@ private fun MaterialPlayerSettings(
     @Composable
     fun SectionTabs(title: String, tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
         Text(title, style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
-        PrimaryScrollableTabRow(
-            selectedTabIndex = selected.coerceIn(0, (tabs.size - 1).coerceAtLeast(0)),
-            containerColor = Color.Transparent,
-            divider = {},
-            edgePadding = 0.dp,
-        ) {
-            tabs.forEachIndexed { idx, label ->
-                Tab(selected = idx == selected, onClick = { onSelect(idx) }, text = { Text(label, maxLines = 1) })
-            }
-        }
+        MaterialExpressiveTabRow(tabs = tabs, selected = selected, onSelect = onSelect)
     }
 
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SectionTabs(
@@ -953,20 +1083,41 @@ private fun MaterialPlayerSettings(
             }
         }
         Text("弹幕", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
-        ListItem(
-            headlineContent = { Text("显示弹幕") },
-            supportingContent = { Text("关闭后视频上不绘制滚动弹幕，下方列表也不显示") },
-            trailingContent = { Switch(checked = showDanmaku, onCheckedChange = onShowDanmakuChange) },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable { onShowDanmakuChange(!showDanmaku) },
-        )
+        // Settings-page hierarchy: surfaceBright 16dp group surface around the row.
+        // KernelSU ExpressiveSwitch thumb icon; onCheckedChange=null so only the row
+        // click toggles (no double trigger from tapping the switch itself).
+        Surface(color = cs.surfaceBright, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+            ListItem(
+                headlineContent = { Text("显示弹幕") },
+                supportingContent = { Text("关闭后视频上不绘制滚动弹幕，下方列表也不显示") },
+                trailingContent = {
+                    Switch(
+                        checked = showDanmaku,
+                        onCheckedChange = null,
+                        thumbContent = {
+                            Icon(
+                                imageVector = if (showDanmaku) Icons.Filled.Check else Icons.Filled.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(SwitchDefaults.IconSize),
+                            )
+                        },
+                        colors = SwitchDefaults.colors(
+                            checkedIconColor = cs.primary,
+                            uncheckedIconColor = cs.surfaceContainerHighest,
+                        ),
+                    )
+                },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable { onShowDanmakuChange(!showDanmaku) },
+            )
+        }
         Text("弹幕屏蔽关键词", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
         OutlinedTextField(
             value = newKw,
             onValueChange = { newKw = it },
             label = { Text("输入关键词") },
             singleLine = true,
-            shape = RoundedCornerShape(16.dp),
+            shape = MaterialTheme.shapes.large,
             modifier = Modifier.fillMaxWidth(),
             trailingIcon = {
                 if (newKw.isNotBlank()) {
@@ -981,7 +1132,7 @@ private fun MaterialPlayerSettings(
                         onClick = { state.removeBlockKeyword(kw) },
                         label = { Text(kw) },
                         trailingIcon = {
-                            Icon(Icons.Filled.Close, contentDescription = "删除关键词", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Filled.Close, contentDescription = "删除关键词", modifier = Modifier.size(AssistChipDefaults.IconSize))
                         },
                     )
                 }
@@ -1002,7 +1153,57 @@ private fun MaterialPlayerSettings(
             "弹幕区域", areas.map { it.second },
             areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
         ) { state.dmArea = areas[it].first; state.persist() }
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+/** KernelSU ExpressiveTabRow form (pill ripple, titleSmall, surfaceContainer track)
+ * on a scrollable row, so long quality/line labels keep their natural width instead
+ * of truncating in an equal-width PrimaryTabRow. */
+@Composable
+private fun MaterialExpressiveTabRow(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    if (tabs.isEmpty()) return
+    val safe = selected.coerceIn(0, tabs.lastIndex)
+    PrimaryScrollableTabRow(
+        selectedTabIndex = safe,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        divider = {},
+        edgePadding = 0.dp,
+    ) {
+        tabs.forEachIndexed { idx, label ->
+            val isSel = idx == safe
+            val interactionSource = remember { MutableInteractionSource() }
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .selectable(
+                        selected = isSel,
+                        interactionSource = interactionSource,
+                        indication = null,
+                        role = Role.Tab,
+                        onClick = { onSelect(idx) },
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(vertical = 8.dp)
+                        .clip(CircleShape)
+                        .indication(interactionSource, ripple()),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = label,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        color = if (isSel) androidx.compose.material3.LocalContentColor.current
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        softWrap = false,
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -1023,22 +1224,23 @@ fun DanmakuListPanel(
     val mc = if (mx) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme else null
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = if (mx) 12.dp else 16.dp, vertical = if (mx) 8.dp else 12.dp),
-        verticalArrangement = Arrangement.spacedBy(if (mx) 8.dp else 10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             if (mx) {
                 top.yukonga.miuix.kmp.basic.Text(
-                    "弹幕", fontSize = 17.sp, fontWeight = FontWeight.SemiBold,
-                    color = mc!!.onBackground,
+                    "弹幕", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
+                    fontWeight = FontWeight.SemiBold, color = mc!!.onBackground,
                 )
-            } else Text("弹幕", fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = cs.onSurface)
+            } else Text("弹幕", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
             Spacer(Modifier.width(8.dp))
             val count = if (state.danmuBlockKeywords.isEmpty()) lines.size else lines.count { !state.isBlockedDanmaku(it.second) }
             if (mx) {
                 top.yukonga.miuix.kmp.basic.Text(
-                    "$count 条", fontSize = 12.sp, color = mc!!.onSurfaceVariantSummary, modifier = Modifier.weight(1f),
+                    "$count 条", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                    color = mc!!.onSurfaceVariantSummary, modifier = Modifier.weight(1f),
                 )
-            } else Text("$count 条", fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+            } else Text("$count 条", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
             val status = when {
                 !showDanmaku -> "已关闭"
                 !useRealStream -> "演示模式"
@@ -1049,22 +1251,14 @@ fun DanmakuListPanel(
             }
             if (status != null) {
                 if (mx) {
-                    top.yukonga.miuix.kmp.basic.Text(status, fontSize = 11.sp, color = mc!!.onSurfaceVariantSummary)
+                    top.yukonga.miuix.kmp.basic.Text(status, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = mc!!.onSurfaceVariantSummary)
                     if (showDanmaku && (error != null || phase == "Reconnecting" || phase == "Degraded")) {
                         top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = onRetry)
                     }
                 } else {
-                    Text(status, fontSize = 11.sp, color = cs.onSurfaceVariant)
+                    Text(status, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
                     if (showDanmaku && (error != null || phase == "Reconnecting" || phase == "Degraded")) {
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            "重试",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = cs.primary,
-                            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onRetry)
-                                .padding(horizontal = 8.dp, vertical = 3.dp),
-                        )
+                        TextButton(onClick = onRetry) { Text("重试") }
                     }
                 }
             }
@@ -1078,14 +1272,15 @@ fun DanmakuListPanel(
                 else -> "弹幕连接中…"
             }
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (mx) top.yukonga.miuix.kmp.basic.Text(hint, fontSize = 13.sp, color = mc!!.onSurfaceVariantSummary)
-                else Text(hint, fontSize = 13.sp, color = cs.onSurfaceVariant)
+                if (mx) top.yukonga.miuix.kmp.basic.Text(hint, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = mc!!.onSurfaceVariantSummary)
+                else Text(hint, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
             }
         } else if (mx) {
             // B scheme: faint fill only, no card border/box
+            // B scheme faint fill at the Miuix Card corner radius
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius))
                     .background(mc!!.surfaceContainer.copy(alpha = 0.45f))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
@@ -1105,7 +1300,7 @@ fun DanmakuListPanel(
                                 top.yukonga.miuix.kmp.basic.Text(
                                     user,
                                     color = mc!!.primary.copy(alpha = alpha),
-                                    fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp,
+                                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp),
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -1114,7 +1309,7 @@ fun DanmakuListPanel(
                             top.yukonga.miuix.kmp.basic.Text(
                                 content,
                                 color = mc!!.onSurface.copy(alpha = 0.9f * alpha),
-                                fontSize = state.dmSize.sp,
+                                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = state.dmSize.sp),
                             )
                         }
                     }
@@ -1122,14 +1317,15 @@ fun DanmakuListPanel(
             }
         } else {
             // B scheme: faint fill only, no card border/box
+            // Material B scheme: surfaceContainerLow fill, large corner, no border
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(cs.surfaceContainerLow.copy(alpha = 0.55f)),
+                    .clip(MaterialTheme.shapes.extraLarge)
+                    .background(cs.surfaceContainerLow),
             ) {
             androidx.compose.foundation.lazy.LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
                 reverseLayout = true,
             ) {
                 // upstream style: "user  content"; anonymous senders show only the content
@@ -1143,7 +1339,7 @@ fun DanmakuListPanel(
                             Text(
                                 user,
                                 color = cs.primary.copy(alpha = alpha),
-                                fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp,
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp),
                                 fontWeight = FontWeight.Medium,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
@@ -1152,7 +1348,7 @@ fun DanmakuListPanel(
                         Text(
                             content,
                             color = cs.onSurface.copy(alpha = 0.9f * alpha),
-                            fontSize = state.dmSize.sp,
+                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
                         )
                     }
                 }
@@ -1290,26 +1486,36 @@ internal fun miuixSym(name: String): androidx.compose.ui.graphics.vector.ImageVe
     else -> MiuixIcons.Symbol.MxSettings.toImageVector()
 }
 
-/** Player overlay helpers: Miuix components when the Miuix style is active. */
+/** Player overlay text dispatch: Miuix textStyles in the Miuix style, Material
+ * typography in the Material style; the two never share a visual spec. [fontSize]
+ * is only for the user-configured danmaku size. */
 @Composable
 private fun PText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = Color.Unspecified,
+    miuixStyle: TextStyle? = null,
+    materialStyle: TextStyle? = null,
     fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
     fontWeight: FontWeight? = null,
     textAlign: androidx.compose.ui.text.style.TextAlign? = null,
     maxLines: Int = Int.MAX_VALUE,
 ) {
     if (LocalMiuixStyle.current) {
+        val base = miuixStyle ?: top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2
         top.yukonga.miuix.kmp.basic.Text(
             text = text, modifier = modifier,
             color = if (color == Color.Unspecified) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface else color,
-            fontSize = if (fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) 14.sp else fontSize,
+            style = if (fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) base else base.copy(fontSize = fontSize),
             fontWeight = fontWeight, textAlign = textAlign, maxLines = maxLines,
         )
     } else {
-        Text(text, modifier = modifier, color = color, fontSize = if (fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) 14.sp else fontSize, fontWeight = fontWeight, textAlign = textAlign, maxLines = maxLines)
+        val base = materialStyle ?: MaterialTheme.typography.bodyMedium
+        Text(
+            text, modifier = modifier, color = color,
+            style = if (fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) base else base.copy(fontSize = fontSize),
+            fontWeight = fontWeight, textAlign = textAlign, maxLines = maxLines,
+        )
     }
 }
 
@@ -1334,7 +1540,8 @@ private fun PScrim(
         Surface(
             modifier = modifier,
             shape = RoundedCornerShape(corner),
-            color = Color.Black.copy(alpha = 0.55f), tonalElevation = 0.dp, shadowElevation = 0.dp,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shadowElevation = 6.dp,
         ) { content() }
     }
 }

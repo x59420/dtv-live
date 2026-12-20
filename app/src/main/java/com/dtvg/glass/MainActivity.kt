@@ -8,16 +8,11 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FullscreenExit
@@ -30,30 +25,22 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,32 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.CompositingStrategy
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.view.WindowCompat
-import com.kyant.backdrop.Backdrop
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.runtimeShaderEffect
-import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.vibrancy
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 private var appStateHolder: AppState? = null
 
@@ -184,8 +150,6 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun MiniPlayerWindow(state: AppState, onOpen: () -> Unit) {
     val mini = state.miniStreamer ?: return
-    val density = LocalDensity.current
-    val maxW = with(density) { 200.dp.toPx() }
     var offset by remember(mini.key) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var dragOffset by remember(mini.key) { mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
     var url by remember(mini.key) { mutableStateOf<String?>(null) }
@@ -195,30 +159,36 @@ fun MiniPlayerWindow(state: AppState, onOpen: () -> Unit) {
     LaunchedEffect(mini.key) {
         url = runCatching { state.api.resolvePlaybackUrl(mini.platform, mini.roomId).getOrNull() }.getOrNull()
     }
+    // 98dp bottom clearance keeps the mini window above the floating dock (functional).
     Box(
         Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 98.dp, start = 16.dp),
         contentAlignment = Alignment.BottomStart,
     ) {
-        val miniMiuixCard = LocalMiuixStyle.current
-        val miniShape = RoundedCornerShape(if (miniMiuixCard) 24.dp else 16.dp)
+        val miuix = LocalMiuixStyle.current
+        // 190dp mini width is functional; corner follows each style's card default.
+        val miniShape: androidx.compose.ui.graphics.Shape = if (miuix) {
+            RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius)
+        } else {
+            MaterialTheme.shapes.large
+        }
         val miniMod = Modifier
             .offset { IntOffset((offset.x + dragOffset.x).roundToInt(), (offset.y + dragOffset.y).roundToInt()) }
             .width(190.dp)
             .clip(miniShape)
             .pointerInput(mini.key) {
-                    detectDragGestures(
-                        onDragStart = { offset = Offset(offset.x + dragOffset.x, offset.y + dragOffset.y); dragOffset = Offset.Zero },
-                        onDrag = { change, amount ->
-                            change.consume()
-                            dragOffset = Offset((dragOffset.x + amount.x).coerceIn(-120f, 320f), (dragOffset.y + amount.y).coerceIn(-900f, 0f))
-                        },
-                        onDragEnd = { offset = Offset((offset.x + dragOffset.x).coerceIn(-120f, 320f), (offset.y + dragOffset.y).coerceIn(-900f, 0f)); dragOffset = Offset.Zero },
-                    )
-                }
-                .clickable(onClick = onOpen)
-        MiniCardSurface(miuix = miniMiuixCard, modifier = miniMod) {
+                detectDragGestures(
+                    onDragStart = { offset = Offset(offset.x + dragOffset.x, offset.y + dragOffset.y); dragOffset = Offset.Zero },
+                    onDrag = { change, amount ->
+                        change.consume()
+                        dragOffset = Offset((dragOffset.x + amount.x).coerceIn(-120f, 320f), (dragOffset.y + amount.y).coerceIn(-900f, 0f))
+                    },
+                    onDragEnd = { offset = Offset((offset.x + dragOffset.x).coerceIn(-120f, 320f), (offset.y + dragOffset.y).coerceIn(-900f, 0f)); dragOffset = Offset.Zero },
+                )
+            }
+            .clickable(onClick = onOpen)
+        val content: @Composable () -> Unit = {
             Column {
-                Box(Modifier.fillMaxWidth().height(104.dp).background(Color.Black)) {
+                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
                     val u = url
                     if (u != null && !collapsed) {
                         dtv.mobile.ui.player.StreamPlayer(
@@ -232,7 +202,19 @@ fun MiniPlayerWindow(state: AppState, onOpen: () -> Unit) {
                     } else {
                         CoverGradient(mini.key, Modifier.fillMaxSize())
                         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("加载中…", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
+                            if (miuix) {
+                                top.yukonga.miuix.kmp.basic.Text(
+                                    "加载中…",
+                                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                )
+                            } else {
+                                Text(
+                                    "加载中…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.8f),
+                                )
+                            }
                         }
                     }
                     Row(
@@ -240,71 +222,105 @@ fun MiniPlayerWindow(state: AppState, onOpen: () -> Unit) {
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
-                        MiniButton(miuixOr(if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, miuixSym(if (muted) "volume_off" else "volume_up")), if (muted) "取消静音" else "静音") {
-                            muted = !muted
-                            miniPlayer?.volume = if (muted) 0f else 1f
-                        }
-                        MiniButton(miuixOr(if (collapsed) Icons.Filled.Fullscreen else Icons.Filled.FullscreenExit, miuixSym("fullscreen")), if (collapsed) "展开" else "收起") {
-                            collapsed = !collapsed
-                            if (collapsed) miniPlayer?.pause() else miniPlayer?.play()
-                        }
-                        MiniButton(miuixOr(Icons.Filled.Close, miuixSym("close")), "关闭小窗") {
-                            state.miniStreamer = null
-                            val c = state.localContext
-                    c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                        if (miuix) {
+                            MiuixMiniButton(miuixSym(if (muted) "volume_off" else "volume_up"), if (muted) "取消静音" else "静音", muted) {
+                                muted = !muted
+                                miniPlayer?.volume = if (muted) 0f else 1f
+                            }
+                            MiuixMiniButton(miuixSym("fullscreen"), if (collapsed) "展开" else "收起", false) {
+                                collapsed = !collapsed
+                                if (collapsed) miniPlayer?.pause() else miniPlayer?.play()
+                            }
+                            MiuixMiniButton(miuixSym("close"), "关闭小窗", false) {
+                                state.miniStreamer = null
+                                val c = state.localContext
+                                c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                            }
+                        } else {
+                            MaterialMiniButton(if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, if (muted) "取消静音" else "静音", muted) {
+                                muted = !muted
+                                miniPlayer?.volume = if (muted) 0f else 1f
+                            }
+                            MaterialMiniButton(if (collapsed) Icons.Filled.Fullscreen else Icons.Filled.FullscreenExit, if (collapsed) "展开" else "收起", false) {
+                                collapsed = !collapsed
+                                if (collapsed) miniPlayer?.pause() else miniPlayer?.play()
+                            }
+                            MaterialMiniButton(Icons.Filled.Close, "关闭小窗", false) {
+                                state.miniStreamer = null
+                                val c = state.localContext
+                                c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                            }
                         }
                     }
                 }
-                val cx = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-                val miniMiuix = LocalMiuixStyle.current
-                val mcs = MaterialTheme.colorScheme
-                Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(mini.name, color = if (miniMiuix) cx.onSurfaceContainer else mcs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(mini.title, color = if (miniMiuix) cx.onSurfaceVariantSummary else mcs.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
+                        if (miuix) {
+                            val cx = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+                            top.yukonga.miuix.kmp.basic.Text(
+                                mini.name,
+                                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2,
+                                color = cx.onSurfaceContainer,
+                                fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            top.yukonga.miuix.kmp.basic.Text(
+                                mini.title,
+                                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2,
+                                color = cx.onSurfaceVariantSummary,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        } else {
+                            val mcs = MaterialTheme.colorScheme
+                            Text(
+                                mini.name, style = MaterialTheme.typography.titleSmall, color = mcs.onSurface,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                mini.title, style = MaterialTheme.typography.bodySmall, color = mcs.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                        }
                     }
                 }
             }
         }
+        if (miuix) {
+            // Miuix Card at its defaults (corner radius, surfaceContainer colours)
+            top.yukonga.miuix.kmp.basic.Card(
+                modifier = miniMod,
+                insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
+            ) { content() }
+        } else {
+            // Material Card at its defaults (shapes.large corner, filled-card colours)
+            androidx.compose.material3.Card(
+                modifier = miniMod,
+                shape = MaterialTheme.shapes.large,
+            ) { content() }
+        }
     }
 }
 
-
+/** Miuix mini button: GlassIconButton at mini size; red only for the muted state. */
 @Composable
-private fun MiniCardSurface(miuix: Boolean, modifier: Modifier, content: @Composable () -> Unit) {
-    if (miuix) {
-        top.yukonga.miuix.kmp.basic.Card(
-            modifier = modifier,
-            cornerRadius = 24.dp,
-            insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
-        ) { content() }
-    } else {
-        // Material mini player: Material Card, not a hand-drawn dark box
-        androidx.compose.material3.Card(
-            modifier = modifier,
-            shape = RoundedCornerShape(16.dp),
-            colors = androidx.compose.material3.CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-            ),
-        ) { content() }
+private fun MiuixMiniButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, mutedRed: Boolean, onClick: () -> Unit) {
+    top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onClick, size = 32.dp) {
+        Icon(
+            icon, contentDescription = label,
+            tint = if (mutedRed) Color(0xFFFF2D55) else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
+            modifier = Modifier.size(20.dp),
+        )
     }
 }
 
+/** Material mini button: FilledTonal defaults (secondaryContainer); red only muted. */
 @Composable
-private fun MiniButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    if (LocalMiuixStyle.current) {
-        Box(
-            Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClick),
-            contentAlignment = Alignment.Center,
-        ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp)) }
-    } else {
-        IconButton(
-            onClick = onClick,
-            modifier = Modifier.size(26.dp),
-            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
-                containerColor = Color.Black.copy(alpha = 0.5f),
-                contentColor = Color.White,
-            ),
-        ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp)) }
+private fun MaterialMiniButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, mutedRed: Boolean, onClick: () -> Unit) {
+    FilledTonalIconButton(
+        onClick = onClick,
+        modifier = Modifier.size(32.dp),
+        colors = if (mutedRed) IconButtonDefaults.filledTonalIconButtonColors(contentColor = Color(0xFFFF2D55))
+            else IconButtonDefaults.filledTonalIconButtonColors(),
+    ) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(20.dp))
     }
 }

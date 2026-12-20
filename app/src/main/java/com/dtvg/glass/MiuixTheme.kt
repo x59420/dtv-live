@@ -263,6 +263,42 @@ private fun materialColorScheme(
     )
 }
 
+/** KernelSU ColorButtonPalette: the five colours a Material accent button draws. */
+data class MaterialColorButtonPalette(
+    val surfaceContainer: Color,
+    val primaryContainer: Color,
+    val tertiaryContainer: Color,
+    val primary: Color,
+    val onPrimary: Color,
+)
+
+fun ColorScheme.toMaterialColorButtonPalette(): MaterialColorButtonPalette =
+    MaterialColorButtonPalette(
+        surfaceContainer = surfaceContainer,
+        primaryContainer = primaryContainer,
+        tertiaryContainer = tertiaryContainer,
+        primary = primary,
+        onPrimary = onPrimary,
+    )
+
+/** KernelSU computeColorButtonPalette, fed by DTV's shared palette/spec choices. */
+fun computeMaterialColorButtonPalette(
+    seedColor: Color,
+    dark: Boolean,
+    pureBlack: Boolean,
+    palette: PalettePref,
+    spec: ColorSpecPref,
+): MaterialColorButtonPalette {
+    val scheme = createDynamicScheme(seedColor, dark, palette, spec)
+    return MaterialColorButtonPalette(
+        surfaceContainer = if (pureBlack) Color.Black else Color(scheme.surfaceContainer),
+        primaryContainer = Color(scheme.primaryContainer),
+        tertiaryContainer = Color(scheme.tertiaryContainer),
+        primary = Color(scheme.primary),
+        onPrimary = Color(scheme.onPrimary),
+    )
+}
+
 /**
  * KernelSU Material typography (ui/theme/Type.kt): only bodyLarge is overridden,
  * every other style is the Material3 default. The old shared dtvTypography

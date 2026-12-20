@@ -3,6 +3,10 @@ package com.dtvg.glass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -18,7 +22,6 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -38,7 +41,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.dtvg.glass.official.LiquidBottomTab
 import com.dtvg.glass.official.LiquidBottomTabs
 import com.kyant.backdrop.Backdrop
@@ -56,13 +58,67 @@ import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.Movie
 import top.yukonga.miuix.kmp.icon.symbol.RecentTasks
-import top.yukonga.miuix.kmp.icon.symbol.ShortVideo
-import top.yukonga.miuix.kmp.icon.symbol.Tv
-import top.yukonga.miuix.kmp.icon.symbol.Video
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
+
+
+/** How long a pager->dock sync may suppress its own onTabSelected callback.
+ * Generous vs the capsule spring, short enough to never eat a later tap. */
+private const val SYNC_SUPPRESS_TIMEOUT_MS = 800L
+
+/**
+ * Half-expand behaviour for content-heavy Miuix sheets (GlassBottomSheet has no
+ * partially-expanded API): starts at about half screen, drag the top strip up to
+ * near-full height (status bar left clear), drag down past the half point to dismiss.
+ * Scrim tap / sheet drag dismissal stay with GlassBottomSheet itself.
+ *
+ * No drag pill is drawn here: GlassBottomSheet already draws its own handle and
+ * rc06 exposes no way to hide it (only `dragHandleColor`, and the sheet itself is
+ * owned by callers), so a second pill only duplicated it. The strip below stays
+ * as the invisible expand-drag area; the sheet's own handle remains the single
+ * visible affordance.
+ */
+@Composable
+fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
+    val density = LocalDensity.current
+    var fraction by remember { mutableFloatStateOf(0.42f) }
+    var dragging by remember { mutableStateOf(false) }
+    val animated by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f),
+        label = "sheetFraction",
+    )
+    val shown = if (dragging) fraction else animated
+    Column(Modifier.fillMaxWidth().height((screenH * shown).dp)) {
+        Box(
+            Modifier.fillMaxWidth().height(28.dp)
+                .pointerInput(Unit) {
+                    detectVerticalDragGestures(
+                        onDragStart = { dragging = true },
+                        onDragEnd = {
+                            dragging = false
+                            when {
+                                fraction < 0.32f -> onDismiss()
+                                fraction < 0.62f -> fraction = 0.42f
+                                else -> fraction = 0.84f
+                            }
+                        },
+                        onDragCancel = { dragging = false; fraction = if (fraction < 0.62f) 0.42f else 0.84f },
+                    ) { change, dragAmount ->
+                        change.consume()
+                        val delta = with(density) { dragAmount.toDp().value } / screenH
+                        fraction = (fraction - delta).coerceIn(0.18f, 0.84f)
+                    }
+                },
+        ) {
+            // Intentionally empty: see the KDoc above (no duplicate drag pill).
+        }
+        Box(Modifier.fillMaxSize()) { content() }
+    }
+}
 
 @Composable
 fun CoverGradient(key: String, modifier: Modifier = Modifier) {
@@ -71,6 +127,12 @@ fun CoverGradient(key: String, modifier: Modifier = Modifier) {
     Box(modifier = modifier.background(brush))
 }
 
+/**
+ * Miuix-style swipe-to-delete row (recent list). Miuix only: the Material style
+ * has its own implementation (MaterialSwipeToDeleteRow in MaterialUi.kt), so the
+ * two styles never share this UI. Colours/type come from MiuixTheme; the 16dp
+ * radius matches the MiuixListRow card it slides over.
+ */
 @Composable
 fun SwipeToDeleteRow(
     streamer: Streamer,
@@ -92,9 +154,8 @@ fun SwipeToDeleteRow(
             if (offsetX < -4f) {
                 top.yukonga.miuix.kmp.basic.Text(
                     "删除",
-                    color = Color.White,
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    color = MiuixTheme.colorScheme.onError,
+                    style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.SemiBold),
                     modifier = Modifier.padding(end = 26.dp).clickable(onClick = onDelete),
                 )
             }
@@ -144,16 +205,12 @@ fun DockTabFor(screen: Screen, platform: Platform): DockTab = when (screen) {
 /**
  * One solid Symbol icon set for both docks （默认 Miuix bar and Liquid dock):
  * same glyphs, all at SymbolWeights.Max so they read as solid, KernelSU-style.
- * 首页 HomeScreen / 平台 Tv·Video·ShortVideo·Movie / 最近 RecentTasks / 设置 AppSettings.
+ * 首页 HomeScreen / 平台 Movie (fixed, the Bilibili glyph; no per-platform
+ * switching) / 最近 RecentTasks / 设置 AppSettings.
  */
-fun dockSymbolIcons(platform: Platform): List<ImageVector> = listOf(
+fun dockSymbolIcons(): List<ImageVector> = listOf(
     MiuixIcons.Symbol.HomeScreen.toImageVector(weight = SymbolWeights.Max),
-    when (platform) {
-        Platform.DOUYU -> MiuixIcons.Symbol.Tv.toImageVector(weight = SymbolWeights.Max)
-        Platform.HUYA -> MiuixIcons.Symbol.Video.toImageVector(weight = SymbolWeights.Max)
-        Platform.DOUYIN -> MiuixIcons.Symbol.ShortVideo.toImageVector(weight = SymbolWeights.Max)
-        Platform.BILIBILI -> MiuixIcons.Symbol.Movie.toImageVector(weight = SymbolWeights.Max)
-    },
+    MiuixIcons.Symbol.Movie.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.RecentTasks.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.AppSettings.toImageVector(weight = SymbolWeights.Max),
 )
@@ -173,8 +230,9 @@ fun FloatingDock(
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val light = !dark
-    val cs = MaterialTheme.colorScheme
-    val activeTint = cs.primary
+    // Miuix style only (the Material dock lives in MaterialUi.kt): tint from the
+    // Miuix scheme, never MaterialTheme.
+    val activeTint = MiuixTheme.colorScheme.primary
     val tabs = listOf(
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.PLATFORM, state.platform),
@@ -185,16 +243,35 @@ fun FloatingDock(
     // the capsule first; onTabSelected (after the capsule animation) switches
     // the page. Page swipes sync in from selectedIndex (pager targetPage),
     // with the resulting onTabSelected suppressed so it cannot drive back.
+    //
+    // The suppression is keyed to the sync target and expires: LiquidBottomTabs
+    // only calls onTabSelected once its capsule animation settles (and a newer
+    // index cancels the pending call), so a bare boolean could stay armed and
+    // swallow the next genuine tap, or be consumed by a tap that raced the
+    // swipe sync. Only a callback for exactly the synced index, inside the
+    // deadline, is suppressed; anything else is user intent and navigates.
     val dockIndex = remember {
         androidx.compose.runtime.mutableIntStateOf(
             if (selectedIndex in tabs.indices) selectedIndex else 0
         )
     }
-    val suppressOnTabSelected = remember { androidx.compose.runtime.mutableStateOf(false) }
+    // (target index, deadline on SystemClock.uptimeMillis); index -1 = none.
+    val pendingSync = remember { mutableStateOf(-1 to 0L) }
     androidx.compose.runtime.LaunchedEffect(selectedIndex) {
         if (selectedIndex in tabs.indices && selectedIndex != dockIndex.intValue) {
-            suppressOnTabSelected.value = true
+            pendingSync.value = selectedIndex to
+                (android.os.SystemClock.uptimeMillis() + SYNC_SUPPRESS_TIMEOUT_MS)
             dockIndex.intValue = selectedIndex
+        }
+    }
+    // Expire a sync whose callback never arrives (animation cancelled), so it
+    // cannot suppress a later tap to the same tab.
+    androidx.compose.runtime.LaunchedEffect(pendingSync.value) {
+        val (target, deadline) = pendingSync.value
+        if (target >= 0) {
+            val waitMs = deadline - android.os.SystemClock.uptimeMillis()
+            if (waitMs > 0) kotlinx.coroutines.delay(waitMs)
+            if (pendingSync.value.first == target) pendingSync.value = -1 to 0L
         }
     }
     val containerColor = if (light) Color(0xFFFAFAFA).copy(0.78f) else Color(0xFF121212).copy(0.78f)
@@ -208,9 +285,13 @@ fun FloatingDock(
                 LiquidBottomTabs(
                     selectedTabIndex = { dockIndex.intValue },
                     onTabSelected = { index ->
-                        if (suppressOnTabSelected.value) {
-                            suppressOnTabSelected.value = false
-                        } else {
+                        val (syncTarget, syncDeadline) = pendingSync.value
+                        val isSyncEcho = index == syncTarget &&
+                            android.os.SystemClock.uptimeMillis() <= syncDeadline
+                        // Consume the pending sync either way: a mismatched or
+                        // late callback is the latest user intent, not an echo.
+                        if (syncTarget >= 0) pendingSync.value = -1 to 0L
+                        if (!isSyncEcho) {
                             onNavigate(tabs.getOrNull(index)?.screen ?: Screen.HOME)
                         }
                     },
@@ -218,10 +299,13 @@ fun FloatingDock(
                     tabsCount = tabs.size,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
                 ) {
-                    val contentColor = cs.onBackground
-                    val icons = dockSymbolIcons(state.platform)
+                    val contentColor = MiuixTheme.colorScheme.onBackground
+                    val icons = dockSymbolIcons()
                     tabs.forEachIndexed { index, tab ->
                         LiquidBottomTab({
+                            // A direct tap supersedes any in-flight pager sync,
+                            // so its callback can never be suppressed as an echo.
+                            pendingSync.value = -1 to 0L
                             if (index == dockIndex.intValue) onNavigate(tab.screen)
                             else dockIndex.intValue = index
                         }) {
@@ -231,10 +315,11 @@ fun FloatingDock(
                                 tint = contentColor,
                                 modifier = Modifier.size(24.dp),
                             )
-                            Text(
+                            top.yukonga.miuix.kmp.basic.Text(
                                 tab.label,
-                                fontSize = 12.sp,
-                                lineHeight = 14.sp,
+                                // Miuix navigation-label norm (GlassNavigationBar
+                                // LabelSize 11dp), same as the default dock.
+                                style = MiuixTheme.textStyles.footnote2,
                                 color = contentColor,
                                 maxLines = 1,
                             )
@@ -257,14 +342,17 @@ fun FloatingDock(
                     .clickable(onClick = onAllPlatforms),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(20.dp))
+                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(22.dp))
             }
         }
     }
 }
 
 /** Follow heart: red fill + spring bounce on toggle. Icon per interface style:
- * Miuix Symbol Favorites in the Miuix interface, Material Favorite in Material. */
+ * Miuix Symbol Favorites in the Miuix interface, Material Favorite in Material.
+ * The followed red is a deliberate brand/functional colour (same in both
+ * styles, like the player heart), not a theme colour; the unfollowed tint and
+ * icon do follow the active style. */
 @Composable
 fun FollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
     var nonce by remember { mutableStateOf(0) }

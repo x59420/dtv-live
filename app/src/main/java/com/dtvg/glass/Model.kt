@@ -24,8 +24,6 @@ data class Streamer(
 }
 
 object DemoData {
-    private val names = listOf("甜妹小鹿","老张说车","阿哲的吉他","米娅Mia","深夜食堂","阿杰","小北","Kiki","电竞老马","小晴呀","龙虾大叔","白茶清欢","阿森","Coco","星野Hoshi","木木","安安","七月","子墨","南风","一诺","小橙","阿洛","晴天","大熊","柚子","小满","阿彻")
-    private val titles = listOf("晚上好 随便聊聊","上分冲段位中","点歌台 欢迎点歌","周末整活现场","夜宵时间到","深夜电台陪伴","新赛季上分","一起看比赛","户外走走","练习室日常","回忆局","聊天摸鱼","今日份快乐","连麦互动中","精彩集锦回放")
 
     val tree: Map<Platform, List<CategoryGroup>> = mapOf(
         Platform.DOUYU to listOf(
@@ -64,43 +62,6 @@ object DemoData {
         var h = 7
         for (c in s) h = h * 31 + c.code
         return kotlin.math.abs(h)
-    }
-
-    fun rooms(platform: Platform, groupIdx: Int, cateIdx: Int, subIdx: Int?, tag: String): List<Streamer> {
-        val base = hash("$platform-$groupIdx-$cateIdx-${subIdx ?: -1}")
-        val activeTag = if (subIdx != null && subIdx > 0) {
-            val cate = tree[platform]?.getOrNull(groupIdx)?.cates?.getOrNull(cateIdx)
-            cate?.subs?.getOrNull(subIdx)?.takeIf { it != "全部" } ?: tag
-        } else tag
-        val list = mutableListOf<Streamer>()
-        val count = 14 + (base % 8)
-        for (i in 0 until count) {
-            val seed = hash("$base-$i")
-            val live = seed % 7 != 0
-            val name = names[(seed + i) % names.size] + if (i > 2) (i + 1).toString() else ""
-            var title = titles[(seed + i) % titles.size]
-            if (activeTag != "推荐") title = "$activeTag · $title"
-            val viewerNum = 1000 + (seed % 90000)
-            val viewer = if (!live) "—" else if (viewerNum >= 10000) {
-                val w = viewerNum / 10000.0
-                val ws = String.format("%.1f", w).trimEnd('0').trimEnd('.')
-                "${ws}万"
-            } else viewerNum.toString()
-            list.add(Streamer(platform, "${platform.name.lowercase()}-$i-$seed", name, title, viewer, live, activeTag))
-        }
-        return list
-    }
-
-    fun allRooms(): List<Streamer> {
-        val out = mutableListOf<Streamer>()
-        for ((platform, groups) in tree) {
-            groups.forEachIndexed { gi, g ->
-                g.cates.forEachIndexed { ci, c ->
-                    out.addAll(rooms(platform, gi, ci, null, c.name))
-                }
-            }
-        }
-        return out
     }
 
     private val gradColors = listOf(

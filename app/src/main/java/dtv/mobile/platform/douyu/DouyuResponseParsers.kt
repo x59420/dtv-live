@@ -3,10 +3,8 @@ package dtv.mobile.platform.douyu
 import dtv.mobile.model.Platform
 import dtv.mobile.model.Streamer
 import dtv.mobile.platform.common.jsonLongOrNull
-import dtv.mobile.platform.common.jsonObjects
 import dtv.mobile.platform.common.jsonStringOrNull
 import dtv.mobile.platform.common.objectAt
-import dtv.mobile.util.formatViewerCountWanIfNeeded
 import dtv.mobile.util.normalizeHttpUrl
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -73,33 +71,5 @@ internal object DouyuResponseParsers {
     val obj = data as? JsonObject ?: return null
     return listOf("relateUser", "relate_user", "relate", "relateUserList", "relate_user_list")
       .firstNotNullOfOrNull { key -> obj[key] as? JsonArray }
-  }
-
-  fun parseMixListResponse(text: String): List<Streamer> {
-    val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return emptyList()
-    if ((root["code"].jsonLongOrNull() ?: -1L) != 0L) return emptyList()
-    return root.objectAt(listOf("data"))?.get("rl").jsonObjects().mapNotNull { room ->
-      val roomId = room["rid"].jsonLongOrNull()?.toString()?.takeIf { it.isNotBlank() }
-        ?: return@mapNotNull null
-      val type = room["type"].jsonLongOrNull()
-      val showStatus = room["show_status"].jsonLongOrNull()
-      val videoLoop = room["videoLoop"].jsonLongOrNull() ?: room["video_loop"].jsonLongOrNull()
-      val isLoop = room["isLoop"].jsonLongOrNull() ?: room["is_loop"].jsonLongOrNull()
-      val typeStatus = when (type) {
-        1L -> 1L
-        2L -> 2L
-        else -> null
-      }
-      Streamer(
-        platform = Platform.Douyu,
-        roomId = roomId,
-        name = room["nn"].jsonStringOrNull().orEmpty(),
-        title = room["rn"].jsonStringOrNull().orEmpty(),
-        viewerText = formatViewerCountWanIfNeeded(room["ol"].jsonLongOrNull()?.toString().orEmpty()),
-        avatarUrl = normalizeHttpUrl(room["av"].jsonStringOrNull()),
-        coverUrl = normalizeHttpUrl(room["rs16"].jsonStringOrNull()),
-        isLive = resolveDouyuLiveStatus(showStatus ?: typeStatus, videoLoop, isLoop) ?: true,
-      )
-    }
   }
 }

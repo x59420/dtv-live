@@ -8,8 +8,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 
 /** Remote cover/avatar with local gradient fallback (same fallback idea as upstream NetworkImage + gradient thumb). */
@@ -27,7 +25,21 @@ fun RemoteImage(
         CoverGradient(fallbackKey, Modifier.fillMaxSize())
         Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.01f)))
         if (cleaned == null) {
-            androidx.compose.material3.Text(label.take(1), color = androidx.compose.ui.graphics.Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+            // Fallback initial follows the active style's type scale; white on the
+            // gradient cover is a legibility colour, kept in both styles.
+            if (LocalMiuixStyle.current) {
+                top.yukonga.miuix.kmp.basic.Text(
+                    label.take(1),
+                    color = androidx.compose.ui.graphics.Color.White,
+                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
+                )
+            } else {
+                androidx.compose.material3.Text(
+                    label.take(1),
+                    color = androidx.compose.ui.graphics.Color.White,
+                    style = MaterialTheme.typography.titleMedium,
+                )
+            }
         } else {
             // Build the request once per URL: creating a fresh ImageRequest in every
             // recomposition made Coil see a different model and re-decode the same cover,

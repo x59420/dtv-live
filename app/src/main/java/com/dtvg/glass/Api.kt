@@ -73,10 +73,6 @@ class PlatformApi(context: Context) {
         out.distinctBy { it.key }
     }
 
-    suspend fun fetchDouyuThreeCates(cate2Id: String): List<Pair<String, String>> = withContext(Dispatchers.IO) {
-        repo.fetchDouyuThreeCate(cate2Id).map { it.id to it.name }
-    }
-
     suspend fun fetchPlaybackOptions(p: Platform, roomId: String) = withContext(Dispatchers.IO) {
         runCatching { repo.fetchPlaybackOptions(up(p), roomId) }.getOrNull()
     }
@@ -124,18 +120,9 @@ class PlatformApi(context: Context) {
         }
     }
 
-    /** Upstream danmaku stream, flattened to text lines for the standalone player screen. */
     /** Raw danmaku events (with phase/failure) for status UI and retry. */
     fun danmakuEvents(p: Platform, roomId: String): kotlinx.coroutines.flow.Flow<dtv.mobile.repo.DanmakuEvent> =
         repo.observeDanmaku(up(p), roomId)
-
-    fun danmakuFlow(p: Platform, roomId: String): kotlinx.coroutines.flow.Flow<String> =
-        kotlinx.coroutines.flow.flow {
-            repo.observeDanmaku(up(p), roomId).collect { event ->
-                val content = event.message?.content
-                if (!content.isNullOrBlank()) emit(content)
-            }
-        }
 
 }
 

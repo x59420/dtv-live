@@ -77,29 +77,6 @@ internal object Tars {
       return this
     }
 
-    fun writeInt64(tag: Int, value: Long): Output {
-      when {
-        value == 0L -> writeHead(TYPE_ZERO_TAG, tag)
-        value in -128L..127L -> {
-          writeHead(TYPE_BYTE, tag)
-          out.write((value.toInt() and 0xff))
-        }
-        value in -32768L..32767L -> {
-          writeHead(TYPE_SHORT, tag)
-          writeI16(value.toShort())
-        }
-        value in Int.MIN_VALUE.toLong()..Int.MAX_VALUE.toLong() -> {
-          writeHead(TYPE_INT, tag)
-          writeI32Raw(value.toInt())
-        }
-        else -> {
-          writeHead(TYPE_LONG, tag)
-          writeI64Raw(value)
-        }
-      }
-      return this
-    }
-
     fun writeString(tag: Int, value: String): Output {
       val bytes = value.toByteArray(Charsets.UTF_8)
       if (bytes.size < 255) {
@@ -239,18 +216,6 @@ internal object Tars {
         TYPE_SHORT -> readI16Raw().toInt()
         TYPE_INT -> readI32Raw()
         else -> error("Tag=$tag expected int32, got type=$type")
-      }
-    }
-
-    fun readInt64(tag: Int, required: Boolean, defaultValue: Long): Long {
-      val type = skipToTag(tag) ?: return if (required) error("Missing required tag=$tag") else defaultValue
-      return when (type) {
-        TYPE_ZERO_TAG -> 0L
-        TYPE_BYTE -> data[pos++].toLong()
-        TYPE_SHORT -> readI16Raw().toLong()
-        TYPE_INT -> readI32Raw().toLong()
-        TYPE_LONG -> readI64Raw()
-        else -> error("Tag=$tag expected int64, got type=$type")
       }
     }
 

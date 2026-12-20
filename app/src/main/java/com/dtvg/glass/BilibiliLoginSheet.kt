@@ -8,19 +8,23 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -34,7 +38,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 
@@ -49,7 +52,15 @@ private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
 
 /**
  * B站登录抽屉：顶部切换「网页登录 / 扫码登录」。
- * 底层是纯色 SolidDrawer（跟手拖动、无 backdrop 玻璃）。
+ * The two interface styles each get their own sheet, tab row, text and buttons
+ * (Miuix: GlassBottomSheet + GlassSegmentedTabRow; Material: ModalBottomSheet +
+ * PrimaryTabRow); only the login logic holders below are shared, never UI.
+ *
+ * Keyboard: window insets are applied exactly once, on the content column
+ * inside each sheet (ime ∪ navigationBars), with the sheets' own insets
+ * padding switched off. The sheet surface therefore extends behind the
+ * keyboard and the content bottom hugs the keyboard top edge with no seam
+ * and no double-counted IME padding.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -61,78 +72,118 @@ fun BilibiliWebLoginSheet(
   onLoggedIn: () -> Unit,
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
-  var tab by remember { mutableIntStateOf(0) }
-  val miuix = state.uiMode == UiModePref.Miuix
-  val body: @Composable () -> Unit = {
-    Column(
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-      verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-      // 网页/扫码 switch in the active style's own tab component
-      if (miuix) {
-        top.yukonga.miuix.kmp.basic.TabRow(
-          tabs = listOf("网页登录", "扫码登录"),
-          selectedTabIndex = tab,
-          onTabSelected = { tab = it },
-        )
-      } else {
-        TabRow(selectedTabIndex = tab) {
-          Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("网页登录") })
-          Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("扫码登录") })
-        }
-      }
-      if (tab == 0) WebLoginBody(miuix, onDismissRequest, onCookieCaptured)
-      else QrLoginBody(miuix, state = state, onLoggedIn = onLoggedIn)
-    }
-  }
   if (state.uiMode == UiModePref.Miuix) {
-    // Miuix style: miuix GlassBottomSheet sampling the page backdrop (the old
-    // sheet built its own detached backdrop, so it never drew)
-    top.yukonga.miuix.kmp.glass.GlassBottomSheet(
-      show = true,
-      onDismissRequest = onDismissRequest,
-      backdrop = backdrop,
-      title = "B站登录",
-    ) { body() }
+    MiuixBilibiliLoginSheet(backdrop, onDismissRequest, onLoggedIn, onCookieCaptured, state)
   } else {
-    ModalBottomSheet(
-      onDismissRequest = onDismissRequest,
-      sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-      containerColor = MaterialTheme.colorScheme.surface,
+    MaterialBilibiliLoginSheet(onDismissRequest, onLoggedIn, onCookieCaptured, state)
+  }
+}
+
+@Composable
+private fun MiuixBilibiliLoginSheet(
+  backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
+  onDismissRequest: () -> Unit,
+  onLoggedIn: () -> Unit,
+  onCookieCaptured: (cookieHeader: String) -> Unit,
+  state: AppState,
+) {
+  var tab by remember { mutableIntStateOf(0) }
+  // KernelSU GlassSegmentedTabRow usage: the page backdrop when there is one,
+  // otherwise an empty LayerBackdrop with surfaceAlpha 0 so the track wears
+  // its opaque resting colour instead of sampling nothing (the old basic
+  // TabRow track was the black-edged bar).
+  val tabBackdrop = backdrop ?: top.yukonga.miuix.kmp.blur.rememberLayerBackdrop()
+  top.yukonga.miuix.kmp.glass.GlassBottomSheet(
+    show = true,
+    onDismissRequest = onDismissRequest,
+    backdrop = backdrop,
+    title = "B站登录",
+    // Insets are applied on the content below, not by the sheet host.
+    defaultWindowInsetsPadding = false,
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+        // GlassBottomSheet insideMargin is 12dp; +12 here = 24dp sheet margin.
+        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-      Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-        Text(
-          "B站登录",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onSurface,
-          modifier = Modifier.padding(horizontal = 16.dp),
-        )
-        body()
-      }
+      top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
+        tabs = listOf("网页登录", "扫码登录"),
+        selectedIndex = tab,
+        onSelect = { tab = it },
+        backdrop = tabBackdrop,
+        surfaceAlpha = if (backdrop != null) 1f else 0f,
+        modifier = Modifier.fillMaxWidth(),
+      )
+      if (tab == 0) MiuixWebLoginBody(onDismissRequest, onCookieCaptured)
+      else MiuixQrLoginBody(state, onLoggedIn)
     }
   }
 }
 
-@SuppressLint("SetJavaScriptEnabled")
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WebLoginBody(
-  miuix: Boolean,
+private fun MaterialBilibiliLoginSheet(
   onDismissRequest: () -> Unit,
+  onLoggedIn: () -> Unit,
   onCookieCaptured: (cookieHeader: String) -> Unit,
+  state: AppState,
 ) {
-  val context = LocalContext.current
-  val cookieManager = remember {
-    CookieManager.getInstance().apply { setAcceptCookie(true) }
-  }
-  val webView = remember(context) {
-    WebView(context).apply {
-      settings.javaScriptEnabled = true
-      settings.domStorageEnabled = true
-      settings.userAgentString = settings.userAgentString + " DTV-Mobile"
+  var tab by remember { mutableIntStateOf(0) }
+  ModalBottomSheet(
+    onDismissRequest = onDismissRequest,
+    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    // KernelSU Material sheet container; the tab row uses the same colour so
+    // it sits flush in the sheet instead of wearing its own surface.
+    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    // Insets are applied on the content below, not by the sheet.
+    contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+        .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
+      verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+      Text(
+        "B站登录",
+        style = MaterialTheme.typography.titleLarge,
+        color = MaterialTheme.colorScheme.onSurface,
+      )
+      // KernelSU ExpressiveTabRow norm: PrimaryTabRow on surfaceContainer,
+      // titleSmall labels, onSurface / onSurfaceVariant content colours.
+      PrimaryTabRow(
+        selectedTabIndex = tab,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        contentColor = MaterialTheme.colorScheme.onSurface,
+      ) {
+        listOf("网页登录", "扫码登录").forEachIndexed { index, label ->
+          Tab(
+            selected = tab == index,
+            onClick = { tab = index },
+            selectedContentColor = MaterialTheme.colorScheme.onSurface,
+            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            text = { Text(label, style = MaterialTheme.typography.titleSmall) },
+          )
+        }
+      }
+      if (tab == 0) MaterialWebLoginBody(onDismissRequest, onCookieCaptured)
+      else MaterialQrLoginBody(state, onLoggedIn)
     }
   }
-  var status by remember { mutableStateOf("请在网页登录 B站 账号") }
-  var lastCookie by remember { mutableStateOf<String?>(null) }
+}
+
+// ---------------- shared login logic (no UI) ----------------
+
+private class WebLoginHolder(
+  val webView: WebView,
+  private val cookieManager: CookieManager,
+  private val onDismissRequest: () -> Unit,
+  private val onCookieCaptured: (cookieHeader: String) -> Unit,
+) {
+  var status by mutableStateOf("请在网页登录 B站 账号")
+  private var lastCookie: String? = null
 
   fun probeAndMaybeFinish() {
     val merged = listOfNotNull(
@@ -150,109 +201,196 @@ private fun WebLoginBody(
       onDismissRequest()
     }
   }
+}
 
-  DisposableEffect(Unit) {
-    webView.webViewClient = object : WebViewClient() {
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun rememberWebLogin(
+  onDismissRequest: () -> Unit,
+  onCookieCaptured: (cookieHeader: String) -> Unit,
+): WebLoginHolder {
+  val context = LocalContext.current
+  val holder = remember(context) {
+    val cookieManager = CookieManager.getInstance().apply { setAcceptCookie(true) }
+    val webView = WebView(context).apply {
+      settings.javaScriptEnabled = true
+      settings.domStorageEnabled = true
+      settings.userAgentString = settings.userAgentString + " DTV-Mobile"
+    }
+    WebLoginHolder(webView, cookieManager, onDismissRequest, onCookieCaptured)
+  }
+
+  DisposableEffect(holder) {
+    holder.webView.webViewClient = object : WebViewClient() {
       override fun onPageFinished(view: WebView?, url: String?) {
-        probeAndMaybeFinish()
+        holder.probeAndMaybeFinish()
       }
     }
-    runCatching { cookieManager.setAcceptThirdPartyCookies(webView, true) }
-    webView.loadUrl(BILIBILI_LOGIN_URL)
+    runCatching {
+      CookieManager.getInstance().setAcceptThirdPartyCookies(holder.webView, true)
+    }
+    holder.webView.loadUrl(BILIBILI_LOGIN_URL)
     onDispose {
-      runCatching { webView.stopLoading() }
-      runCatching { webView.destroy() }
+      runCatching { holder.webView.stopLoading() }
+      runCatching { holder.webView.destroy() }
     }
   }
+  return holder
+}
 
-  if (miuix) {
-    top.yukonga.miuix.kmp.basic.Text(status, fontSize = 15.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
-  } else {
-    Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-  }
-  AndroidView(
-    factory = { webView },
-    modifier = Modifier.fillMaxWidth().height(380.dp),
-  )
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    if (miuix) {
-      top.yukonga.miuix.kmp.basic.TextButton(text = "关闭", onClick = onDismissRequest)
-      top.yukonga.miuix.kmp.basic.TextButton(text = "完成", onClick = { probeAndMaybeFinish() })
-    } else {
-      TextButton(onClick = onDismissRequest) { Text("关闭") }
-      TextButton(onClick = { probeAndMaybeFinish() }) { Text("完成") }
-    }
-  }
-  Spacer(Modifier.height(12.dp))
+private class QrLoginHolder {
+  var qrUrl by mutableStateOf<String?>(null)
+  var status by mutableStateOf("正在生成二维码…")
+  var error by mutableStateOf<String?>(null)
+  var retryNonce by mutableIntStateOf(0)
 }
 
 @Composable
-private fun QrLoginBody(miuix: Boolean, state: AppState, onLoggedIn: () -> Unit) {
-  var qrUrl by remember { mutableStateOf<String?>(null) }
-  var status by remember { mutableStateOf("正在生成二维码…") }
-  var error by remember { mutableStateOf<String?>(null) }
-  var retryNonce by remember { mutableIntStateOf(0) }
-
-  LaunchedEffect(retryNonce) {
-    qrUrl = null
-    error = null
-    status = "正在生成二维码…"
+private fun rememberQrLogin(state: AppState, onLoggedIn: () -> Unit): QrLoginHolder {
+  val holder = remember { QrLoginHolder() }
+  LaunchedEffect(holder.retryNonce) {
+    holder.qrUrl = null
+    holder.error = null
+    holder.status = "正在生成二维码…"
     val code = state.api.generateBilibiliQrCode()
     if (code == null) {
-      error = "二维码生成失败，请检查网络后重试"
+      holder.error = "二维码生成失败，请检查网络后重试"
       return@LaunchedEffect
     }
-    qrUrl = code.url
-    status = "请使用 B站 App 扫码登录"
+    holder.qrUrl = code.url
+    holder.status = "请使用 B站 App 扫码登录"
     while (true) {
       delay(2000)
       val r = state.api.pollBilibiliQrCode(code.qrcodeKey) ?: continue
       when (r.status.name) {
-        "Waiting" -> status = "等待扫码…"
-        "Scanned" -> status = "已扫码，请在手机上确认"
-        "Expired" -> { status = "二维码已过期，请重新打开"; break }
-        "Confirmed" -> { status = "登录成功"; onLoggedIn(); break }
-        "Failed" -> { status = "登录失败：${r.message ?: "未知错误"}"; break }
+        "Waiting" -> holder.status = "等待扫码…"
+        "Scanned" -> holder.status = "已扫码，请在手机上确认"
+        "Expired" -> { holder.status = "二维码已过期，请重新打开"; break }
+        "Confirmed" -> { holder.status = "登录成功"; onLoggedIn(); break }
+        "Failed" -> { holder.status = "登录失败：${r.message ?: "未知错误"}"; break }
       }
     }
   }
+  return holder
+}
 
+@Composable
+private fun qrBitmap(url: String) = remember(url) {
+  runCatching {
+    val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 1)
+    val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(url, com.google.zxing.BarcodeFormat.QR_CODE, 420, 420, hints)
+    val w = matrix.width
+    val h = matrix.height
+    val pixels = IntArray(w * h)
+    for (y in 0 until h) for (x in 0 until w) {
+      pixels[y * w + x] = if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
+    }
+    android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
+  }.getOrNull()
+}
+
+// ---------------- Miuix bodies ----------------
+
+@Composable
+private fun MiuixWebLoginBody(
+  onDismissRequest: () -> Unit,
+  onCookieCaptured: (cookieHeader: String) -> Unit,
+) {
+  val holder = rememberWebLogin(onDismissRequest, onCookieCaptured)
+  top.yukonga.miuix.kmp.basic.Text(
+    holder.status,
+    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+  )
+  AndroidView(
+    factory = { holder.webView },
+    // Fixed height: the passport page needs a stable viewport inside the sheet.
+    modifier = Modifier.fillMaxWidth().height(380.dp),
+  )
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    top.yukonga.miuix.kmp.basic.TextButton(text = "关闭", onClick = onDismissRequest)
+    top.yukonga.miuix.kmp.basic.TextButton(text = "完成", onClick = { holder.probeAndMaybeFinish() })
+  }
+}
+
+@Composable
+private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
+  val holder = rememberQrLogin(state, onLoggedIn)
   Column(
     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(10.dp),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    val url = qrUrl
-    if (url != null) {
-      val bmp = remember(url) {
-        runCatching {
-          val hints = mapOf(com.google.zxing.EncodeHintType.MARGIN to 1)
-          val matrix = com.google.zxing.qrcode.QRCodeWriter().encode(url, com.google.zxing.BarcodeFormat.QR_CODE, 420, 420, hints)
-          val w = matrix.width
-          val h = matrix.height
-          val pixels = IntArray(w * h)
-          for (y in 0 until h) for (x in 0 until w) {
-            pixels[y * w + x] = if (matrix.get(x, y)) android.graphics.Color.BLACK else android.graphics.Color.WHITE
-          }
-          android.graphics.Bitmap.createBitmap(pixels, w, h, android.graphics.Bitmap.Config.ARGB_8888)
-        }.getOrNull()
-      }
-      if (bmp != null) {
+    holder.qrUrl?.let { url ->
+      qrBitmap(url)?.let { bmp ->
         Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
       }
     }
-    if (miuix) {
-      top.yukonga.miuix.kmp.basic.Text(status, fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
-    } else {
-      Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    top.yukonga.miuix.kmp.basic.Text(
+      holder.status,
+      style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+      color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+    )
+    holder.error?.let {
+      top.yukonga.miuix.kmp.basic.Text(
+        it,
+        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2,
+        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error,
+      )
     }
-    error?.let {
-      if (miuix) top.yukonga.miuix.kmp.basic.Text(it, fontSize = 12.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error)
-      else Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
+      top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { holder.retryNonce += 1 })
     }
-    if (error != null || status.contains("过期") || status.contains("失败")) {
-      if (miuix) top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { retryNonce += 1 })
-      else TextButton(onClick = { retryNonce += 1 }) { Text("重试") }
+  }
+}
+
+// ---------------- Material bodies ----------------
+
+@Composable
+private fun MaterialWebLoginBody(
+  onDismissRequest: () -> Unit,
+  onCookieCaptured: (cookieHeader: String) -> Unit,
+) {
+  val holder = rememberWebLogin(onDismissRequest, onCookieCaptured)
+  Text(
+    holder.status,
+    style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant,
+  )
+  AndroidView(
+    factory = { holder.webView },
+    // Fixed height: the passport page needs a stable viewport inside the sheet.
+    modifier = Modifier.fillMaxWidth().height(380.dp),
+  )
+  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+    TextButton(onClick = onDismissRequest) { Text("关闭") }
+    TextButton(onClick = { holder.probeAndMaybeFinish() }) { Text("完成") }
+  }
+}
+
+@Composable
+private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
+  val holder = rememberQrLogin(state, onLoggedIn)
+  Column(
+    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    horizontalAlignment = Alignment.CenterHorizontally,
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    holder.qrUrl?.let { url ->
+      qrBitmap(url)?.let { bmp ->
+        Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
+      }
+    }
+    Text(
+      holder.status,
+      style = MaterialTheme.typography.bodySmall,
+      color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    holder.error?.let {
+      Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
+    if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
+      TextButton(onClick = { holder.retryNonce += 1 }) { Text("重试") }
     }
   }
 }

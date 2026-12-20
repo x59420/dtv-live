@@ -2,7 +2,6 @@ package dtv.mobile.platform.douyin
 
 import dtv.mobile.platform.common.arrayAt
 import dtv.mobile.platform.common.jsonBooleanOrNull
-import dtv.mobile.platform.common.jsonLongOrNull
 import dtv.mobile.platform.common.jsonObjects
 import dtv.mobile.platform.common.jsonStringOrNull
 import dtv.mobile.platform.common.objectAt

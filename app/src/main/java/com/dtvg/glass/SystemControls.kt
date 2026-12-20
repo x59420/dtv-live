@@ -3,10 +3,7 @@ package com.dtvg.glass
 import android.content.Context
 import android.media.AudioManager
 import android.provider.Settings
-import android.view.WindowManager
 import androidx.activity.ComponentActivity
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 
 /** Real system brightness (window attribute) and media volume control for player gestures. */
 class SystemControls(private val context: Context) {

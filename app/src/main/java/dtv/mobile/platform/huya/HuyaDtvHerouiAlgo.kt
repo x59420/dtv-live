@@ -90,19 +90,6 @@ internal object HuyaDtvHerouiAlgo {
     return HuyaChatDecoded(user = nick, content = text)
   }
 
-  fun peekCmds(data: ByteArray): Pair<Int?, Int?> {
-    val ios = Tars.Input(data)
-    val top = ios.readInt32(0, required = false, defaultValue = -1)
-    val b1 = ios.readBytes(1, required = false, defaultValue = ByteArray(0))
-    val nested = if (b1.isNotEmpty()) {
-      val inner = Tars.Input(b1)
-      inner.readInt32(1, required = false, defaultValue = -1)
-    } else {
-      null
-    }
-    return top to nested
-  }
-
   private fun decodeBestEffort(bytes: ByteArray): String {
     if (bytes.isEmpty()) return ""
     val utf8 = bytes.toString(Charsets.UTF_8)
