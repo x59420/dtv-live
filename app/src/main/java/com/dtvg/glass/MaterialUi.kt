@@ -1656,7 +1656,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                     MaterialSwitchRow(
                         title = "启用 Monet 颜色",
                         checked = state.miuixMonet,
-                        onCheckedChange = { state.setMiuixMonet(it) },
+                        onCheckedChange = { state.updateMiuixMonet(it) },
                     )
                 },
                 {

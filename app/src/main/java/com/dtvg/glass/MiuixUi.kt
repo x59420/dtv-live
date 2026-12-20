@@ -1518,7 +1518,7 @@ fun MiuixThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBehav
                 SwitchPreference(
                     title = "启用 Monet 颜色",
                     checked = state.miuixMonet,
-                    onCheckedChange = { state.setMiuixMonet(it) },
+                    onCheckedChange = { state.updateMiuixMonet(it) },
                 )
                 AnimatedVisibility(visible = state.miuixMonet) {
                     Column {

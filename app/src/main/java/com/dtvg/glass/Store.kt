@@ -131,8 +131,8 @@ class AppState(context: Context) {
         persist()
     }
 
-    /** KernelSU setMiuixMonet: toggling converts the colour mode to/from its Monet variant. */
-    fun setMiuixMonet(on: Boolean) {
+    /** KernelSU updateMiuixMonet: toggling converts the colour mode to/from its Monet variant. */
+    fun updateMiuixMonet(on: Boolean) {
         miuixMonet = on
         colorModePref = if (on) colorModePref.toMonetMode() else colorModePref.toNonMonetMode()
         persist()
