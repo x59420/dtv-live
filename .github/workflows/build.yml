@@ -20,8 +20,8 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;36.1.0" || "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37" "build-tools;36.1.0"
       - name: Restore signing key
         env:
-          DTV_KEYSTORE_B64: ${{ secrets.DTV_KEYSTORE_B64 }}
-        run: printf %s "$DTV_KEYSTORE_B64" | tr -d "[:space:]" | base64 -d --ignore-garbage > dtv-release.keystore
+          DTV_STORE_PASSWORD: ${{ secrets.DTV_STORE_PASSWORD }}
+        run: openssl enc -d -aes-256-cbc -pbkdf2 -in dtv-release.keystore.enc -out dtv-release.keystore -pass env:DTV_STORE_PASSWORD
       - name: Build release APK
         env:
           DTV_STORE_PASSWORD: ${{ secrets.DTV_STORE_PASSWORD }}
