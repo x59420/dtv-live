@@ -65,8 +65,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.awaitFirstDown
-import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -1834,7 +1833,7 @@ internal fun SwipeBackBox(
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Final)
                         val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                        if (change.changedToUpOrCanceled()) {
+                        if (!change.pressed) {
                             if (dragging) {
                                 if (offset.value > threshold || velocity > 1000f) {
                                     offset.animateTo(size.width.toFloat(), tween(220))

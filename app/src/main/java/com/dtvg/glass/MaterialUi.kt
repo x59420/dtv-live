@@ -686,7 +686,7 @@ private fun MaterialSwipeToDeleteRow(
             modifier = Modifier.fillMaxWidth()
                 .offset { IntOffset(offsetX.toInt(), 0) }
                 .pointerInput(streamer.key) {
-                    androidx.compose.foundation.gestures.detectHorizontalDragGestures(
+                    androidx.compose.foundation.gestures.detectDragGestures(
                         onDragEnd = {
                             if (offsetX < -(revealPx + 48f)) onDelete()
                             else offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
@@ -696,7 +696,7 @@ private fun MaterialSwipeToDeleteRow(
                         },
                     ) { change, dragAmount ->
                         change.consume()
-                        val next = offsetX + dragAmount
+                        val next = offsetX + dragAmount.x
                         offsetX = if (next < -revealPx) {
                             -revealPx + (next + revealPx) * 0.22f
                         } else next.coerceAtMost(0f)
