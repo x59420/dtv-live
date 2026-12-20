@@ -21,7 +21,7 @@ jobs:
       - name: Restore signing key
         env:
           DTV_KEYSTORE_B64: ${{ secrets.DTV_KEYSTORE_B64 }}
-        run: echo "$DTV_KEYSTORE_B64" | base64 -d > dtv-release.keystore
+        run: printf %s "$DTV_KEYSTORE_B64" | tr -d "[:space:]" | base64 -d --ignore-garbage > dtv-release.keystore
       - name: Build release APK
         env:
           DTV_STORE_PASSWORD: ${{ secrets.DTV_STORE_PASSWORD }}
