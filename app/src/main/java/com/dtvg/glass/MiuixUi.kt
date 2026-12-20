@@ -597,6 +597,14 @@ fun MiuixApp(state: AppState) {
                 state.screen in tabScreens ||
                     (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
             } else state.screen == forced
+            // Tap selection follows state.screen at once (see pager sync
+            // above). A user swipe previews with currentPage (flips as the
+            // page crosses halfway) and keeps previewing after release until
+            // the pager settles (pagerWasDragged): targetPage only updated
+            // late and dropping the preview on release snapped the capsule
+            // back to the old tab, then jumped -- the tab felt dull, then went.
+            val dockSelected =
+                if (shellScreen in tabScreens && (pagerDragged || pagerWasDragged)) pagerState.currentPage else dockIndex
             Box(Modifier.fillMaxSize().background(surface)) {
                 Scaffold(
                     containerColor = surface,
@@ -617,24 +625,25 @@ fun MiuixApp(state: AppState) {
                     },
                     bottomBar = {
                         if (shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
-                            MiuixDock(
-                                state = state,
-                                tabs = tabs,
-                                // Tap selection follows state.screen at once (see
-                                // pager sync above). A user swipe previews with
-                                // currentPage (flips as the page crosses halfway)
-                                // and keeps previewing after release until the
-                                // pager settles (pagerWasDragged): targetPage only
-                                // updated late and dropping the preview on release
-                                // snapped the capsule back to the old tab, then
-                                // jumped -- the tab felt dull, then went.
-                                selected = if (shellScreen in tabScreens && (pagerDragged || pagerWasDragged)) pagerState.currentPage else dockIndex,
-                                onNavigate = onNavigate,
-                                onAllPlatforms = { showPlatformPopup = true },
-                                platformAnchor = platformAnchor,
-                                pageBackdrop = pageBackdrop,
-                                kyantBackdrop = kyantBackdrop,
-                            )
+                            if (state.dockPref == DockPref.FLOATING) {
+                                // Reserve the Liquid dock's height here; the
+                                // dock itself is drawn after the morph menu
+                                // below so opening the all-platforms menu
+                                // never hides it (same as the Miuix dock,
+                                // which stays visible under its menu).
+                                Box(Modifier.fillMaxWidth().navigationBarsPadding().height(76.dp))
+                            } else {
+                                MiuixDock(
+                                    state = state,
+                                    tabs = tabs,
+                                    selected = dockSelected,
+                                    onNavigate = onNavigate,
+                                    onAllPlatforms = { showPlatformPopup = true },
+                                    platformAnchor = platformAnchor,
+                                    pageBackdrop = pageBackdrop,
+                                    kyantBackdrop = kyantBackdrop,
+                                )
+                            }
                         }
                     },
                 ) { innerPadding ->
@@ -825,6 +834,48 @@ fun MiuixApp(state: AppState) {
                                 onNavigate(Screen.PLATFORM)
                             })
                         }
+                    }
+                }
+                // Liquid dock above the morph menu: only the all-platforms
+                // button morphs into the menu; the tabs capsule stays
+                // visible while the menu is open, like the Miuix dock.
+                // While the menu is open, taps on the dock dismiss it
+                // (outside-tap behaviour) instead of switching tabs.
+                if (forced == null && shellScreen != Screen.SEARCH && shellScreen != Screen.THEME &&
+                    state.dockPref == DockPref.FLOATING
+                ) {
+                    Box(
+                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .then(
+                                if (showPlatformPopup) {
+                                    Modifier.pointerInput(showPlatformPopup) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                val event = awaitPointerEvent(
+                                                    androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                                                )
+                                                event.changes.forEach { it.consume() }
+                                                if (event.changes.any { !it.pressed }) {
+                                                    showPlatformPopup = false
+                                                }
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                },
+                            ),
+                    ) {
+                        MiuixDock(
+                            state = state,
+                            tabs = tabs,
+                            selected = dockSelected,
+                            onNavigate = onNavigate,
+                            onAllPlatforms = { showPlatformPopup = true },
+                            platformAnchor = platformAnchor,
+                            pageBackdrop = pageBackdrop,
+                            kyantBackdrop = kyantBackdrop,
+                        )
                     }
                 }
             }
