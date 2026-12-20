@@ -18,8 +18,8 @@ android {
         // miuix-blur (same as KernelSU) requires API 33+
         minSdk = 33
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.0.1"
+        versionCode = 3
+        versionName = "1.0.2"
     }
 
     buildFeatures { compose = true }
@@ -41,17 +41,21 @@ android {
     // has the same signature, so new builds install over the old one and
     // app data (follows/settings) is kept. Do not publish this keystore.
     signingConfigs {
+        // Keystore and passwords come from CI secrets (repo is public);
+        // locally, drop dtv-release.keystore in the root and set the env vars.
+        val storePass = System.getenv("DTV_STORE_PASSWORD")
+        val keyPass = System.getenv("DTV_KEY_PASSWORD") ?: storePass
         getByName("debug") {
             storeFile = rootProject.file("dtv-release.keystore")
-            storePassword = "dtvglass"
+            storePassword = storePass
             keyAlias = "dtv"
-            keyPassword = "dtvglass"
+            keyPassword = keyPass
         }
         create("release") {
             storeFile = rootProject.file("dtv-release.keystore")
-            storePassword = "dtvglass"
+            storePassword = storePass
             keyAlias = "dtv"
-            keyPassword = "dtvglass"
+            keyPassword = keyPass
         }
     }
 

@@ -25,7 +25,7 @@
 ./gradlew assembleRelease
 ```
 
-仓库带固定签名钥匙 `dtv-release.keystore`，debug 与 release 同签名，新版可直接覆盖安装、保留关注与设置。本仓库为私有仓库，钥匙不要外传。
+签名钥匙不进仓库：CI 从 Actions Secrets（`DTV_KEYSTORE_B64`、`DTV_STORE_PASSWORD`、`DTV_KEY_PASSWORD`）注入，debug 与 release 同签名，新版可直接覆盖安装、保留关注与设置。本地构建把 `dtv-release.keystore` 放到根目录并设置同名环境变量。
 
 CI：推送 `main` 自动构建并发布 Release（APK 在 Release 附件里）。
 

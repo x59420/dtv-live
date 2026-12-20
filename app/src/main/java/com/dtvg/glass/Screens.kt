@@ -259,7 +259,10 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 // once the new session is Ready (or messages arrive) it is no longer an error.
                 if (ev.phase == dtv.mobile.repo.DanmakuPhase.Ready) {
                     danmakuError = null
-                } else if (ev.failure != null && !danmakuConnected) {
+                } else if (ev.failure != null && ev.phase == dtv.mobile.repo.DanmakuPhase.Degraded) {
+                    // The supervisor reconnects on its own; only surface a failure
+                    // once it has degraded (repeated startup failures), not on
+                    // every transient reconnect.
                     danmakuError = "弹幕连接失败：${danmakuFailureText(ev.failure)}"
                 }
                 val line = ev.message?.content
