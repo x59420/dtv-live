@@ -3,12 +3,10 @@ package com.dtvg.glass
 
 import android.app.Activity
 import android.os.Build
-import androidx.activity.compose.PredictiveBackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -60,13 +58,21 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.automirrored.rounded.MenuOpen
+import androidx.compose.material.icons.rounded.AspectRatio
+import androidx.compose.material.icons.rounded.DesignServices
+import androidx.compose.material.icons.rounded.Style
+import androidx.compose.material.icons.rounded.Swipe
+import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenuGroup
+import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.MenuDefaults
+import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -108,15 +114,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.filter
@@ -133,6 +143,11 @@ import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 
 /**
  * Material interface style (KernelSU UiMode.Material): same screens, state and gestures
@@ -192,24 +207,31 @@ fun MaterialApp(state: AppState) {
             else -> state.screen = Screen.HOME
         }
     }
-    // Predictive back progress drives the page transform (same as the Miuix shell)
-    val backProgress = remember { Animatable(0f) }
-    var swipeFraction by remember { mutableFloatStateOf(0f) }
-    val isSubpage = state.screen == Screen.SEARCH || state.screen == Screen.THEME
-    if (state.screen != Screen.HOME) {
-        if (state.enablePredictiveBack && isSubpage) {
-            PredictiveBackHandler { progress ->
-                try {
-                    progress.collect { backProgress.snapTo(it.progress) }
-                    backProgress.snapTo(0f)
-                    handleBack()
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    backProgress.animateTo(0f, spring())
-                }
+    // NavDisplay back stack mirrors state.screen (the single source of truth; navigate/
+    // goBack semantics unchanged). Declared above the player branch so the stack survives
+    // a trip to the player, which lives outside NavDisplay.
+    val navBackStack = rememberNavBackStack<DtvRoute>(DtvRoute.Main)
+    var lastTabScreen by remember {
+        mutableStateOf(if (state.screen in tabScreens) state.screen else Screen.HOME)
+    }
+    LaunchedEffect(state.screen) {
+        when (state.screen) {
+            Screen.SEARCH -> if (navBackStack.lastOrNull() != DtvRoute.Search) navBackStack.add(DtvRoute.Search)
+            Screen.THEME -> if (navBackStack.lastOrNull() != DtvRoute.Theme) navBackStack.add(DtvRoute.Theme)
+            // Player is not a route: leave the stack untouched so returning to a
+            // subpage (search -> player -> back) lands back on that subpage entry.
+            Screen.PLAYER -> Unit
+            else -> {
+                lastTabScreen = state.screen
+                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
             }
-        } else {
-            androidx.activity.compose.BackHandler { handleBack() }
         }
+    }
+    // Subpage back (system gesture/button and swipe-dismiss) goes through NavDisplay
+    // onBack, predictive transition included; only tab -> HOME and player exit keep an
+    // explicit BackHandler. HOME keeps none so system back still exits the app.
+    if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.HOME)) {
+        androidx.activity.compose.BackHandler { handleBack() }
     }
     if (state.screen == Screen.PLAYER) {
         Box(Modifier.fillMaxSize()) {
@@ -226,57 +248,34 @@ fun MaterialApp(state: AppState) {
             )
         }
     } else {
-        Box(Modifier.fillMaxSize()) {
-        // Previous page underneath during back gestures, like KernelSU NavDisplay:
-        // the subpage slides/scales away and reveals the page it came from.
-        val gestureP = maxOf(backProgress.value, swipeFraction)
-        if (isSubpage && gestureP > 0f) {
-            Box(
-                Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer).graphicsLayer {
-                    val sc = 0.92f + 0.08f * gestureP
-                    scaleX = sc
-                    scaleY = sc
-                    alpha = 0.6f + 0.4f * gestureP
-                }
-            ) {
-                if (state.screen == Screen.THEME) MaterialSettings(state, PaddingValues(0.dp)) else MaterialPlatform(state, PaddingValues(0.dp), onOpen = {})
-            }
-        }
-        SwipeBackBox(
-            state = state,
-            enabled = state.screen == Screen.SEARCH || state.screen == Screen.THEME,
-            onBack = handleBack,
-            onOffsetFraction = { swipeFraction = it },
-        ) {
-            Box(
-                Modifier.fillMaxSize()
-                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                    .graphicsLayer {
-                        val p = backProgress.value
-                        translationX = p * size.width * 0.38f
-                        val scale = 1f - 0.08f * p
-                        scaleX = scale
-                        scaleY = scale
-                        clip = p > 0f
-                        shape = RoundedCornerShape((p * 28f).dp)
-                    }
-            ) {
+        // One shell per NavDisplay entry. forced pins a subpage entry to its own screen so
+        // it does not switch early during the transition; the Main entry follows the tab
+        // screen, falling back to the last tab while a subpage is on top so the page
+        // underneath stays the real tab page.
+        @Composable
+        fun Shell(forced: Screen?) {
+            val shellScreen = forced ?: if (state.screen in tabScreens) state.screen else lastTabScreen
+            // Overlays/mini player/snackbar live only in the top entry's shell, otherwise
+            // both entries would compose them (two sheets, two mini players) mid-transition.
+            val shellActive = if (forced == null) state.screen in tabScreens else state.screen == forced
+            Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
                     topBar = {
                         MaterialTopBar(
                             state = state,
+                            screenOverride = shellScreen,
                             scrollBehavior = scrollBehavior,
                             onAllPlatforms = { showPlatforms = true },
                         )
                     },
-                    snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+                    snackbarHost = { if (shellActive) SnackbarHost(hostState = snackbarHostState) },
                     bottomBar = {
-                        if (state.screen != Screen.SEARCH && state.screen != Screen.THEME) {
+                        if (shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
                             MaterialBottomBar(
                                 state = state,
                                 tabs = tabs,
-                                selected = if (state.screen in tabScreens) pagerState.targetPage else dockIndex,
+                                selected = if (shellScreen in tabScreens) pagerState.targetPage else dockIndex,
                                 onNavigate = onNavigate,
                                 onAllPlatforms = { showPlatforms = true },
                             )
@@ -288,7 +287,7 @@ fun MaterialApp(state: AppState) {
                             .background(MaterialTheme.colorScheme.surfaceContainer)
                             .nestedScroll(scrollBehavior.nestedScrollConnection),
                     ) {
-                        when (state.screen) {
+                        when (shellScreen) {
                             Screen.SEARCH -> MaterialSearch(state, innerPadding, onOpen = { state.openPlayer(it) })
                             Screen.THEME -> MaterialThemeSettings(state, innerPadding)
                             else -> {
@@ -331,6 +330,7 @@ fun MaterialApp(state: AppState) {
                                 }
                             }
                         }
+                        if (shellActive) {
                         if (state.miniStreamer != null && state.allowPip) {
                             MiuixPlayerStyle {
                                 MiniPlayerWindow(state, onOpen = { state.openPlayer(state.miniStreamer!!) })
@@ -355,21 +355,37 @@ fun MaterialApp(state: AppState) {
                                     },
                                 )
                             }
+                        }
                     }
                 }
             }
         }
-    }
+        // Read outside the NavDisplay builder: the builder only reruns when its lambda
+        // changes, so capturing the toggle here is what makes it take effect (KernelSU).
+        val swipeDismiss = if (state.enableSwipeDismiss) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
+        NavDisplay(
+            backStack = navBackStack,
+            effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+            // goBack() moves state.screen; the sync effect above pops the stack.
+            // Popping here as well would double-pop.
+            onBack = handleBack,
+        ) {
+            entry<DtvRoute.Main>(swipeDismiss = NavSwipeDirection.None) { Shell(null) }
+            entry<DtvRoute.Search>(swipeDismiss = swipeDismiss) { Shell(Screen.SEARCH) }
+            entry<DtvRoute.Theme>(swipeDismiss = swipeDismiss) { Shell(Screen.THEME) }
         }
+    }
 }
 
 @Composable
 private fun MaterialTopBar(
     state: AppState,
+    screenOverride: Screen? = null,
     scrollBehavior: TopAppBarScrollBehavior,
     onAllPlatforms: () -> Unit,
 ) {
-    val title = when (state.screen) {
+    val screen = screenOverride ?: state.screen
+    val title = when (screen) {
         Screen.HOME -> "关注列表"
         Screen.PLATFORM -> state.platform.title
         Screen.RECENT -> "最近播放"
@@ -378,7 +394,7 @@ private fun MaterialTopBar(
         Screen.THEME -> "主题设置"
         else -> ""
     }
-    val showBack = state.screen == Screen.SEARCH || state.screen == Screen.THEME
+    val showBack = screen == Screen.SEARCH || screen == Screen.THEME
     LargeFlexibleTopAppBar(
         title = { Text(title) },
         navigationIcon = {
@@ -387,8 +403,9 @@ private fun MaterialTopBar(
                 IconButton(
                     modifier = Modifier.padding(horizontal = 10.dp),
                     onClick = {
-                        if (!state.goBack()) {
-                            state.screen = if (state.screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
+                        // ignore taps on the exiting entry mid-transition
+                        if (state.screen == screen && !state.goBack()) {
+                            state.screen = if (screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
                         }
                     },
                     colors = IconButtonDefaults.iconButtonColors(
@@ -401,7 +418,7 @@ private fun MaterialTopBar(
             }
         },
         actions = {
-            if (state.screen == Screen.PLATFORM) {
+            if (screen == Screen.PLATFORM) {
                 IconButton(onClick = { state.navigate(Screen.SEARCH) }) {
                     Icon(Icons.Filled.Search, contentDescription = "搜索")
                 }
@@ -857,7 +874,7 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues) {
             }
             item(span = { GridItemSpan(2) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    MaterialSectionTitle(if (refreshing) "置顶主播 · 刷新中…" else "置顶主播")
+                    MaterialSectionTitle("置顶主播")
                     MaterialPinnedRow(state, pinnedRooms, onOpen = { state.openPlayer(it) })
                 }
             }
@@ -1434,12 +1451,14 @@ private fun MaterialInfoRow(
 private fun MaterialSwitchRow(
     title: String,
     summary: String? = null,
+    icon: androidx.compose.ui.graphics.vector.ImageVector? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
 ) {
     ListItem(
         headlineContent = { Text(title) },
         supportingContent = summary?.let { { Text(it) } },
+        leadingContent = if (icon != null) ({ Icon(icon, contentDescription = title) }) else null,
         trailingContent = { Switch(checked = checked, onCheckedChange = onCheckedChange) },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
         modifier = Modifier.clickable { onCheckedChange(!checked) },
@@ -1456,39 +1475,70 @@ private fun MaterialDropdownRow(
     enabled: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
+    // KernelSU SegmentedDropdownItem: press-position anchored expressive menu,
+    // trailing selected value in primary, selectable items with check + item shapes.
+    val haptic = LocalHapticFeedback.current
     var expanded by remember { mutableStateOf(false) }
-    Box {
+    var anchorOffset by remember { mutableStateOf(IntOffset.Zero) }
+    val safeIndex = if (items.isEmpty()) -1 else selectedIndex.coerceIn(0, items.lastIndex)
+    Box(
+        modifier = Modifier.pointerInput(Unit) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                anchorOffset = IntOffset(down.position.x.roundToInt(), down.position.y.roundToInt())
+            }
+        },
+    ) {
         ListItem(
             headlineContent = { Text(title, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant) },
             supportingContent = if (summary != null) ({ Text(summary) }) else null,
             leadingContent = if (icon != null) ({ Icon(icon, contentDescription = title) }) else null,
             trailingContent = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        items.getOrElse(selectedIndex) { "" },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontSize = 14.sp,
-                    )
-                    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null)
-                }
+                Text(
+                    text = if (safeIndex >= 0) items[safeIndex] else "",
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.fillMaxWidth(0.3f),
+                    color = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             },
             colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-            modifier = Modifier.clickable(enabled = enabled) { expanded = true },
+            modifier = Modifier.clickable(enabled = enabled) {
+                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                expanded = true
+            },
         )
-        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            items.forEachIndexed { idx, label ->
-                DropdownMenuItem(
-                    text = { Text(label) },
-                    leadingIcon = if (idx == selectedIndex) {
-                        { Icon(Icons.Filled.Check, contentDescription = null) }
-                    } else {
-                        null
-                    },
-                    onClick = {
-                        expanded = false
-                        onSelect(idx)
-                    },
-                )
+        Box(
+            modifier = Modifier.layout { measurable, constraints ->
+                val placeable = measurable.measure(Constraints())
+                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
+                layout(width, 0) { placeable.place(anchorOffset.x, anchorOffset.y) }
+            },
+        ) {
+            DropdownMenuPopup(expanded = expanded, onDismissRequest = { expanded = false }) {
+                DropdownMenuGroup(
+                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                ) {
+                    items.forEachIndexed { idx, label ->
+                        SelectableDropdownMenuItem(
+                            text = { Text(label) },
+                            selected = idx == safeIndex,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                                expanded = false
+                                onSelect(idx)
+                            },
+                            shapes = MenuDefaults.itemShape(index = idx, count = items.size),
+                            selectedLeadingIcon = {
+                                Icon(
+                                    Icons.Filled.Check,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                                )
+                            },
+                        )
+                    }
+                }
             }
         }
     }
@@ -1714,6 +1764,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                             )
                             MaterialDropdownRow(
                                 title = "色彩风格",
+                                icon = Icons.Rounded.Style,
                                 items = PalettePref.entries.map { it.name },
                                 selectedIndex = state.palettePref.ordinal,
                                 onSelect = { idx ->
@@ -1724,6 +1775,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                             val isCmf = state.palettePref == PalettePref.Cmf
                             MaterialDropdownRow(
                                 title = "色彩标准",
+                                icon = Icons.Rounded.DesignServices,
                                 items = if (isCmf) listOf("SPEC_2026") else listOf("SPEC_2021", "SPEC_2025"),
                                 selectedIndex = if (isCmf) 0 else state.colorSpecPref.ordinal,
                                 enabled = !isCmf,
@@ -1746,42 +1798,13 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                 },
             ))
         }
-        item(key = "interface") {
-            MaterialGroup(title = "界面", rows = listOf(
-                {
-                    var sliderValue by remember(state.pageScale) { mutableFloatStateOf(state.pageScale) }
-                    Column {
-                        MaterialInfoRow(
-                            title = "界面缩放",
-                            summary = "调整全局显示比例",
-                            trailing = {
-                                Text(
-                                    "${(sliderValue * 100).toInt()}%",
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    fontSize = 14.sp,
-                                )
-                            },
-                        )
-                        Slider(
-                            value = sliderValue,
-                            onValueChange = { sliderValue = it },
-                            onValueChangeFinished = {
-                                state.pageScale = sliderValue
-                                state.persist()
-                            },
-                            valueRange = 0.8f..1.1f,
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        )
-                    }
-                },
-            ))
-        }
-        item(key = "navigation") {
-            MaterialGroup(title = "导航", rows = buildList {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    add {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            item(key = "predictiveBack") {
+                MaterialGroup(rows = listOf(
+                    {
                         MaterialSwitchRow(
                             title = "预测性返回手势",
+                            icon = Icons.AutoMirrored.Rounded.MenuOpen,
                             summary = "启用对预测性返回手势的支持",
                             checked = state.enablePredictiveBack,
                             onCheckedChange = { enabled ->
@@ -1792,11 +1815,16 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                                 (context as? Activity)?.recreate()
                             },
                         )
-                    }
-                }
-                add {
+                    },
+                ))
+            }
+        }
+        item(key = "navigation") {
+            MaterialGroup(rows = listOf(
+                {
                     MaterialSwitchRow(
                         title = "横移返回手势",
+                        icon = Icons.Rounded.Swipe,
                         summary = "从屏幕边缘横移返回上一页",
                         checked = state.enableSwipeDismiss,
                         onCheckedChange = {
@@ -1804,10 +1832,11 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                             state.persist()
                         },
                     )
-                }
-                add {
+                },
+                {
                     MaterialDropdownRow(
                         title = "页面切换手势",
+                        icon = Icons.Rounded.ViewCarousel,
                         items = listOf("默认", "跨轴拦截"),
                         selectedIndex = state.pagerInterceptionMode,
                         onSelect = { idx ->
@@ -1815,8 +1844,36 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
                             state.persist()
                         },
                     )
-                }
-            })
+                },
+            ))
+        }
+        item(key = "interface") {
+            MaterialGroup(rows = listOf(
+                {
+                    var sliderValue by remember(state.pageScale) { mutableFloatStateOf(state.pageScale) }
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.AspectRatio, contentDescription = "界面缩放", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text("界面缩放", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                Text("调整全局显示比例", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Text("${(sliderValue * 100).toInt()}%", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Slider(
+                            value = sliderValue,
+                            onValueChange = { sliderValue = it },
+                            onValueChangeFinished = {
+                                state.pageScale = sliderValue
+                                state.persist()
+                            },
+                            valueRange = 0.8f..1.1f,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                },
+            ))
         }
     }
 
