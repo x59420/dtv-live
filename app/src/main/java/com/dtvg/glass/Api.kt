@@ -1,0 +1,158 @@
+package com.dtvg.glass
+
+import android.content.Context
+import dtv.mobile.model.Platform as UpPlatform
+import dtv.mobile.model.Streamer as UpStreamer
+import dtv.mobile.repo.android.AndroidDtvRepository
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+
+/** Bridge to the upstream repository layer (dtv_mobile AndroidDtvRepository, copied verbatim into this project). */
+class PlatformApi(context: Context) {
+    private val repo = AndroidDtvRepository(context)
+
+    fun up(p: Platform): UpPlatform = when (p) {
+        Platform.DOUYU -> UpPlatform.Douyu
+        Platform.HUYA -> UpPlatform.Huya
+        Platform.DOUYIN -> UpPlatform.Douyin
+        Platform.BILIBILI -> UpPlatform.Bilibili
+    }
+
+    suspend fun fetchCategoryGroups(p: Platform): List<CategoryGroup> = withContext(Dispatchers.IO) {
+        when (p) {
+            Platform.DOUYU -> repo.fetchDouyuCategories().cate1List.map { c1 ->
+                CategoryGroup(
+                    c1.name,
+                    c1.cate2List.map { c2 -> Category(c2.name, emptyList(), c2.id) },
+                    c1.id,
+                )
+            }
+            Platform.HUYA -> repo.fetchHuyaCategories().map { h ->
+                CategoryGroup(h.name, h.cate2List.map { c2 -> Category(c2.name, emptyList(), c2.gid) })
+            }
+            Platform.BILIBILI -> repo.fetchBilibiliCategories().map { b ->
+                CategoryGroup(b.name, b.cate2List.map { c2 -> Category(c2.name, emptyList(), c2.areaId.toString(), c2.parentAreaId.toString()) })
+            }
+            Platform.DOUYIN -> repo.fetchDouyinCategories().map { d ->
+                CategoryGroup(d.name, d.cate2List.map { c2 -> Category(c2.name, emptyList(), c2.partition, c2.partitionType) })
+            }
+        }
+    }
+
+    suspend fun fetchRooms(p: Platform, group: CategoryGroup, cate: Category, sub: Category?, offset: Int = 0, limit: Int = 30): List<Streamer> = withContext(Dispatchers.IO) {
+        val result: List<UpStreamer> = when (p) {
+            Platform.DOUYU -> {
+                if (sub != null && sub.id.startsWith("c3:")) {
+                    repo.fetchDouyuLiveListByCate3(sub.id.removePrefix("c3:"), offset / limit, limit).items
+                } else {
+                    repo.fetchDouyuLiveListByCate2(cate.id, offset, limit).items
+                }
+            }
+            Platform.HUYA -> repo.fetchHuyaLiveList(cate.id, offset / limit, limit).items
+            Platform.BILIBILI -> repo.fetchBilibiliLiveList(cate.extra.toIntOrNull() ?: 0, cate.id.toIntOrNull() ?: 0, offset / limit, limit).items
+            Platform.DOUYIN -> repo.fetchDouyinPartitionLiveList(cate.id, cate.extra, offset, limit, "").items
+        }
+        result.map { it.toUi() }
+    }
+
+    suspend fun fetchFollowedSnapshot(s: Streamer): Streamer? = withContext(Dispatchers.IO) {
+        val up = UpStreamer(
+            platform = up(s.platform), roomId = s.roomId, name = s.name, title = s.title,
+            viewerText = s.viewer, avatarUrl = s.avatar, coverUrl = s.cover, isLive = s.isLive,
+        )
+        runCatching { repo.fetchFollowedStreamerSnapshot(up) }.getOrNull()?.toUi()
+    }
+
+    suspend fun search(p: Platform?, keyword: String): List<Streamer> = withContext(Dispatchers.IO) {
+        val platforms = if (p == null) Platform.entries else listOf(p)
+        val out = mutableListOf<Streamer>()
+        for (pl in platforms) {
+            val r = runCatching { repo.searchAnchors(up(pl), keyword) }.getOrElse { emptyList() }
+            out.addAll(r.map { it.toUi() })
+        }
+        out.distinctBy { it.key }
+    }
+
+    suspend fun fetchDouyuThreeCates(cate2Id: String): List<Pair<String, String>> = withContext(Dispatchers.IO) {
+        repo.fetchDouyuThreeCate(cate2Id).map { it.id to it.name }
+    }
+
+    suspend fun fetchPlaybackOptions(p: Platform, roomId: String) = withContext(Dispatchers.IO) {
+        runCatching { repo.fetchPlaybackOptions(up(p), roomId) }.getOrNull()
+    }
+
+    suspend fun resolvePlaybackWith(p: Platform, roomId: String, qualityId: String?, lineId: String?): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            repo.resolvePlayback(up(p), roomId = roomId, qualityId = qualityId, lineId = lineId).url
+        }
+    }
+
+    suspend fun generateBilibiliQrCode() = withContext(Dispatchers.IO) {
+        runCatching { repo.generateBilibiliQrCode() }.getOrNull()
+    }
+
+    suspend fun pollBilibiliQrCode(key: String) = withContext(Dispatchers.IO) {
+        runCatching { repo.pollBilibiliQrCode(key) }.getOrNull()
+    }
+
+    suspend fun getBilibiliCookie(): String? = withContext(Dispatchers.IO) { runCatching { repo.getBilibiliCookie() }.getOrNull() }
+
+    suspend fun saveBilibiliCookie(cookie: String) = withContext(Dispatchers.IO) {
+        runCatching { repo.mergeBilibiliCookie(cookie) }
+    }
+
+    suspend fun clearBilibiliCookie() = withContext(Dispatchers.IO) {
+        runCatching { repo.clearBilibiliCookie() }
+    }
+
+    suspend fun fetchDouyuThreeCateList(cate2Id: String): List<Category> = withContext(Dispatchers.IO) {
+        repo.fetchDouyuThreeCate(cate2Id).filter { it.id.isNotBlank() && it.name.isNotBlank() }
+            .map { Category(it.name, emptyList(), "c3:" + it.id) }
+    }
+
+    /** Resolve the playable stream URL through the upstream repository (same path the upstream player uses). */
+    suspend fun resolvePlaybackUrl(p: Platform, roomId: String): Result<String> = withContext(Dispatchers.IO) {
+        runCatching {
+            repo.resolvePlayback(up(p), roomId = roomId, qualityId = null, lineId = null).url
+        }.recoverCatching {
+            when (p) {
+                Platform.DOUYU -> repo.resolveDouyuStreamUrl(roomId)
+                Platform.HUYA -> repo.resolveHuyaStreamUrl(roomId)
+                Platform.BILIBILI -> repo.resolveBilibiliStreamUrl(roomId)
+                Platform.DOUYIN -> repo.resolveDouyinStreamUrl(roomId)
+            }
+        }
+    }
+
+    /** Upstream danmaku stream, flattened to text lines for the standalone player screen. */
+    /** Raw danmaku events (with phase/failure) for status UI and retry. */
+    fun danmakuEvents(p: Platform, roomId: String): kotlinx.coroutines.flow.Flow<dtv.mobile.repo.DanmakuEvent> =
+        repo.observeDanmaku(up(p), roomId)
+
+    fun danmakuFlow(p: Platform, roomId: String): kotlinx.coroutines.flow.Flow<String> =
+        kotlinx.coroutines.flow.flow {
+            repo.observeDanmaku(up(p), roomId).collect { event ->
+                val content = event.message?.content
+                if (!content.isNullOrBlank()) emit(content)
+            }
+        }
+
+}
+
+private fun UpStreamer.toUi(): Streamer = Streamer(
+    platform = when (platform) {
+        UpPlatform.Douyu -> Platform.DOUYU
+        UpPlatform.Huya -> Platform.HUYA
+        UpPlatform.Douyin -> Platform.DOUYIN
+        UpPlatform.Bilibili -> Platform.BILIBILI
+        UpPlatform.Custom -> Platform.DOUYU
+    },
+    roomId = roomId,
+    name = name,
+    title = title,
+    viewer = viewerText,
+    isLive = isLive,
+    tag = "",
+    avatar = avatarUrl,
+    cover = coverUrl,
+)

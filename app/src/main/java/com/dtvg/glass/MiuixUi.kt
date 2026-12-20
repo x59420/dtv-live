@@ -1,0 +1,1886 @@
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+package com.dtvg.glass
+
+import android.app.Activity
+import android.os.Build
+import androidx.activity.compose.PredictiveBackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.awaitFirstDown
+import androidx.compose.ui.input.pointer.changedToUpOrCanceled
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.ui.graphics.graphicsLayer
+import kotlin.math.abs
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.basic.BasicComponent
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.PullToRefresh
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.ScrollBehavior
+import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.TabRow
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.TextField
+import top.yukonga.miuix.kmp.blur.LayerBackdrop
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.defaultMinSize
+import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassBottomSheet
+import top.yukonga.miuix.kmp.glass.GlassDialog as MiuixGlassDialog
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
+import top.yukonga.miuix.kmp.glass.GlassTextField
+import top.yukonga.miuix.kmp.glass.GlassIconButton
+import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassTopAppBar
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Add
+import top.yukonga.miuix.kmp.icon.MiuixIcons
+import top.yukonga.miuix.kmp.icon.symbol.ExpandLess
+import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.Close1
+import top.yukonga.miuix.kmp.icon.symbol.Favorites
+import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
+import top.yukonga.miuix.kmp.icon.symbol.GridView
+import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.preference.ArrowPreference
+import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import top.yukonga.miuix.kmp.symbol.toImageVector
+import top.yukonga.miuix.kmp.theme.Colors
+import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
+import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.pagerGestureOverride
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.overScrollVertical
+import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+
+/** Same 15 seed colours as KernelSU's keyColorOptions (Colors.kt). */
+val MiuixKeyColors = listOf(
+    0xFFF44336.toInt(), 0xFFE91E63.toInt(), 0xFF9C27B0.toInt(), 0xFF673AB7.toInt(),
+    0xFF3F51B5.toInt(), 0xFF2196F3.toInt(), 0xFF00BCD4.toInt(), 0xFF009688.toInt(),
+    0xFF4FAF50.toInt(), 0xFFFFEB3B.toInt(), 0xFFFFC107.toInt(), 0xFFFF9800.toInt(),
+    0xFF795548.toInt(), 0xFF607D8F.toInt(), 0xFFFF9CA8.toInt(),
+)
+val MiuixKeyColorLabels = listOf(
+    "红色", "粉色", "紫色", "深紫", "靛青", "蓝色", "青色", "青绿",
+    "绿色", "黄色", "琥珀", "橙色", "棕色", "灰蓝", "樱花",
+)
+
+@Composable
+private fun miuixColors() = MiuixTheme.colorScheme
+
+private fun Modifier.overScrollTopAppBar(scrollBehavior: ScrollBehavior): Modifier {
+    val state = scrollBehavior.state
+    return overScrollVertical(onOffsetChanged = { state.overscrollOffset = it })
+}
+
+private fun Modifier.miuixList(scrollBehavior: ScrollBehavior): Modifier =
+    this.scrollEndHaptic().overScrollTopAppBar(scrollBehavior).nestedScroll(scrollBehavior.nestedScrollConnection)
+
+private fun icon(i: ImageVector) = i
+
+/** Root of the Miuix interface: same skeleton as KernelSU's Miuix layout. */
+@Composable
+fun MiuixApp(state: AppState) {
+    val surface = miuixColors().surface
+    val snackbarHostState = remember { top.yukonga.miuix.kmp.basic.SnackbarHostState() }
+    LaunchedEffect(state.pendingSnackbar) {
+        val msg = state.pendingSnackbar ?: return@LaunchedEffect
+        state.pendingSnackbar = null
+        runCatching { snackbarHostState.showSnackbar(msg, duration = top.yukonga.miuix.kmp.basic.SnackbarDuration.Short) }
+    }
+    // the content is always recorded so the floating dock can sample it; blurBackdrop is
+    // null when the blur switch is off (top bar / sheets then draw opaque)
+    val pageBackdrop = rememberLayerBackdrop(backgroundColor = surface)
+    val backdrop: LayerBackdrop? = if (state.miuixBlur) pageBackdrop else null
+    // kyant backdrop for the user's original Liquid Glass dock ("Liquid" dock option)
+    val kyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    var showPlatforms by remember { mutableStateOf(false) }
+    val scrollBehavior = MiuixScrollBehavior()
+    val tabs = listOf(
+        DockTabFor(Screen.HOME, state.platform),
+        DockTabFor(Screen.PLATFORM, state.platform),
+        DockTabFor(Screen.RECENT, state.platform),
+        DockTabFor(Screen.SETTINGS, state.platform),
+    )
+    val tabScreens = listOf(Screen.HOME, Screen.PLATFORM, Screen.RECENT, Screen.SETTINGS)
+    val dockIndex = tabs.indexOfFirst { it.screen == state.screen }.let { if (it >= 0) it else 0 }
+    // KernelSU main pager: the four tabs are swipeable pages, dock taps animate to the page
+    val pagerState = rememberPagerState(
+        initialPage = tabScreens.indexOf(state.screen).coerceAtLeast(0),
+        pageCount = { tabScreens.size },
+    )
+    LaunchedEffect(pagerState.settledPage) {
+        if (state.screen in tabScreens) state.screen = tabScreens[pagerState.settledPage]
+    }
+    LaunchedEffect(state.screen) {
+        val idx = tabScreens.indexOf(state.screen)
+        if (idx >= 0 && pagerState.settledPage != idx) pagerState.animateScrollToPage(idx)
+    }
+    val onNavigate: (Screen) -> Unit = { target ->
+        if (state.screen != Screen.PLAYER) {
+            if (target == state.screen && target != Screen.PLATFORM) {
+                state.requestScrollTop()
+            } else {
+                state.screen = target
+            }
+        }
+    }
+    val handleBack: () -> Unit = {
+        when (state.screen) {
+            Screen.PLAYER -> {
+                val c = state.localContext
+                c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                state.backFromPlayer()
+            }
+            Screen.SEARCH, Screen.THEME -> {
+                if (!state.goBack()) {
+                    state.screen = if (state.screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
+                }
+            }
+            else -> state.screen = Screen.HOME
+        }
+    }
+    // Predictive back progress drives the page transform below (follow + spring back on
+    // cancel); discarding it made the gesture look like it did nothing.
+    val backProgress = remember { Animatable(0f) }
+    if (state.screen != Screen.HOME) {
+        if (state.enablePredictiveBack) {
+            PredictiveBackHandler { progress ->
+                try {
+                    progress.collect { backProgress.snapTo(it.progress) }
+                    backProgress.snapTo(0f)
+                    handleBack()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    backProgress.animateTo(0f, spring())
+                }
+            }
+        } else {
+            androidx.activity.compose.BackHandler { handleBack() }
+        }
+    }
+    if (state.screen == Screen.PLAYER) {
+        Box(Modifier.fillMaxSize()) {
+            MiuixPlayerStyle {
+            PlayerScreen(state, onExit = {
+                val c = state.localContext
+                c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                state.backFromPlayer()
+            })
+            }
+            // the Scaffold (and its snackbar host) is not composed on the player screen
+            top.yukonga.miuix.kmp.basic.SnackbarHost(
+                state = snackbarHostState,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    } else {
+        SwipeBackBox(
+            state = state,
+            enabled = state.screen == Screen.SEARCH || state.screen == Screen.THEME,
+            onBack = handleBack,
+        ) {
+        Box(
+            Modifier.fillMaxSize().background(surface).graphicsLayer {
+                val p = backProgress.value
+                translationX = p * size.width * 0.38f
+                val scale = 1f - 0.08f * p
+                scaleX = scale
+                scaleY = scale
+                clip = p > 0f
+                shape = RoundedCornerShape((p * 28f).dp)
+            }
+        ) {
+        Scaffold(
+            topBar = {
+                MiuixTopBar(
+                    state = state,
+                    scrollBehavior = scrollBehavior,
+                    backdrop = backdrop,
+                    onAllPlatforms = { showPlatforms = true },
+                )
+            },
+            snackbarHost = {
+                top.yukonga.miuix.kmp.basic.SnackbarHost(state = snackbarHostState)
+            },
+            bottomBar = {
+                if (state.screen != Screen.SEARCH && state.screen != Screen.THEME) {
+                    MiuixDock(
+                        state = state,
+                        tabs = tabs,
+                        selected = if (state.screen in tabScreens) pagerState.currentPage else dockIndex,
+                        onNavigate = onNavigate,
+                        onAllPlatforms = { showPlatforms = true },
+                        pageBackdrop = pageBackdrop,
+                        kyantBackdrop = kyantBackdrop,
+                    )
+                }
+            },
+        ) { innerPadding ->
+            Box(
+                Modifier.fillMaxSize()
+                    .then(Modifier.kyantLayerBackdrop(kyantBackdrop))
+                    .layerBackdrop(pageBackdrop)
+                    .background(surface),
+            ) {
+                // scaffold content insets: top bar height already includes status bar
+                val contentPad = innerPadding
+                when (state.screen) {
+                    Screen.SEARCH -> MiuixSearch(state, contentPad, scrollBehavior, onOpen = { state.openPlayer(it) })
+                    Screen.THEME -> MiuixThemeSettings(state, contentPad, scrollBehavior, backdrop)
+                    else -> {
+                        // KernelSU 页面切换手势: 默认 = native pager gesture,
+                        // 跨轴拦截 = miuix pagerGestureOverride + nested-scroll connection
+                        val interceptPagerGestures = state.pagerInterceptionMode == 1
+                        val pagerFlingBehavior = PagerDefaults.flingBehavior(
+                            state = pagerState,
+                            snapAnimationSpec = PagerNavigationSpringSpec,
+                        )
+                        HorizontalPager(
+                            modifier = Modifier.pagerGestureOverride(
+                                pagerState = pagerState,
+                                flingBehavior = pagerFlingBehavior,
+                                mode = if (interceptPagerGestures) {
+                                    PagerInterceptionMode.CrossAxis
+                                } else {
+                                    PagerInterceptionMode.Native
+                                },
+                                enabled = true,
+                            ),
+                            state = pagerState,
+                            beyondViewportPageCount = 0,
+                            overscrollEffect = null,
+                            userScrollEnabled = !interceptPagerGestures,
+                            pageNestedScrollConnection = if (interceptPagerGestures) {
+                                PagerGestureNestedScrollConnection
+                            } else {
+                                PagerDefaults.pageNestedScrollConnection(
+                                    state = pagerState,
+                                    orientation = androidx.compose.foundation.gestures.Orientation.Horizontal,
+                                )
+                            },
+                            flingBehavior = pagerFlingBehavior,
+                        ) { page ->
+                            when (tabScreens[page]) {
+                                Screen.HOME -> MiuixHome(state, contentPad, scrollBehavior)
+                                Screen.PLATFORM -> MiuixPlatform(state, contentPad, scrollBehavior, onOpen = { state.openPlayer(it) })
+                                Screen.RECENT -> MiuixRecent(state, contentPad, scrollBehavior, onOpen = { state.openPlayer(it) })
+                                else -> MiuixSettings(state, contentPad, scrollBehavior, backdrop)
+                            }
+                        }
+                    }
+                }
+                if (state.miniStreamer != null && state.allowPip) {
+                    MiuixPlayerStyle { MiniPlayerWindow(state, onOpen = { state.openPlayer(state.miniStreamer!!) }) }
+                }
+                if (state.showCateSheet) {
+                    val platform = state.platform
+                    val groups = state.remoteCategories.ifEmpty { DemoData.tree[platform].orEmpty() }
+                    val sel = state.catSel[platform] ?: CatSel()
+                    val group = groups.getOrElse(sel.group) { groups.firstOrNull() }
+                    if (group != null) {
+                        GlassBottomSheet(
+                            show = true,
+                            onDismissRequest = { state.showCateSheet = false },
+                            backdrop = backdrop,
+                            title = "${group.name} · 全部分类",
+                        ) {
+                            LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                itemsIndexed(group.cates) { idx, c ->
+                                    val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
+                                    BasicComponent(
+                                        title = c.name,
+                                        endActions = {
+                                            if (on) Text("✓", color = miuixColors().primary)
+                                        },
+                                        onClick = {
+                                            state.catSel = state.catSel + (platform to CatSel(
+                                                groups.indexOfFirst { it.id == group.id }.coerceAtLeast(0), idx, null
+                                            ))
+                                            state.showCateSheet = false
+                                        },
+                                    )
+                                }
+                                item { Spacer(Modifier.height(16.dp)) }
+                            }
+                        }
+                    }
+                }
+                if (state.showPicker) {
+                    var pendingPins by remember(state.showPicker) { mutableStateOf(state.pinned.toList()) }
+                    GlassBottomSheet(
+                        show = true,
+                        onDismissRequest = { state.showPicker = false },
+                        backdrop = backdrop,
+                        title = "选择置顶主播",
+                        endAction = {
+                            TextButton(text = "完成", onClick = {
+                                state.setPinnedOrder(pendingPins)
+                                state.showPicker = false
+                            })
+                        },
+                    ) {
+                        val followed = state.rooms.filter { it.key in state.followed }
+                        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                            if (followed.isEmpty()) {
+                                item { Text("还没有关注的主播", color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(16.dp)) }
+                            }
+                            items(followed, key = { it.key }) { s ->
+                                val on = s.key in pendingPins
+                                BasicComponent(
+                                    title = s.name,
+                                    summary = "${s.platform.title} · ${if (s.isLive) "直播中" else "未开播"}",
+                                    startAction = {
+                                        Box(Modifier.size(40.dp).clip(CircleShape)) { CoverGradient(s.key, Modifier.fillMaxSize()) }
+                                    },
+                                    endActions = {
+                                        if (on) Text("✓", color = miuixColors().primary)
+                                    },
+                                    onClick = { pendingPins = if (on) pendingPins - s.key else pendingPins + s.key },
+                                )
+                            }
+                            item { Spacer(Modifier.height(16.dp)) }
+                        }
+                    }
+                }
+                if (showPlatforms) MiuixPlatformsSheet(state, backdrop) { showPlatforms = false }
+            }
+        }
+        }
+        }
+    }
+    if (state.showBiliLoginSheet) {
+        BilibiliWebLoginSheet(
+            state = state,
+            backdrop = backdrop,
+            onDismissRequest = { state.showBiliLoginSheet = false },
+            onLoggedIn = {
+                state.biliLoginNonce += 1
+                state.showBiliLoginSheet = false
+            },
+            onCookieCaptured = { cookie ->
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    state.api.saveBilibiliCookie(cookie)
+                    state.biliLoginNonce += 1
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MiuixTopBar(
+    state: AppState,
+    scrollBehavior: ScrollBehavior,
+    backdrop: LayerBackdrop?,
+    onAllPlatforms: () -> Unit,
+) {
+    val title = when (state.screen) {
+        Screen.HOME -> "关注列表"
+        Screen.PLATFORM -> state.platform.title
+        Screen.RECENT -> "最近播放"
+        Screen.SETTINGS -> "设置"
+        Screen.SEARCH -> "搜索"
+        Screen.THEME -> "主题设置"
+        else -> ""
+    }
+    val showBack = state.screen == Screen.SEARCH || state.screen == Screen.THEME
+    GlassTopAppBar(
+        title = title,
+        largeTitle = title,
+        scrollBehavior = scrollBehavior,
+        backdrop = backdrop,
+        progressiveBlur = true,
+        expandable = true,
+        navigationIcon = {
+            if (showBack) {
+                GlassIconButton(onClick = {
+                    if (!state.goBack()) {
+                        state.screen = if (state.screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
+                    }
+                }) {
+                    if (state.screen == Screen.THEME) {
+                        // KernelSU subpage back: ChevronBackward 28dp in a glass round button
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
+                            contentDescription = "返回",
+                            tint = miuixColors().onBackground,
+                            modifier = Modifier.size(28.dp),
+                        )
+                    } else {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Back.toImageVector(),
+                            contentDescription = "返回",
+                            tint = miuixColors().onBackground,
+                            modifier = Modifier.size(22.dp),
+                        )
+                    }
+                }
+            }
+        },
+        actions = {
+            if (state.screen == Screen.PLATFORM) {
+                GlassIconButton(onClick = { state.navigate(Screen.SEARCH) }) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                        contentDescription = "搜索",
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+            if (state.screen == Screen.HOME) {
+                GlassIconButton(onClick = onAllPlatforms) {
+                    Icon(
+                        imageVector = allPlatformsSymbolIcon(),
+                        contentDescription = "全部平台",
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun MiuixDock(
+    state: AppState,
+    tabs: List<DockTab>,
+    selected: Int,
+    onNavigate: (Screen) -> Unit,
+    onAllPlatforms: () -> Unit,
+    pageBackdrop: LayerBackdrop,
+    kyantBackdrop: com.kyant.backdrop.Backdrop,
+) {
+    if (state.dockPref == DockPref.FLOATING) {
+        // the app's original Liquid Glass dock (LiquidBottomTabs + round all-platforms button)
+        Box(Modifier.fillMaxWidth().navigationBarsPadding()) {
+            FloatingDock(
+                backdrop = kyantBackdrop,
+                state = state,
+                onNavigate = onNavigate,
+                onAllPlatforms = onAllPlatforms,
+            )
+        }
+        return
+    }
+    // default Miuix dock: KernelSU's GlassNavigationBar (glass capsule that floats at the bottom)
+    val icons = dockSymbolIcons(state.platform)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        GlassNavigationBar(
+            items = tabs.mapIndexed { i, tab ->
+                GlassNavigationItem(icon = icons[i], label = tab.label, contentDescription = tab.label)
+            },
+            selectedIndex = selected,
+            onSelect = { idx -> tabs.getOrNull(idx)?.let { onNavigate(it.screen) } },
+            backdrop = if (state.miuixBlur) pageBackdrop else null,
+            modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 400.dp),
+            trailingAction = {
+                GlassIconButton(onClick = onAllPlatforms) {
+                    Icon(
+                        imageVector = allPlatformsSymbolIcon(),
+                        contentDescription = "全部平台",
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDismiss: () -> Unit) {
+    var filter by remember { mutableStateOf("") }
+    val platforms = Platform.entries.filter { filter.isBlank() || it.title.contains(filter.trim(), ignoreCase = true) }
+    GlassBottomSheet(
+        show = true,
+        onDismissRequest = onDismiss,
+        backdrop = backdrop,
+        title = "全部平台",
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+            TextField(
+                value = filter,
+                onValueChange = { filter = it },
+                label = "搜索平台",
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+            )
+            platforms.chunked(2).forEach { row ->
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                    row.forEach { p ->
+                        val current = state.platform == p && state.screen == Screen.PLATFORM
+                        Card(
+                            modifier = Modifier.weight(1f),
+                            cornerRadius = 18.dp,
+                            insideMargin = PaddingValues(0.dp),
+                            onClick = {
+                                state.platform = p
+                                state.navigate(Screen.PLATFORM)
+                                onDismiss()
+                            },
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                Column {
+                                    Text(p.title, color = if (current) miuixColors().primary else miuixColors().onSurface, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+                                    val liveCount = state.rooms.count { it.platform == p && it.isLive }
+                                    Text("直播中 $liveCount 个", color = miuixColors().onSurfaceVariantSummary, fontSize = 11.sp)
+                                }
+                            }
+                        }
+                    }
+                    if (row.size == 1) Spacer(Modifier.weight(1f))
+                }
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+}
+
+// ---------------- shared cards ----------------
+
+@Composable
+fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val c = miuixColors()
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+        onClick = onClick,
+    ) {
+        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
+            RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, c.surface.copy(alpha = 0.85f)))))
+            Row(
+                Modifier.align(Alignment.TopStart).padding(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                if (s.isLive) {
+                    // Miuix Badge (dot) for the live marker, no hand-drawn pill
+                    top.yukonga.miuix.kmp.basic.Badge()
+                }
+                if (s.viewer.isNotBlank() && s.viewer != "—") {
+                    Text(s.viewer, color = c.onSurface, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+            }
+            Column(
+                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
+                    .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(s.title, color = c.onBackground, fontSize = 13.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(s.name, color = c.onSurfaceVariantSummary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (showPlatform) {
+                        Text(s.platform.title, color = c.primary, fontSize = 11.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MiuixListRow(
+    s: Streamer,
+    followed: Boolean,
+    showPlatform: Boolean = true,
+    onOpen: () -> Unit,
+    onToggleFollow: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val c = miuixColors()
+    Card(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 16.dp,
+        insideMargin = PaddingValues(0.dp),
+        onClick = onOpen,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Box(Modifier.size(width = 110.dp, height = 68.dp).clip(RoundedCornerShape(12.dp))) {
+                RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+                if (s.isLive) {
+                    top.yukonga.miuix.kmp.basic.Badge(modifier = Modifier.align(Alignment.TopStart).padding(6.dp))
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(s.title, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${s.name} · ${if (s.isLive) s.viewer else "未开播"} · ${s.platform.title}",
+                    fontSize = 13.sp,
+                    color = c.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Icon(
+                imageVector = (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector(),
+                contentDescription = if (followed) "取消关注" else "关注",
+                tint = if (followed) c.primary else c.onSurfaceVariantSummary,
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onToggleFollow),
+            )
+        }
+    }
+}
+
+// ---------------- Home ----------------
+
+@Composable
+fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior) {
+    val scope = rememberCoroutineScope()
+    var refreshing by remember { mutableStateOf(false) }
+    val followedRooms = state.rooms.filter { it.key in state.followed }
+    val filtered = followedRooms.filter { state.homeFilter == null || it.platform == state.homeFilter }
+    val sorted = filtered.sortedWith(compareByDescending<Streamer> { it.isLive })
+    val pinnedRooms = state.pinned.mapNotNull { key -> filtered.firstOrNull { it.key == key } }
+    val rest = sorted.filterNot { it.key in state.pinned }
+    val live = rest.filter { it.isLive }
+    val offline = rest.filter { !it.isLive }
+    val gridState = remember { state.homeGridState }
+    LaunchedEffect(state.scrollTopRequest) {
+        if (state.scrollTopRequest > 0) {
+            gridState.scrollToItem(0)
+            state.scrollTopRequest = 0
+        }
+    }
+    if (followedRooms.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(24.dp)) {
+                Text("还没有关注的主播", fontSize = 18.sp, fontWeight = FontWeight.SemiBold, color = miuixColors().onBackground)
+                Text("去斗鱼、虎牙、抖音或 B站逛逛，点 ♡ 关注喜欢的主播", fontSize = 14.sp, color = miuixColors().onSurfaceVariantSummary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+            }
+        }
+        return
+    }
+    PullToRefresh(
+        isRefreshing = refreshing,
+        onRefresh = {
+            if (!refreshing) {
+                scope.launch {
+                    refreshing = true
+                    runCatching { state.refreshFollowed() }
+                    refreshing = false
+                }
+            }
+        },
+        topAppBarScrollBehavior = scrollBehavior,
+        contentPadding = innerPadding,
+    ) {
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(2),
+            state = gridState,
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+            contentPadding = PaddingValues(
+                top = innerPadding.calculateTopPadding() + 6.dp,
+                bottom = innerPadding.calculateBottomPadding() + 16.dp,
+            ),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+            overscrollEffect = null,
+        ) {
+            item(span = { GridItemSpan(2) }) {
+                TabRow(
+                    tabs = listOf("全部") + Platform.entries.map { it.title },
+                    selectedTabIndex = state.homeFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
+                    onTabSelected = { idx -> state.homeFilter = if (idx == 0) null else Platform.entries[idx - 1] },
+                    modifier = Modifier.padding(bottom = 10.dp),
+                )
+            }
+            item(span = { GridItemSpan(2) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    SmallTitle(if (refreshing) "置顶主播 · 刷新中…" else "置顶主播")
+                    MiuixPinnedRow(state, pinnedRooms, onOpen = { state.openPlayer(it) })
+                }
+            }
+            if (live.isNotEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    SmallTitle("正在直播 · ${live.size}")
+                }
+                gridItems(live, key = { it.key }) { s ->
+                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) })
+                }
+            }
+            if (offline.isNotEmpty()) {
+                item(span = { GridItemSpan(2) }) {
+                    SmallTitle("未开播 · ${offline.size}")
+                }
+                gridItems(offline, key = { it.key }) { s ->
+                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) })
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen: (Streamer) -> Unit) {
+    var draggingKey by remember { mutableStateOf<String?>(null) }
+    var dragX by remember { mutableFloatStateOf(0f) }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+        itemsIndexed(pinnedRooms, key = { _, it -> it.key }) { itemIndex, st ->
+            val dragging = draggingKey == st.key
+            val dragIdx = state.pinned.indexOf(draggingKey)
+            val slot = if (draggingKey != null) (dragX / 74f).toInt() else 0
+            val targetIdx = if (dragIdx >= 0) (dragIdx + slot).coerceIn(0, (pinnedRooms.size - 1).coerceAtLeast(0)) else -1
+            val neighborShift = if (!dragging && dragIdx in 0 until pinnedRooms.size) {
+                when {
+                    dragIdx < targetIdx && itemIndex > dragIdx && itemIndex <= targetIdx -> -1f
+                    dragIdx > targetIdx && itemIndex < dragIdx && itemIndex >= targetIdx -> 1f
+                    else -> 0f
+                }
+            } else 0f
+            val shiftPx by androidx.compose.animation.core.animateFloatAsState(neighborShift * 74f, label = "pinShift")
+            Column(
+                modifier = Modifier.width(60.dp)
+                    .offset { IntOffset(if (dragging) dragX.toInt() else shiftPx.toInt(), 0) }
+                    .pointerInput(st.key) {
+                        detectDragGesturesAfterLongPress(
+                            onDragStart = { draggingKey = st.key; dragX = 0f },
+                            onDrag = { change: androidx.compose.ui.input.pointer.PointerInputChange, amount: androidx.compose.ui.geometry.Offset -> change.consume(); dragX += amount.x },
+                            onDragEnd = {
+                                val shift = (dragX / 74f).toInt()
+                                val idx = state.pinned.indexOf(st.key)
+                                if (idx >= 0 && shift != 0) {
+                                    val list = state.pinned.toMutableList()
+                                    list.removeAt(idx)
+                                    list.add((idx + shift).coerceIn(0, list.size), st.key)
+                                    state.setPinnedOrder(list)
+                                }
+                                draggingKey = null; dragX = 0f
+                            },
+                            onDragCancel = { draggingKey = null; dragX = 0f },
+                        )
+                    },
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Box {
+                    Box(
+                        modifier = Modifier
+                            .size(58.dp)
+                            .clip(CircleShape)
+                            .background(miuixColors().surfaceVariant)
+                            .padding(2.5.dp)
+                            .clickable { onOpen(st) },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CoverGradient(st.key, Modifier.fillMaxSize().clip(CircleShape))
+                    }
+                    if (st.isLive) {
+                        top.yukonga.miuix.kmp.basic.Badge(
+                            modifier = Modifier.align(Alignment.BottomEnd),
+                            containerColor = miuixColors().primary,
+                        )
+                    }
+                }
+                Text(st.name, fontSize = 11.sp, color = miuixColors().onSurface.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        item {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Card(
+                    modifier = Modifier.size(58.dp),
+                    cornerRadius = 29.dp,
+                    insideMargin = PaddingValues(0.dp),
+                    onClick = { state.showPicker = true },
+                ) {
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                            contentDescription = "添加置顶",
+                            tint = miuixColors().onSurfaceVariantSummary,
+                            modifier = Modifier.size(24.dp),
+                        )
+                    }
+                }
+                Text("添加", fontSize = 11.sp, color = miuixColors().onSurfaceVariantSummary)
+            }
+        }
+    }
+}
+
+// ---------------- Platform ----------------
+
+@Composable
+fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
+    val platform = state.platform
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(platform) {
+        state.ensureCategories(platform)
+        if (platform !in state.catSel) {
+            state.catSel = state.catSel + (platform to CatSel(0, 0, null))
+        }
+    }
+    val groups = state.remoteCategories.ifEmpty { DemoData.tree[platform].orEmpty() }
+    val sel = state.catSel[platform] ?: CatSel()
+    val group = groups.getOrElse(sel.group) { groups.firstOrNull() } ?: run {
+        Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+            Text(if (state.remoteLoading) "加载分类中…" else state.remoteError ?: "暂无分类数据", color = miuixColors().onSurfaceVariantSummary)
+        }
+        return
+    }
+    val cate = group.cates.getOrElse(sel.cate) { group.cates.first() }
+    LaunchedEffect(platform, sel.cate, state.remoteCategories.size) {
+        if (platform == Platform.DOUYU && state.remoteCategories.isNotEmpty()) {
+            state.loadDouyuSubs(cate.id)
+        }
+    }
+    val usingRemote = state.remoteCategories.isNotEmpty()
+    val gridState = remember(platform) { state.platformGridStates.getOrPut(platform) { androidx.compose.foundation.lazy.grid.LazyGridState() } }
+    val listKey = "${platform.name}-${sel.group}-${sel.cate}-${sel.sub ?: -1}"
+    LaunchedEffect(state.scrollTopRequest) {
+        if (state.scrollTopRequest > 0) {
+            gridState.scrollToItem(0)
+            state.platformScrollPositions[listKey] = 0 to 0
+            state.scrollTopRequest = 0
+        }
+    }
+    LaunchedEffect(platform, listKey, usingRemote) {
+        if (!usingRemote) return@LaunchedEffect
+        if (state.loadedRoomsKey == listKey && state.remoteRooms.isNotEmpty()) return@LaunchedEffect
+        if (state.roomCache[listKey].isNullOrEmpty()) state.remoteRooms.clear()
+        val subCat = if (platform == Platform.DOUYU) {
+            sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
+                ?: sel.sub?.let { idx -> cate.subs.getOrNull(idx)?.let { Category(it, emptyList(), it) } }
+        } else sel.sub?.let { idx -> cate.subs.getOrNull(idx)?.let { Category(it, emptyList(), it) } }
+        state.loadedRoomsKey = listKey
+        state.loadCategoryRooms(platform, group, cate, subCat, reset = true, cacheKey = listKey)
+    }
+    val rooms = if (usingRemote) state.remoteRooms else state.visibleRooms(platform) { sel }
+    val shown = if (usingRemote) rooms else rooms.take(state.pageLimits[listKey] ?: 200)
+    // restore the saved position once the grid has enough laid-out items; save on scroll stop
+    var pendingRestore by remember(listKey) { mutableStateOf(true) }
+    LaunchedEffect(listKey) {
+        val pos = state.platformScrollPositions[listKey]
+        if (pos != null && (pos.first > 0 || pos.second > 0)) {
+            androidx.compose.runtime.snapshotFlow { gridState.layoutInfo.totalItemsCount }
+                .first { it > pos.first }
+            gridState.scrollToItem(pos.first, pos.second)
+            androidx.compose.runtime.withFrameNanos { }
+        }
+        pendingRestore = false
+    }
+    LaunchedEffect(listKey, gridState) {
+        androidx.compose.runtime.snapshotFlow { gridState.isScrollInProgress }
+            .filter { !it }
+            .collect {
+                if (!pendingRestore) {
+                    state.platformScrollPositions[listKey] =
+                        gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+                }
+            }
+    }
+    androidx.compose.runtime.DisposableEffect(listKey, gridState) {
+        onDispose {
+            state.platformScrollPositions[listKey] =
+                gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset
+        }
+    }
+    var refreshing by remember { mutableStateOf(false) }
+    LaunchedEffect(gridState, platform, sel.group, sel.cate, sel.sub, usingRemote) {
+        if (!usingRemote) return@LaunchedEffect
+        androidx.compose.runtime.snapshotFlow {
+            val info = gridState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
+            last to info.totalItemsCount
+        }.collect { (last, total) ->
+            if (total > 0 && last >= total - 4 && !state.remoteLoading) {
+                val subCat = if (platform == Platform.DOUYU) {
+                    sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
+                } else null
+                state.loadCategoryRooms(platform, group, cate, subCat, reset = false, offset = state.remoteRooms.size, cacheKey = listKey)
+            }
+        }
+    }
+    var backToTopArmed by remember { mutableStateOf(false) }
+    LaunchedEffect(gridState) {
+        androidx.compose.runtime.snapshotFlow { gridState.isScrollInProgress }.collect { scrolling ->
+            if (scrolling) {
+                if (gridState.firstVisibleItemIndex > 12 || gridState.firstVisibleItemScrollOffset > 1500) backToTopArmed = true
+            } else if (backToTopArmed) {
+                kotlinx.coroutines.delay(5000)
+                if (!gridState.isScrollInProgress) backToTopArmed = false
+            }
+        }
+    }
+    val showBackToTop = backToTopArmed && (gridState.firstVisibleItemIndex > 12 || gridState.firstVisibleItemScrollOffset > 1500)
+    PullToRefresh(
+        isRefreshing = refreshing,
+        onRefresh = {
+            if (!refreshing) {
+                refreshing = true
+                scope.launch {
+                    val subCat = if (platform == Platform.DOUYU) {
+                        sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
+                    } else sel.sub?.let { idx -> cate.subs.getOrNull(idx)?.let { Category(it, emptyList(), it) } }
+                    state.loadCategoryRooms(platform, group, cate, subCat, reset = true, offset = 0, cacheKey = listKey)
+                    refreshing = false
+                }
+            }
+        },
+        topAppBarScrollBehavior = scrollBehavior,
+        contentPadding = innerPadding,
+    ) {
+        Box(Modifier.fillMaxSize()) {
+            LazyVerticalGrid(
+                columns = GridCells.Fixed(2),
+                state = gridState,
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+                contentPadding = PaddingValues(
+                    top = innerPadding.calculateTopPadding() + 6.dp,
+                    bottom = innerPadding.calculateBottomPadding() + 16.dp,
+                ),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                overscrollEffect = null,
+            ) {
+                item(span = { GridItemSpan(2) }) {
+                    TabRow(
+                        tabs = groups.map { it.name },
+                        selectedTabIndex = groupIdx(sel.group, groups),
+                        onTabSelected = { idx -> state.catSel = state.catSel + (platform to CatSel(idx, 0, null)) },
+                        modifier = Modifier.padding(bottom = 6.dp),
+                        minWidth = 96.dp,
+                        maxWidth = 180.dp,
+                    )
+                }
+                item(span = { GridItemSpan(2) }) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TabRow(
+                            tabs = group.cates.map { it.name },
+                            selectedTabIndex = cateIdx(sel.cate, group),
+                            onTabSelected = { idx ->
+                                state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), idx, null))
+                            },
+                            modifier = Modifier.weight(1f),
+                            minWidth = 88.dp,
+                            maxWidth = 180.dp,
+                        )
+                        GlassIconButton(onClick = { state.showCateSheet = true }, size = 40.dp) {
+                            Icon(MiuixIcons.Symbol.GridView.toImageVector(), contentDescription = "全部类型", tint = miuixColors().onBackground, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                }
+                val douyuSubs = if (platform == Platform.DOUYU && state.remoteSubs.isNotEmpty()) listOf("全部") + state.remoteSubs.map { it.name } else emptyList()
+                if (douyuSubs.isNotEmpty()) {
+                    item(span = { GridItemSpan(2) }) {
+                        TabRow(
+                            tabs = douyuSubs,
+                            selectedTabIndex = (sel.sub ?: -1) + 1,
+                            onTabSelected = { idx ->
+                                state.catSel = state.catSel + (platform to CatSel(
+                                    groupIdx(sel.group, groups), cateIdx(sel.cate, group), if (idx == 0) -1 else idx - 1
+                                ))
+                            },
+                            minWidth = 80.dp,
+                            maxWidth = 180.dp,
+                        )
+                    }
+                }
+                gridItems(shown, key = { it.key }) { s -> MiuixCoverCard(s, showPlatform = false, onClick = { onOpen(s) }) }
+                if (state.remoteCategories.isNotEmpty() || rooms.size > shown.size) {
+                    item(span = { GridItemSpan(2) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            TextButton(text = if (state.remoteLoading) "加载中…" else "加载更多", onClick = {
+                                if (!state.remoteLoading) {
+                                    scope.launch {
+                                        val subCat = if (platform == Platform.DOUYU) {
+                                            sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
+                                        } else null
+                                        state.loadCategoryRooms(platform, group, cate, subCat, reset = false, offset = state.remoteRooms.size, cacheKey = listKey)
+                                    }
+                                }
+                            })
+                        }
+                    }
+                } else if (shown.isNotEmpty()) {
+                    item(span = { GridItemSpan(2) }) {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
+                            Text("已经到底啦 · 共 ${shown.size} 个", fontSize = 12.sp, color = miuixColors().onSurfaceVariantSummary)
+                        }
+                    }
+                }
+            }
+            if (showBackToTop) {
+                GlassFloatingActionButton(
+                    onClick = { scope.launch { gridState.scrollToItem(0) } },
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.ArrowDown.toImageVector(),
+                        contentDescription = "回顶部",
+                        tint = miuixColors().onPrimary,
+                        modifier = Modifier.size(22.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Recent ----------------
+
+@Composable
+fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
+    val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
+    val items = all.filter { state.recentFilter == null || it.platform == state.recentFilter }
+    if (all.isEmpty()) {
+        Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("还没有最近播放", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text("进入任意直播间后，会记录在这里，方便下次接着看", color = miuixColors().onSurfaceVariantSummary, fontSize = 13.sp)
+            }
+        }
+        return
+    }
+    val listState = remember { state.recentListState }
+    LaunchedEffect(state.scrollTopRequest) {
+        if (state.scrollTopRequest > 0) {
+            listState.scrollToItem(0)
+            state.scrollTopRequest = 0
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+        contentPadding = PaddingValues(
+            top = innerPadding.calculateTopPadding() + 6.dp,
+            bottom = innerPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        overscrollEffect = null,
+    ) {
+        item {
+            TabRow(
+                tabs = listOf("全部") + Platform.entries.map { it.title },
+                selectedTabIndex = state.recentFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
+                onTabSelected = { idx -> state.recentFilter = if (idx == 0) null else Platform.entries[idx - 1] },
+            )
+        }
+        item {
+            Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("最近播放 · ${items.size} 条", fontSize = 13.sp, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.weight(1f))
+                TextButton(text = if (state.recentFilter == null) "清空" else "清空${state.recentFilter?.title ?: ""}", onClick = {
+                    if (state.recentFilter == null) {
+                        state.recent.clear()
+                    } else {
+                        state.recent.removeAll { key -> state.rooms.firstOrNull { it.key == key }?.platform == state.recentFilter }
+                    }
+                })
+            }
+        }
+        items(items, key = { it.key }) { s ->
+            SwipeToDeleteRow(
+                streamer = s,
+                followed = state.isFollowed(s),
+                onOpen = { onOpen(s) },
+                onToggleFollow = { state.toggleFollow(s) },
+                onDelete = { state.removeRecent(s) },
+            )
+        }
+    }
+}
+
+// ---------------- Search ----------------
+
+@Composable
+fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
+    var remoteResults by remember { mutableStateOf<List<Streamer>>(emptyList()) }
+    var searching by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    LaunchedEffect(state.query, state.searchPlatform) {
+        val q = state.query.trim()
+        if (q.isEmpty()) {
+            remoteResults = emptyList()
+            searching = false
+            return@LaunchedEffect
+        }
+        searching = true
+        kotlinx.coroutines.delay(350)
+        val remote = runCatching { state.searchRemote(state.searchPlatform, q) }.getOrElse { emptyList() }
+        val local = state.rooms.filter { r ->
+            (state.searchPlatform == null || r.platform == state.searchPlatform) &&
+                (r.name + r.title + r.tag).lowercase().contains(q.lowercase())
+        }
+        remoteResults = (local + remote).distinctBy { it.key }
+        state.addSearchHistoryOnce(q)
+        searching = false
+    }
+    val results = remoteResults
+    val listState = remember { state.searchListState }
+    LaunchedEffect(state.scrollTopRequest) {
+        if (state.scrollTopRequest > 0) {
+            listState.scrollToItem(0)
+            state.scrollTopRequest = 0
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+        contentPadding = PaddingValues(
+            top = innerPadding.calculateTopPadding() + 6.dp,
+            bottom = innerPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        overscrollEffect = null,
+    ) {
+        item {
+            TextField(
+                value = state.query,
+                onValueChange = { state.query = it },
+                label = "搜索直播、主播",
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (state.query.isNotEmpty()) {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                            contentDescription = "清空",
+                            tint = miuixColors().onSurfaceVariantSummary,
+                            modifier = Modifier.size(20.dp).clickable { state.query = "" },
+                        )
+                    }
+                },
+            )
+        }
+        item {
+            TabRow(
+                tabs = listOf("全部") + Platform.entries.map { it.title },
+                selectedTabIndex = state.searchPlatform?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
+                onTabSelected = { idx -> state.searchPlatform = if (idx == 0) null else Platform.entries[idx - 1] },
+            )
+        }
+        if (state.query.trim().isEmpty()) {
+            if (state.searchHistory.isNotEmpty()) {
+                item {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("搜索历史", fontSize = 13.sp, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.weight(1f))
+                        TextButton(text = "清空", onClick = { state.clearSearchHistory() })
+                    }
+                }
+                item {
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        items(state.searchHistory) { h ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Card(
+                                    cornerRadius = 999.dp,
+                                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 7.dp),
+                                    onClick = { state.query = h; state.addSearchHistoryOnce(h) },
+                                ) {
+                                    Text(h, fontSize = 13.sp, color = miuixColors().onSurface, maxLines = 1)
+                                }
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                                    contentDescription = "删除这条历史",
+                                    tint = miuixColors().onSurfaceVariantSummary,
+                                    modifier = Modifier.size(18.dp).clickable {
+                                        state.searchHistory.remove(h)
+                                        state.persist()
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                item {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(top = 120.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text("搜索主播或直播间", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                        Text("支持斗鱼、虎牙、抖音、B站", color = miuixColors().onSurfaceVariantSummary)
+                    }
+                }
+            }
+        } else {
+            if (searching && results.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
+                        Text("搜索中…", color = miuixColors().onSurfaceVariantSummary)
+                    }
+                }
+            } else if (results.isEmpty()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
+                        Text("没有找到相关直播间", color = miuixColors().onSurfaceVariantSummary)
+                    }
+                }
+            } else {
+                items(results.distinctBy { it.key }, key = { it.key }) { s ->
+                    MiuixListRow(
+                        s, state.isFollowed(s),
+                        onOpen = { state.addSearchHistoryOnce(state.query); onOpen(s) },
+                        onToggleFollow = { state.toggleFollow(s) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Settings ----------------
+
+@Composable
+fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?) {
+    val scope = rememberCoroutineScope()
+    var confirmClear by remember { mutableStateOf(false) }
+    var biliLogged by remember { mutableStateOf(false) }
+    LaunchedEffect(state.biliLoginNonce) {
+        biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
+    }
+    val scrollState = remember { state.settingsScrollState }
+    LaunchedEffect(state.scrollTopRequest) {
+        if (state.scrollTopRequest > 0) {
+            scrollState.animateScrollTo(0)
+            state.scrollTopRequest = 0
+        }
+    }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+        contentPadding = PaddingValues(
+            top = innerPadding.calculateTopPadding() + 6.dp,
+            bottom = innerPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        overscrollEffect = null,
+    ) {
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                GlassDropdownPreference(
+                    backdrop = backdrop,
+                    title = "界面风格",
+                    summary = "选择应用的界面风格",
+                    items = UiModePref.entries.map { it.name },
+                    selectedIndex = UiModePref.entries.indexOf(state.uiMode),
+                    onSelectedIndexChange = { idx ->
+                        state.uiMode = UiModePref.entries[idx]
+                        state.persist()
+                    },
+                )
+                ArrowPreference(
+                    title = "主题设置",
+                    summary = "自定义更多主题选项",
+                    onClick = { state.navigate(Screen.THEME) },
+                )
+            }
+        }
+        item {
+            Column {
+                SmallTitle("账号")
+                Card(Modifier.fillMaxWidth()) {
+                    BasicComponent(
+                        title = "B站账号",
+                        summary = if (biliLogged) "已登录 · 已保存 Cookie" else "未登录 · 登录后搜索、直播列表和播放地址更稳定，仅保存在本机",
+                        endActions = {
+                            if (!biliLogged) {
+                                TextButton(text = "登录", onClick = { state.showBiliLoginSheet = true })
+                            } else {
+                                TextButton(text = "退出登录", onClick = {
+                                    scope.launch {
+                                        state.api.clearBilibiliCookie()
+                                        biliLogged = false
+                                    }
+                                })
+                            }
+                        },
+                    )
+                }
+            }
+        }
+        item {
+            Column {
+                SmallTitle("播放")
+                Card(Modifier.fillMaxWidth()) {
+                    SwitchPreference(
+                        title = "小窗播放",
+                        checked = state.allowPip,
+                        onCheckedChange = { state.allowPip = it; state.persist(); state.toast("小窗播放" + if (it) "已开启" else "已关闭") },
+                    )
+                    SwitchPreference(
+                        title = "后台播放",
+                        checked = state.allowBackground,
+                        onCheckedChange = { state.allowBackground = it; state.persist(); state.toast("后台播放" + if (it) "已开启" else "已关闭") },
+                    )
+                    SwitchPreference(
+                        title = "B站真实直播流（需网络）",
+                        checked = state.useRealStream,
+                        onCheckedChange = { state.useRealStream = it; state.persist(); state.toast("真实直播流" + if (it) "已开启" else "已关闭") },
+                    )
+                }
+            }
+        }
+        item {
+            Column {
+                SmallTitle("数据")
+                Card(Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = "清理缓存",
+                        summary = "直播封面 · 头像图片",
+                        onClick = { confirmClear = true },
+                    )
+                }
+            }
+        }
+        item {
+            Column {
+                SmallTitle("关于")
+                Card(Modifier.fillMaxWidth()) {
+                    BasicComponent(title = "DTV", summary = "1.0.0", endActions = { Text(state.uiMode.name, fontSize = 13.sp, color = miuixColors().onSurfaceVariantSummary) })
+                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 接口")
+                    BasicComponent(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示")
+                }
+            }
+        }
+    }
+    if (confirmClear) {
+        MiuixGlassDialog(
+            backdrop = backdrop,
+            show = true,
+            title = "清理缓存",
+            summary = "将清空已下载的封面和头像图片，下次打开会重新加载；关注、最近播放、搜索历史和设置不受影响。",
+            onDismissRequest = { confirmClear = false },
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { confirmClear = false },
+                ) { Text("取消", fontSize = 16.sp, color = miuixColors().onSurface) }
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { state.clearImageCache(); confirmClear = false },
+                    role = GlassDialogButtonRole.Primary,
+                ) { Text("清理", fontSize = 16.sp, fontWeight = FontWeight.Medium, color = miuixColors().onPrimary) }
+            }
+        }
+    }
+}
+
+/**
+ * Theme settings page, aligned with KernelSU's ColorPaletteScreenMiuix: same wording,
+ * same order, same conditional visibility (Monet on reveals 强调色/色彩风格/色彩标准/纯黑背景).
+ * KernelSU-only rows with no DTV function （导航栏角标， 模块描述最大行数） are not added.
+ */
+@Composable
+fun MiuixThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?) {
+    val context = LocalContext.current
+    var showScaleDialog by remember { mutableStateOf(false) }
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+        contentPadding = PaddingValues(
+            top = innerPadding.calculateTopPadding() + 6.dp,
+            bottom = innerPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        overscrollEffect = null,
+    ) {
+        item(key = "themePreviews") {
+            val isDark = state.colorModePref.isDark ||
+                (state.colorModePref.isSystem && isSystemInDarkTheme())
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 12.dp).selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                ThemeModePreview(
+                    title = "浅色",
+                    dark = false,
+                    colors = dtvPreviewColors(state, dark = false),
+                    selected = !isDark,
+                    onClick = { state.setThemeMode(ColorModePref.LIGHT) },
+                    modifier = Modifier.weight(1f),
+                )
+                ThemeModePreview(
+                    title = "深色",
+                    dark = true,
+                    colors = dtvPreviewColors(state, dark = true),
+                    selected = isDark,
+                    onClick = { state.setThemeMode(ColorModePref.DARK) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        item(key = "themePreferences") {
+            Card(Modifier.fillMaxWidth()) {
+                val mode = state.colorModePref
+                val isDark = mode.isDark || (mode.isSystem && isSystemInDarkTheme())
+                SwitchPreference(
+                    title = "跟随系统",
+                    checked = mode.isSystem,
+                    onCheckedChange = { followSystem ->
+                        state.setThemeMode(
+                            when {
+                                followSystem -> ColorModePref.SYSTEM
+                                isDark -> ColorModePref.DARK
+                                else -> ColorModePref.LIGHT
+                            }
+                        )
+                    },
+                )
+                SwitchPreference(
+                    title = "启用 Monet 颜色",
+                    checked = state.miuixMonet,
+                    onCheckedChange = { state.setMiuixMonet(it) },
+                )
+                AnimatedVisibility(visible = state.miuixMonet) {
+                    Column {
+                        val colorValues = listOf(0) + MiuixKeyColors
+                        GlassDropdownPreference(
+                            backdrop = backdrop,
+                            title = "强调色",
+                            items = listOf("默认") + MiuixKeyColorLabels,
+                            selectedIndex = colorValues.indexOf(state.keyColorArgb).takeIf { it >= 0 } ?: 0,
+                            onSelectedIndexChange = { idx ->
+                                state.keyColorArgb = colorValues[idx]
+                                state.persist()
+                            },
+                        )
+                        GlassDropdownPreference(
+                            backdrop = backdrop,
+                            title = "色彩风格",
+                            items = PalettePref.entries.map { it.name },
+                            selectedIndex = state.palettePref.ordinal,
+                            onSelectedIndexChange = { idx ->
+                                state.palettePref = PalettePref.entries[idx]
+                                state.persist()
+                            },
+                        )
+                        val isCmf = state.palettePref == PalettePref.Cmf
+                        GlassDropdownPreference(
+                            backdrop = backdrop,
+                            title = "色彩标准",
+                            items = if (isCmf) listOf("SPEC_2026") else listOf("SPEC_2021", "SPEC_2025"),
+                            selectedIndex = if (isCmf) 0 else state.colorSpecPref.ordinal,
+                            enabled = !isCmf,
+                            onSelectedIndexChange = { idx ->
+                                state.colorSpecPref = ColorSpecPref.entries[idx]
+                                state.persist()
+                            },
+                        )
+                        SwitchPreference(
+                            title = "纯黑背景",
+                            summary = "深色模式下使用纯黑背景",
+                            checked = state.miuixPureBlack,
+                            onCheckedChange = {
+                                state.miuixPureBlack = it
+                                state.persist()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+        item(key = "interface") {
+            Column {
+                SmallTitle("界面")
+                Card(Modifier.fillMaxWidth()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        SwitchPreference(
+                            title = "模糊",
+                            summary = "启用顶栏和底栏的模糊效果",
+                            checked = state.miuixBlur,
+                            onCheckedChange = {
+                                state.miuixBlur = it
+                                state.persist()
+                            },
+                        )
+                    }
+                    var sliderValue by remember(state.pageScale) { mutableFloatStateOf(state.pageScale) }
+                    ArrowPreference(
+                        title = "界面缩放",
+                        summary = "调整全局显示比例",
+                        endActions = {
+                            Text(
+                                text = "${(sliderValue * 100).toInt()}%",
+                                color = miuixColors().onSurfaceVariantActions,
+                                fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            )
+                        },
+                        onClick = { showScaleDialog = true },
+                        holdDownState = showScaleDialog,
+                        bottomAction = {
+                            Slider(
+                                value = sliderValue,
+                                onValueChange = { sliderValue = it },
+                                onValueChangeFinished = {
+                                    state.pageScale = sliderValue
+                                    state.persist()
+                                },
+                                valueRange = 0.8f..1.1f,
+                                showKeyPoints = true,
+                                keyPoints = listOf(0.8f, 0.9f, 1f, 1.1f),
+                                magnetThreshold = 0.01f,
+                                hapticEffect = SliderDefaults.SliderHapticEffect.Step,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        item(key = "navigation") {
+            Column {
+                SmallTitle("导航")
+                Card(Modifier.fillMaxWidth()) {
+                    GlassDropdownPreference(
+                        backdrop = backdrop,
+                        title = "悬浮底栏",
+                        items = DockPref.entries.map { it.label },
+                        selectedIndex = DockPref.entries.indexOf(state.dockPref),
+                        onSelectedIndexChange = { idx ->
+                            state.dockPref = DockPref.entries[idx]
+                            state.persist()
+                        },
+                    )
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                        SwitchPreference(
+                            title = "预测性返回手势",
+                            summary = "启用对预测性返回手势的支持",
+                            checked = state.enablePredictiveBack,
+                            onCheckedChange = { enabled ->
+                                state.enablePredictiveBack = enabled
+                                state.persist()
+                                // KernelSU: flip the system callback, then recreate
+                                DtvApplication.setEnableOnBackInvokedCallback(context.applicationInfo, enabled)
+                                (context as? Activity)?.recreate()
+                            },
+                        )
+                    }
+                    SwitchPreference(
+                        title = "横移返回手势",
+                        summary = "从屏幕边缘横移返回上一页",
+                        checked = state.enableSwipeDismiss,
+                        onCheckedChange = {
+                            state.enableSwipeDismiss = it
+                            state.persist()
+                        },
+                    )
+                    GlassDropdownPreference(
+                        backdrop = backdrop,
+                        title = "页面切换手势",
+                        items = listOf("默认", "跨轴拦截"),
+                        selectedIndex = state.pagerInterceptionMode,
+                        onSelectedIndexChange = { idx ->
+                            state.pagerInterceptionMode = idx
+                            state.persist()
+                        },
+                    )
+                }
+            }
+        }
+    }
+    if (showScaleDialog) {
+        // KernelSU ScaleDialog: numeric percent input, not a slider
+        MiuixGlassDialog(
+            backdrop = backdrop,
+            show = true,
+            title = "界面缩放",
+            summary = "80% - 110%",
+            onDismissRequest = { showScaleDialog = false },
+        ) {
+            val field = remember(showScaleDialog) {
+                androidx.compose.foundation.text.input.TextFieldState((state.pageScale * 100).toInt().toString())
+            }
+            GlassTextField(
+                modifier = Modifier.padding(bottom = 16.dp),
+                state = field,
+                lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+                inputTransformation = androidx.compose.foundation.text.input.InputTransformation {
+                    if (!asCharSequence().all(Char::isDigit)) revertAllChanges()
+                },
+                trailingIcon = {
+                    Text(
+                        text = "%",
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = miuixColors().onSurfaceVariantActions,
+                    )
+                },
+            )
+            Row(horizontalArrangement = Arrangement.SpaceBetween) {
+                GlassDialogButton(
+                    onClick = { showScaleDialog = false },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("取消", style = MiuixTheme.textStyles.button)
+                }
+                Spacer(Modifier.width(20.dp))
+                GlassDialogButton(
+                    onClick = {
+                        val parsed = field.text.toString().toIntOrNull()
+                        val clamped = parsed?.coerceIn(80, 110) ?: (state.pageScale * 100).toInt()
+                        state.pageScale = clamped / 100f
+                        state.persist()
+                        showScaleDialog = false
+                    },
+                    modifier = Modifier.weight(1f),
+                    role = GlassDialogButtonRole.Primary,
+                ) {
+                    Text("确定", style = MiuixTheme.textStyles.button)
+                }
+            }
+        }
+    }
+}
+
+/** KernelSU ThemeModePreview: light/dark illustration cards above the theme preferences. */
+@Composable
+private fun ThemeModePreview(
+    title: String,
+    dark: Boolean,
+    colors: Colors?,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val accent = miuixColors().primary
+    Card(
+        modifier = modifier.selectable(
+            selected = selected,
+            interactionSource = null,
+            indication = null,
+            role = Role.RadioButton,
+            onClick = onClick,
+        ),
+        cornerRadius = 26.dp,
+        insideMargin = PaddingValues(bottom = 6.dp),
+        colors = CardDefaults.defaultColors(color = Color.Transparent),
+    ) {
+        ThemeModeIllustration(
+            dark = dark,
+            colors = colors,
+            modifier = Modifier
+                .fillMaxWidth()
+                .squircleBorder(3.dp, if (selected) accent else Color.Transparent, 26.dp)
+                .padding(6.dp),
+        )
+        Text(
+            text = title,
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            color = if (selected) accent else miuixColors().onSurfaceSecondary,
+            style = MiuixTheme.textStyles.body2,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center,
+        )
+    }
+}
+
+@Composable
+internal fun ThemeModeIllustration(dark: Boolean, colors: Colors?, modifier: Modifier = Modifier) {
+    val gradient = remember { Brush.verticalGradient(listOf(Color(0xFF406EFF), Color(0xFF55B9FA))) }
+    val panelColor = if (dark) Color.Black.copy(alpha = 0.2f) else Color.White.copy(alpha = 0.2f)
+    val lineColor = if (dark) Color.White.copy(alpha = 0.35f) else Color(0xFF285ABC).copy(alpha = 0.6f)
+    Canvas(
+        modifier = modifier
+            .aspectRatio(1f)
+            .squircleClip(20.dp),
+    ) {
+        if (colors == null) drawRect(brush = gradient) else drawRect(color = colors.background)
+        val unitX = size.width / 680f
+        val unitY = size.height / 680f
+        val cornerUnit = minOf(unitX, unitY)
+        repeat(2) { panel ->
+            val top = 148f + 208f * panel
+            val containerColor = if (panel == 0) colors?.secondaryContainerVariant else colors?.surfaceContainer
+            val contentColor = if (panel == 0) colors?.onSecondaryContainerVariant else colors?.onSurfaceContainer
+            drawRoundRect(
+                color = containerColor ?: panelColor,
+                topLeft = Offset(48f * unitX, top * unitY),
+                size = Size(584f * unitX, 176f * unitY),
+                cornerRadius = CornerRadius(44f * cornerUnit),
+            )
+            repeat(2) { line ->
+                drawRoundRect(
+                    color = contentColor ?: lineColor,
+                    topLeft = Offset(112f * unitX, (top + 52f + 48f * line) * unitY),
+                    size = Size((if (line == 0) 460f else 312f) * unitX, 24f * unitY),
+                    cornerRadius = CornerRadius(12f * cornerUnit),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * KernelSU 横移返回手势 for DTV subpages （主题设置/搜索）: whole-page drag right to go
+ * back, like miuix nav's swipeDismiss. The old left-edge 28dp strip never received the
+ * gesture (system gesture navigation eats the edge), so this observes the whole page in
+ * the Final pointer pass and only takes over horizontal drags no child consumed —
+ * vertical lists, sliders and horizontal rows keep their gestures. The player and the
+ * four pager pages are not wrapped.
+ */
+@Composable
+internal fun SwipeBackBox(
+    state: AppState,
+    enabled: Boolean = true,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    if (!enabled || !state.enableSwipeDismiss) {
+        content()
+        return
+    }
+    val offset = remember(state.screen) { Animatable(0f) }
+    val density = LocalDensity.current
+    val threshold = with(density) { 72.dp.toPx() }
+    Box(
+        Modifier.fillMaxSize().pointerInput(state.screen) {
+            val slop = viewConfiguration.touchSlop
+            awaitPointerEventScope {
+                while (true) {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Final)
+                    var dragging = false
+                    var aborted = false
+                    var lastX = down.position.x
+                    var lastTime = down.uptimeMillis
+                    var velocity = 0f
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Final)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (change.changedToUpOrCanceled()) {
+                            if (dragging) {
+                                if (offset.value > threshold || velocity > 1000f) {
+                                    offset.animateTo(size.width.toFloat(), tween(220))
+                                    onBack()
+                                    offset.snapTo(0f)
+                                } else {
+                                    offset.animateTo(0f, spring())
+                                }
+                            }
+                            break
+                        }
+                        if (aborted) continue
+                        val dx = change.position.x - down.position.x
+                        val dy = change.position.y - down.position.y
+                        if (!dragging) {
+                            when {
+                                // a child (list/slider/row) already took this gesture
+                                change.isConsumed -> { aborted = true; continue }
+                                dx > slop && dx > abs(dy) * 1.5f -> dragging = true
+                                abs(dy) > slop && abs(dy) > abs(dx) -> { aborted = true; continue }
+                                else -> continue
+                            }
+                        }
+                        change.consume()
+                        val now = change.uptimeMillis
+                        if (now > lastTime) {
+                            velocity = (change.position.x - lastX) * 1000f / (now - lastTime)
+                            lastX = change.position.x
+                            lastTime = now
+                        }
+                        offset.snapTo(dx.coerceAtLeast(0f))
+                    }
+                }
+            }
+        }
+    ) {
+        Box(
+            Modifier.fillMaxSize().graphicsLayer {
+                val p = (offset.value / size.width).coerceIn(0f, 1f)
+                translationX = offset.value
+                val scale = 1f - 0.06f * p
+                scaleX = scale
+                scaleY = scale
+                clip = p > 0f
+                shape = RoundedCornerShape((p * 28f).dp)
+            }
+        ) { content() }
+    }
+}
