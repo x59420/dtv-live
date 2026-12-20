@@ -1090,7 +1090,7 @@ fun DanmakuListPanel(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
                 androidx.compose.foundation.lazy.LazyColumn(
-                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     reverseLayout = true,
                 ) {
@@ -1128,7 +1128,7 @@ fun DanmakuListPanel(
                     .background(cs.surfaceContainerLow.copy(alpha = 0.55f)),
             ) {
             androidx.compose.foundation.lazy.LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f).padding(horizontal = 12.dp, vertical = 4.dp),
+                modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 reverseLayout = true,
             ) {
