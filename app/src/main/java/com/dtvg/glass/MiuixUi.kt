@@ -192,6 +192,7 @@ private fun ExpandTopBarAtTop(scrollBehavior: ScrollBehavior, atTop: () -> Boole
 private fun icon(i: ImageVector) = i
 
 /** KernelSU miuixSafeInsets: system bars + caption bar + display cutout. */
+@Composable
 private fun miuixSafeInsets(): WindowInsets =
     WindowInsets.systemBars.union(WindowInsets.captionBar).union(WindowInsets.displayCutout)
 

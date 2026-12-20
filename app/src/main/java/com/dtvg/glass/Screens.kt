@@ -173,7 +173,8 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     val inPip = state.inPiP || (ctx as? android.app.Activity)?.isInPictureInPictureMode == true
     val sysControls = remember(ctx) { SystemControls(ctx) }
     val scope = rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(s.key) { DebugLog.append(ctx, "PLAYER enter ${s.key} ${s.name}") }    fun hudLevelShow(kind: Int, level: Float) {
+    androidx.compose.runtime.LaunchedEffect(s.key) { DebugLog.append(ctx, "PLAYER enter ${s.key} ${s.name}") }
+    fun hudLevelShow(kind: Int, level: Float) {
         hudKind = kind
         hudLevel = level.coerceIn(0f, 1f)
         hudSeq += 1

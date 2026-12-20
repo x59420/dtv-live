@@ -715,10 +715,10 @@ private fun MaterialBottomBar(
     // Platform tab icon is fixed (SmartDisplay, the Huya glyph); no per-platform
     // switching. KernelSU BottomBarMaterial pairs: filled selected, outlined not.
     val icons = listOf(
-        Icons.Filled.Home to Icons.OutlinedHome,
-        Icons.Filled.SmartDisplay to Icons.OutlinedSmartDisplay,
-        Icons.Filled.History to Icons.OutlinedHistory,
-        Icons.Filled.Settings to Icons.OutlinedSettings,
+        Icons.Filled.Home to Icons.Outlined.OutlinedHome,
+        Icons.Filled.SmartDisplay to Icons.Outlined.OutlinedSmartDisplay,
+        Icons.Filled.History to Icons.Outlined.OutlinedHistory,
+        Icons.Filled.Settings to Icons.Outlined.OutlinedSettings,
     )
     ShortNavigationBar(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -742,7 +742,7 @@ private fun MaterialBottomBar(
         ShortNavigationBarItem(
             selected = false,
             onClick = onAllPlatforms,
-            icon = { Icon(Icons.OutlinedApps, contentDescription = "全部平台") },
+            icon = { Icon(Icons.Outlined.OutlinedApps, contentDescription = "全部平台") },
             label = { Text("全部平台", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         )
     }
@@ -2565,7 +2565,7 @@ private fun MaterialColorButton(
         }
         if (resolvedPalette != null && showCheck) {
             Icon(
-                imageVector = RoundedCheck,
+                imageVector = Icons.Rounded.RoundedCheck,
                 contentDescription = null,
                 tint = resolvedPalette.onPrimary,
                 modifier = Modifier.size(16.dp).graphicsLayer {
