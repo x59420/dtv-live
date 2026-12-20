@@ -9,6 +9,7 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -688,7 +689,7 @@ private fun MaterialSwipeToDeleteRow(
                 .pointerInput(streamer.key) {
                     awaitPointerEventScope {
                         while (true) {
-                            val down = androidx.compose.foundation.gestures.awaitFirstDown(requireUnconsumed = false)
+                            val down = awaitFirstDown(requireUnconsumed = false)
                             var lastX = down.position.x
                             var dragging = false
                             while (true) {
