@@ -2,7 +2,7 @@
 
 四平台直播聚合 Android 应用：斗鱼、虎牙、抖音、B站，关注、置顶、搜索、弹幕、画中画与后台播放。
 
-界面接上游 [dtv_mobile](https://github.com/) 的接口与弹幕层，UI 为自有实现，提供两种界面风格：
+界面接上游 dtv_mobile 的接口与弹幕层，UI 为自有实现，提供两种界面风格：
 
 - **Miuix**：HyperOS 风格，主题设置对齐 KernelSU（Monet 取色、纯黑背景、界面缩放、悬浮底栏默认 / Liquid）
 - **Material**：Material 3 Expressive 风格，与 Miuix 共用同一套主题选择
