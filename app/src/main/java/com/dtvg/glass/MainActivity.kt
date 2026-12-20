@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.core.view.WindowCompat
 
 private var appStateHolder: AppState? = null
+private var crashHandlerInstalled = false
 
 class MainActivity : ComponentActivity() {
     override fun onPictureInPictureModeChanged(isInPiP: Boolean, newConfig: android.content.res.Configuration) {
@@ -119,9 +120,15 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            runCatching { DebugLog.append(applicationContext, "CRASH ${java.util.Date()}\n${e.stackTraceToString()}") }
-            Thread.getDefaultUncaughtExceptionHandler()?.uncaughtException(t, e)
+        // Install once: re-installing on every recreate captured our own
+        // handler as "previous" and recursed forever on a crash.
+        if (!crashHandlerInstalled) {
+            crashHandlerInstalled = true
+            val previous = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { t, e ->
+                runCatching { DebugLog.append(applicationContext, "CRASH ${java.util.Date()}\n${e.stackTraceToString()}") }
+                previous?.uncaughtException(t, e)
+            }
         }
         DebugLog.append(applicationContext, "MAIN onCreate screen=${appStateHolder?.screen}")
         if (android.os.Build.VERSION.SDK_INT >= 33 &&

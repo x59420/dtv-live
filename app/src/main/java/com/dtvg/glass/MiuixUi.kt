@@ -304,12 +304,14 @@ fun MiuixApp(state: AppState) {
         state.pendingSnackbar = null
         runCatching { snackbarHostState.showSnackbar(msg, duration = top.yukonga.miuix.kmp.basic.SnackbarDuration.Short) }
     }
-    // the content is always recorded so the floating dock can sample it; blurBackdrop is
-    // null when the blur switch is off (top bar / sheets then draw opaque)
-    val pageBackdrop = rememberLayerBackdrop(backgroundColor = surface)
-    val backdrop: LayerBackdrop? = if (state.miuixBlur) pageBackdrop else null
-    // kyant backdrop for the user's original Liquid Glass dock ("Liquid" dock option)
-    val kyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    // Backdrops are per-Shell (see Shell below), NOT shared here: NavDisplay
+    // composes the covered tab page and the subpage at the same time, and a
+    // single shared layerBackdrop recorded by both shells ended up holding
+    // whichever shell drew last -- the top (current) page. The revealed
+    // underlay's glass top bar/dock then sampled the CURRENT page, so the
+    // page underneath read as the current page padded below itself
+    // (预测性返回垫当前页). Material has no backdrop recording, which is
+    // why only Miuix showed it.
     var showPlatforms by remember { mutableStateOf(false) }
     // All-platforms morph menu state lives at page level: GlassTransformPopup
     // must be the last child of a full-page Box (its placement is resolved in
@@ -413,7 +415,10 @@ fun MiuixApp(state: AppState) {
         if (tapIntent == intent && pagerState.settledPage != intent && !pagerDragged) {
             pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec)
         }
-        if (tapIntent == intent && pagerState.settledPage == intent) {
+        // Always clear after the single retry: a stuck intent disabled the
+        // snap guard and swipe write-back forever, so the pager could park
+        // mid-page and taps/swipes stopped switching anything.
+        if (tapIntent == intent) {
             tapIntent = null
             pagerWasDragged = false
         }
@@ -421,9 +426,9 @@ fun MiuixApp(state: AppState) {
     // Snap guard: if a swipe/animation is interrupted and the pager comes to rest
     // between pages, settle onto the nearest whole page instead of staying half-way.
     LaunchedEffect(pagerState.isScrollInProgress) {
-        if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+        if (tapIntent == null && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.01f) {
             kotlinx.coroutines.delay(80)
-            if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+            if (tapIntent == null && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.01f) {
                 pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = PagerNavigationSpringSpec)
             }
         }
@@ -478,7 +483,10 @@ fun MiuixApp(state: AppState) {
         }
         when (state.screen) {
             Screen.SEARCH, Screen.THEME -> {
-                state.backStack.lastOrNull { it in tabScreens }?.let { lastTabScreen = it }
+                // lastTabScreen was captured in navigateSubpage from the tab
+                // actually on screen; do not re-derive it from
+                // state.backStack here -- that list can hold stale entries
+                // from earlier subpage trips exited by other paths.
                 val route = if (state.screen == Screen.SEARCH) DtvRoute.Search else DtvRoute.Theme
                 if (navBackStack.lastOrNull() != route) {
                     // Replace a stale subpage entry instead of stacking two.
@@ -498,6 +506,9 @@ fun MiuixApp(state: AppState) {
     // Entry points into the two subpages go through here so the route push
     // happens with the tap, not in a later effect.
     val navigateSubpage: (Screen) -> Unit = { target ->
+        // Capture the underlay (垫底) tab synchronously from the page on
+        // screen now, before navigate() changes it.
+        if (state.screen in tabScreens) lastTabScreen = state.screen
         state.navigate(target)
         syncNavStack()
     }
@@ -565,14 +576,20 @@ fun MiuixApp(state: AppState) {
         // underneath stays the real tab page.
         @Composable
         fun Shell(forced: Screen?) {
+            // Each NavDisplay entry records and samples its OWN backdrop:
+            // the covered tab page's glass must sample the tab page, the
+            // subpage's glass the subpage (see MiuixApp backdrop note).
+            val pageBackdrop = rememberLayerBackdrop(backgroundColor = surface)
+            val backdrop: LayerBackdrop? = if (state.miuixBlur) pageBackdrop else null
+            val kyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
             val shellScreen = forced ?: when {
                 state.screen in tabScreens -> state.screen
                 // Predictive back off: Main renders the subpage itself, no underlay.
                 !state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME) -> state.screen
-                // Underneath is the tab page the user came from, as recorded
-                // on navigate(); lastTabScreen covers the pop transition,
-                // after goBack() has already consumed that record.
-                else -> state.backStack.lastOrNull { it in tabScreens } ?: lastTabScreen
+                // Underneath is the tab page captured in navigateSubpage
+                // when the subpage was pushed; it stays fixed for the whole
+                // gesture/transition and is never re-derived mid-flight.
+                else -> lastTabScreen
             }
             // Overlays/mini player/snackbar live only in the top entry's shell, otherwise
             // both entries would compose them (two sheets, two mini players) mid-transition.
@@ -614,7 +631,6 @@ fun MiuixApp(state: AppState) {
                                 selected = if (shellScreen in tabScreens && (pagerDragged || pagerWasDragged)) pagerState.currentPage else dockIndex,
                                 onNavigate = onNavigate,
                                 onAllPlatforms = { showPlatformPopup = true },
-                                platformPopupOpen = showPlatformPopup,
                                 platformAnchor = platformAnchor,
                                 pageBackdrop = pageBackdrop,
                                 kyantBackdrop = kyantBackdrop,
@@ -624,8 +640,12 @@ fun MiuixApp(state: AppState) {
                 ) { innerPadding ->
                     Box(
                         Modifier.fillMaxSize()
-                            .then(Modifier.kyantLayerBackdrop(kyantBackdrop))
-                            .layerBackdrop(pageBackdrop)
+                            // Record only the backdrop the active dock actually
+                            // samples: recording both full-screen layers every
+                            // frame (Kyant + Miuix) doubled GPU work and, with
+                            // the glass tab rows, eventually froze input.
+                            .then(if (state.dockPref == DockPref.FLOATING) Modifier.kyantLayerBackdrop(kyantBackdrop) else Modifier)
+                            .then(if (state.miuixBlur) Modifier.layerBackdrop(pageBackdrop) else Modifier)
                             .background(surface),
                     ) {
                         // scaffold content insets: top bar height already includes status bar
@@ -775,10 +795,11 @@ fun MiuixApp(state: AppState) {
                 // Morph menu last in the full-page Box, pinned to the
                 // all-platforms button: it grows upward from the button
                 // (no room below at the screen bottom) while the dock
-                // itself never moves. Only the Main entry hosts it (the
-                // dock only exists there); kept composed through the
-                // exit animation, never wrapped in if (show).
-                if (forced == null) {
+                // itself never moves. Only composed while open: kept
+                // composed with show=false, its full-page scrim stayed
+                // in the touch path after the first open/close and
+                // swallowed every tap on the page (looked frozen).
+                if (forced == null && showPlatformPopup) {
                     val liquid = state.dockPref == DockPref.FLOATING
                     GlassTransformPopup(
                         show = showPlatformPopup,
@@ -786,6 +807,9 @@ fun MiuixApp(state: AppState) {
                         anchor = platformAnchor,
                         backdrop = backdrop,
                         anchorContent = {
+                            // Button-only morph in both docks: the popup
+                            // panel starts at the all-platforms button's
+                            // glass bounds; only its glyph is redrawn.
                             Icon(
                                 allPlatformsSymbolIcon(),
                                 contentDescription = "全部平台",
@@ -902,7 +926,6 @@ private fun MiuixDock(
     selected: Int,
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
-    platformPopupOpen: Boolean,
     platformAnchor: GlassPopupAnchor,
     pageBackdrop: LayerBackdrop,
     kyantBackdrop: com.kyant.backdrop.Backdrop,
@@ -916,7 +939,6 @@ private fun MiuixDock(
                 selectedIndex = selected,
                 onNavigate = onNavigate,
                 onAllPlatforms = onAllPlatforms,
-                platformPopupOpen = platformPopupOpen,
                 platformAnchor = platformAnchor,
             )
         }
@@ -1404,7 +1426,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             last to info.totalItemsCount
         }.collect { (last, total) ->
-            if (total > 0 && last >= total - 4 && !state.remoteLoading) {
+            if (total in 1 until 300 && last >= total - 4 && !state.remoteLoading) {
                 val subCat = if (platform == Platform.DOUYU) {
                     sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
                 } else null

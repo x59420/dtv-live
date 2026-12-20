@@ -354,7 +354,10 @@ fun MaterialApp(state: AppState) {
         if (tapIntent == intent && pagerState.settledPage != intent && !pagerDragged) {
             pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec)
         }
-        if (tapIntent == intent && pagerState.settledPage == intent) {
+        // Always clear after the single retry: a stuck intent disabled the
+        // snap guard and swipe write-back forever, so the pager could park
+        // mid-page and taps/swipes stopped switching anything.
+        if (tapIntent == intent) {
             tapIntent = null
             pagerWasDragged = false
         }
@@ -362,9 +365,9 @@ fun MaterialApp(state: AppState) {
     // Snap guard: if a swipe/animation is interrupted and the pager comes to rest
     // between pages, settle onto the nearest whole page instead of staying half-way.
     LaunchedEffect(pagerState.isScrollInProgress) {
-        if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+        if (tapIntent == null && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.01f) {
             kotlinx.coroutines.delay(80)
-            if (tapIntent == null && !pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+            if (tapIntent == null && !pagerState.isScrollInProgress && kotlin.math.abs(pagerState.currentPageOffsetFraction) > 0.01f) {
                 pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = PagerNavigationSpringSpec)
             }
         }
@@ -381,6 +384,45 @@ fun MaterialApp(state: AppState) {
             }
         }
     }
+    // NavDisplay back stack mirrors state.screen (the single source of truth; navigate/
+    // goBack semantics unchanged). Declared above the player branch so the stack survives
+    // a trip to the player, which lives outside NavDisplay.
+    val navBackStack = rememberNavBackStack<DtvRoute>(DtvRoute.Main)
+    // Material predictive back was already correct on device; keep the
+    // 1.1.1 wiring exactly (effect-driven stack sync below) and do not
+    // mirror the Miuix-side changes here.
+    var lastTabScreen by remember { mutableStateOf(Screen.HOME) }
+    // Effect-driven stack sync (1.1.1 form, device-verified fine):
+    // Predictive back on: the subpage is pushed over the Main entry, so the
+    // previous tab page stays underneath (垫底) and is revealed by the gesture.
+    // Off: the subpage is NOT pushed -- Main renders it directly with nothing
+    // underneath (不垫), and an explicit BackHandler below handles back.
+    // Only Search/Theme are routes; the player never enters NavDisplay.
+    fun syncNavStack() {
+        if (!state.enablePredictiveBack) {
+            while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+            if (state.screen in tabScreens) lastTabScreen = state.screen
+            return
+        }
+        when (state.screen) {
+            Screen.SEARCH, Screen.THEME -> {
+                val route = if (state.screen == Screen.SEARCH) DtvRoute.Search else DtvRoute.Theme
+                if (navBackStack.lastOrNull() != route) {
+                    // Replace a stale subpage entry instead of stacking two.
+                    if (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+                    navBackStack.add(route)
+                }
+            }
+            // Player is not a route: leave the stack untouched so returning to a
+            // subpage (search -> player -> back) lands back on that subpage entry.
+            Screen.PLAYER -> Unit
+            else -> {
+                lastTabScreen = state.screen
+                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+            }
+        }
+    }
+    val navigateSubpage: (Screen) -> Unit = { target -> state.navigate(target) }
     val handleBack: () -> Unit = {
         when (state.screen) {
             Screen.PLAYER -> {
@@ -396,30 +438,15 @@ fun MaterialApp(state: AppState) {
             else -> state.screen = Screen.HOME
         }
     }
-    // NavDisplay back stack mirrors state.screen (the single source of truth; navigate/
-    // goBack semantics unchanged). Declared above the player branch so the stack survives
-    // a trip to the player, which lives outside NavDisplay.
-    val navBackStack = rememberNavBackStack<DtvRoute>(DtvRoute.Main)
-    var lastTabScreen by remember {
-        mutableStateOf(if (state.screen in tabScreens) state.screen else Screen.HOME)
-    }
-    LaunchedEffect(state.screen) {
-        when (state.screen) {
-            Screen.SEARCH -> if (navBackStack.lastOrNull() != DtvRoute.Search) navBackStack.add(DtvRoute.Search)
-            Screen.THEME -> if (navBackStack.lastOrNull() != DtvRoute.Theme) navBackStack.add(DtvRoute.Theme)
-            // Player is not a route: leave the stack untouched so returning to a
-            // subpage (search -> player -> back) lands back on that subpage entry.
-            Screen.PLAYER -> Unit
-            else -> {
-                lastTabScreen = state.screen
-                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
-            }
-        }
-    }
+    LaunchedEffect(state.screen, state.enablePredictiveBack) { syncNavStack() }
     // Subpage back (system gesture/button and swipe-dismiss) goes through NavDisplay
     // onBack, predictive transition included; only tab -> HOME and player exit keep an
     // explicit BackHandler. HOME keeps none so system back still exits the app.
-    if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.HOME)) {
+    if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.HOME) ||
+        // Predictive back off: no NavDisplay entry to pop, so subpages need
+        // their own back handling or system back would exit the app.
+        (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
+    ) {
         androidx.activity.compose.BackHandler { handleBack() }
     }
     if (state.screen == Screen.PLAYER) {
@@ -443,10 +470,18 @@ fun MaterialApp(state: AppState) {
         // underneath stays the real tab page.
         @Composable
         fun Shell(forced: Screen?) {
-            val shellScreen = forced ?: if (state.screen in tabScreens) state.screen else lastTabScreen
+            val shellScreen = forced ?: when {
+                state.screen in tabScreens -> state.screen
+                // Predictive back off: Main renders the subpage itself, no underlay.
+                !state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME) -> state.screen
+                else -> lastTabScreen
+            }
             // Overlays/mini player/snackbar live only in the top entry's shell, otherwise
             // both entries would compose them (two sheets, two mini players) mid-transition.
-            val shellActive = if (forced == null) state.screen in tabScreens else state.screen == forced
+            val shellActive = if (forced == null) {
+                state.screen in tabScreens ||
+                    (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
+            } else state.screen == forced
             Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surfaceContainer)) {
                 Scaffold(
                     containerColor = MaterialTheme.colorScheme.surfaceContainer,
@@ -456,6 +491,8 @@ fun MaterialApp(state: AppState) {
                             screenOverride = shellScreen,
                             scrollBehavior = scrollBehaviorFor(shellScreen),
                             onAllPlatforms = { showPlatforms = true },
+                            onSearch = { navigateSubpage(Screen.SEARCH) },
+                            onBack = { if (state.screen == shellScreen) handleBack() },
                         )
                     },
                     snackbarHost = { if (shellActive) SnackbarHost(hostState = snackbarHostState) },
@@ -522,7 +559,7 @@ fun MaterialApp(state: AppState) {
                                         Screen.HOME -> MaterialHome(state, innerPadding, homeScrollBehavior)
                                         Screen.PLATFORM -> MaterialPlatform(state, innerPadding, platformScrollBehavior, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MaterialRecent(state, innerPadding, recentScrollBehavior, onOpen = { state.openPlayer(it) })
-                                        else -> MaterialSettings(state, innerPadding, settingsScrollBehavior)
+                                        else -> MaterialSettings(state, innerPadding, settingsScrollBehavior, onOpenTheme = { navigateSubpage(Screen.THEME) })
                                     }
                                 }
                             }
@@ -557,12 +594,10 @@ fun MaterialApp(state: AppState) {
         }
         // Read outside the NavDisplay builder: the builder only reruns when its lambda
         // changes, so capturing the toggle here is what makes it take effect (KernelSU).
-        val swipeDismiss = if (state.enableSwipeDismiss) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
+        val swipeDismiss = if (state.enablePredictiveBack && state.enableSwipeDismiss) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
         NavDisplay(
             backStack = navBackStack,
             effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
-            // goBack() moves state.screen; the sync effect above pops the stack.
-            // Popping here as well would double-pop.
             onBack = handleBack,
         ) {
             entry<DtvRoute.Main>(swipeDismiss = NavSwipeDirection.None) { Shell(null) }
@@ -736,6 +771,8 @@ private fun MaterialTopBar(
     screenOverride: Screen? = null,
     scrollBehavior: TopAppBarScrollBehavior,
     onAllPlatforms: () -> Unit,
+    onSearch: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val screen = screenOverride ?: state.screen
     val title = when (screen) {
@@ -755,12 +792,9 @@ private fun MaterialTopBar(
                 // KernelSU TopBarBackButton
                 IconButton(
                     modifier = Modifier.padding(horizontal = 10.dp),
-                    onClick = {
-                        // ignore taps on the exiting entry mid-transition
-                        if (state.screen == screen && !state.goBack()) {
-                            state.screen = if (screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
-                        }
-                    },
+                    // onBack (from the shell) ignores taps on the exiting entry
+                    // mid-transition and pops the NavDisplay stack synchronously.
+                    onClick = onBack,
                     colors = IconButtonDefaults.iconButtonColors(
                         containerColor = MaterialTheme.colorScheme.surfaceContainerHighest,
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -772,7 +806,7 @@ private fun MaterialTopBar(
         },
         actions = {
             if (screen == Screen.PLATFORM) {
-                IconButton(onClick = { state.navigate(Screen.SEARCH) }) {
+                IconButton(onClick = onSearch) {
                     Icon(Icons.Filled.Search, contentDescription = "搜索")
                 }
             }
@@ -1506,7 +1540,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
             val last = info.visibleItemsInfo.lastOrNull()?.index ?: 0
             last to info.totalItemsCount
         }.collect { (last, total) ->
-            if (total > 0 && last >= total - 4 && !state.remoteLoading) {
+            if (total in 1 until 300 && last >= total - 4 && !state.remoteLoading) {
                 val subCat = if (platform == Platform.DOUYU) {
                     sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
                 } else null
@@ -2022,7 +2056,7 @@ private fun MaterialDropdownRow(
 }
 
 @Composable
-fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior) {
+fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior, onOpenTheme: () -> Unit) {
     val scope = rememberCoroutineScope()
     var confirmClear by remember { mutableStateOf(false) }
     var biliLogged by remember { mutableStateOf(false) }
@@ -2067,7 +2101,7 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
                         summary = "自定义更多主题选项",
                         icon = Icons.Filled.Palette,
                         trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
-                        onClick = { state.navigate(Screen.THEME) },
+                        onClick = onOpenTheme,
                     )
                 },
             ))

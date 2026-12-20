@@ -287,7 +287,6 @@ fun FloatingDock(
     selectedIndex: Int = -1,
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
-    platformPopupOpen: Boolean,
     platformAnchor: GlassPopupAnchor,
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
@@ -349,15 +348,15 @@ fun FloatingDock(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            // While the morph menu is open the Liquid glass bar itself
-            // disappears (only the button, now grown into the menu,
-            // remains); alpha keeps its layout so the anchor never moves.
-            val tabsAlpha by androidx.compose.animation.core.animateFloatAsState(
-                targetValue = if (platformPopupOpen) 0f else 1f,
-                label = "liquidDockAlpha",
-            )
-            Box(modifier = Modifier.weight(1f).graphicsLayer { alpha = tabsAlpha }) {
+        // Only the all-platforms button morphs: its whole 56dp glass
+        // circle is the anchor (below), so the button glass itself
+        // collapses/grows into the menu like the Miuix button. The
+        // tabs capsule is not anchored and stays put.
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Box(modifier = Modifier.weight(1f)) {
                 LiquidBottomTabs(
                     selectedTabIndex = { dockIndex.intValue },
                     onTabSelected = { index ->
@@ -417,6 +416,7 @@ fun FloatingDock(
             Box(
                 modifier = Modifier
                     .size(56.dp)
+                    .glassPopupAnchor(platformAnchor, cornerRadius = 28.dp, floating = true)
                     .drawBackdrop(
                         backdrop = backdrop,
                         shape = { CircleShape },
@@ -426,7 +426,6 @@ fun FloatingDock(
                         onDrawSurface = { drawRect(containerColor) },
                     )
                     .clip(CircleShape)
-                    .glassPopupAnchor(platformAnchor, cornerRadius = 28.dp)
                     .clickable { onAllPlatforms() },
                 contentAlignment = Alignment.Center,
             ) {

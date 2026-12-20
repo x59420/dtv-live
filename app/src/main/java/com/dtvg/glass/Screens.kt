@@ -1448,7 +1448,10 @@ fun SimulatedDanmaku(state: AppState, s: Streamer, modifier: Modifier) {
 @Composable
 fun LiveDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier) {
     val progress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(Unit) {
+    // No lines -> no frame loop: withFrameNanos forever kept the frame
+    // clock (and glass blur sampling) running at full rate indefinitely.
+    LaunchedEffect(lines.isEmpty()) {
+        if (lines.isEmpty()) return@LaunchedEffect
         var last = 0L
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->

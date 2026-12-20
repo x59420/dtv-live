@@ -424,11 +424,25 @@ class AppState(context: Context) {
             if (reset) remoteRooms.clear()
             val existing = remoteRooms.mapTo(HashSet()) { it.key }
             val fresh = list.filter { existing.add(it.key) }
-            remoteRooms.addAll(fresh)
+            // End of list / duplicate page: stop instead of re-adding,
+            // re-persisting and re-laying-out on every bottom hit.
+            if (!reset && fresh.isEmpty()) return
+            remoteRooms.addAll(fresh.take((300 - remoteRooms.size).coerceAtLeast(0)))
+            val known = rooms.mapTo(HashSet()) { it.key }
             for (r in list) {
-                if (rooms.none { it.key == r.key }) rooms.add(r)
+                if (known.add(r.key)) rooms.add(r)
             }
-            if (cacheKey != null) roomCache[cacheKey] = remoteRooms.toList()
+            // rooms/roomCache grew without bound while browsing categories;
+            // every filter/none scan and recomposition got slower until
+            // taps froze. Keep followed/pinned/recent, cap the rest.
+            if (rooms.size > 600) {
+                val keep = followed + pinned + recent
+                rooms.removeAll { it.key !in keep && rooms.size > 600 }
+            }
+            if (cacheKey != null) {
+                roomCache[cacheKey] = remoteRooms.toList()
+                while (roomCache.size > 12) roomCache.remove(roomCache.keys.first())
+            }
             persist()
         } catch (t: Throwable) {
             remoteError = t.message ?: "加载直播列表失败"
