@@ -75,6 +75,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
@@ -123,6 +124,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.ToggleButton
@@ -208,24 +212,35 @@ private fun TopAppBarScrollBehavior.expandTopBar() {
 }
 
 /**
- * Whenever the page list is at its very top, the large title must be expanded.
- * Enforced continuously, not just on the transition into the top: the
- * exit-until-collapsed behaviour's snap/fling animation keeps writing
- * heightOffset after the list reaches the top, so a one-shot reset on
- * arrival gets overwritten and the title stays collapsed (Miuix's bar has
- * no such animation, which is why the same one-shot reset worked there).
- * rememberUpdatedState keeps the check on the current list state — the
- * platform page swaps its grid state per platform, and the old effect
- * captured the first one forever.
+ * Whenever the page list rests at its very top, the large title must be
+ * expanded — but never while a scroll is in progress. The exit-until-collapsed
+ * behaviour collapses the bar in onPreScroll, before the list itself moves:
+ * enforcing "at top => expanded" during the gesture reset heightOffset on
+ * every delta, so the bar re-consumed the next delta forever and the list
+ * could never scroll up at all (swiping down still worked, because expanding
+ * happens in onPostScroll). Gating on !isScrollInProgress leaves the gesture
+ * (collapse first, then the list scrolls; scroll back down and the bar
+ * re-expands from the leftover delta) entirely to the scroll behaviour, and
+ * only settles the title once scrolling stops — which also covers the
+ * snap/fling animation still writing heightOffset after the list reaches
+ * the top, and programmatic scroll-to-top / tab switches that produce no
+ * nested-scroll delta. rememberUpdatedState keeps the checks on the current
+ * list state — the platform page swaps its grid state per platform, and an
+ * effect capturing the first one would watch a stale state forever.
  */
 @Composable
-private fun ExpandTopBarAtTop(scrollBehavior: TopAppBarScrollBehavior, atTop: () -> Boolean) {
+private fun ExpandTopBarAtTop(
+    scrollBehavior: TopAppBarScrollBehavior,
+    atTop: () -> Boolean,
+    isScrolling: () -> Boolean,
+) {
     val currentAtTop by rememberUpdatedState(atTop)
+    val currentIsScrolling by rememberUpdatedState(isScrolling)
     LaunchedEffect(scrollBehavior) {
         androidx.compose.runtime.snapshotFlow {
-            currentAtTop() to scrollBehavior.state.heightOffset
-        }.collect { (top, heightOffset) ->
-            if (top && heightOffset != 0f) scrollBehavior.expandTopBar()
+            Triple(currentAtTop(), currentIsScrolling(), scrollBehavior.state.heightOffset)
+        }.collect { (top, scrolling, heightOffset) ->
+            if (top && !scrolling && heightOffset != 0f) scrollBehavior.expandTopBar()
         }
     }
 }
@@ -899,7 +914,9 @@ private fun MaterialPickerSheet(state: AppState) {
                         verticalAlignment = Alignment.CenterVertically,
                         supportingContent = { Text("${s.platform.title} · ${if (s.isLive) "直播中" else "未开播"}") },
                         leadingContent = {
-                            Box(Modifier.size(40.dp).clip(CircleShape)) { CoverGradient(s.key, Modifier.fillMaxSize()) }
+                            // Real avatar; RemoteImage keeps the gradient
+                            // (with initial) only as its fallback.
+                            RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
                         },
                         trailingContent = { MaterialAnimatedCheck(checked = on) },
                         content = { Text(s.name) },
@@ -973,28 +990,32 @@ fun MaterialListRow(
         colors = CardDefaults.cardColors(containerColor = c.surfaceBright, contentColor = c.onSurface),
         onClick = onOpen,
     ) {
+      Box(Modifier.fillMaxWidth()) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.size(width = 110.dp, height = 68.dp).clip(MaterialTheme.shapes.medium)) {
                 RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(8.dp),
+                    Modifier.align(Alignment.TopStart).padding(6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     if (s.isLive) Badge()
                     if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
-                        // White on the cover photo itself: no theme colour stays
-                        // legible over arbitrary imagery.
+                        // Viewer count scaled down with the small thumbnail
+                        // card (labelSmall, tight 6dp inset). White on the
+                        // cover photo itself: no theme colour stays legible
+                        // over arbitrary imagery.
                         Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(s.title, style = MaterialTheme.typography.titleMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                // Name alone: the platform name no longer sits beside it.
                 Text(
                     if (s.isLive) s.name else "${s.name} · 未开播",
                     style = MaterialTheme.typography.bodyMedium,
@@ -1003,25 +1024,34 @@ fun MaterialListRow(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            // Follow heart top-right, platform name at the card's bottom-right
-            // corner (no longer beside the streamer name).
-            Column(
-                modifier = Modifier.height(68.dp),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.SpaceBetween,
-            ) {
-                FollowHeart(followed = followed, onToggle = onToggleFollow)
-                if (showPlatform) {
-                    Text(s.platform.title, color = c.primary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
-                } else {
-                    Spacer(Modifier.height(16.dp))
-                }
-            }
+            // Follow heart vertically centred on the card (the row is
+            // CenterVertically), not pinned to the top.
+            FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
+        if (showPlatform) {
+            // Platform name flush with the card's bottom-right corner
+            // (inside its radius), scaled down with the small card like
+            // the viewer count.
+            Text(
+                s.platform.title,
+                color = c.primary,
+                style = MaterialTheme.typography.labelSmall,
+                maxLines = 1,
+                softWrap = false,
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp),
+            )
+        }
+      }
     }
 }
 
-/** Material counterpart of SwipeToDeleteRow (recent list), same swipe-to-delete behaviour. */
+/**
+ * Recent list swipe-to-delete, Material form: the Material3
+ * SwipeToDismissBox. Swiping the row right (StartToEnd) past the dismiss
+ * threshold deletes the record; swiping left is disabled so it stays with
+ * the pager. The revealed background is the error container with the
+ * Material Delete icon + label at the start edge, clipped to the card shape.
+ */
 @Composable
 private fun MaterialSwipeToDeleteRow(
     streamer: Streamer,
@@ -1030,64 +1060,44 @@ private fun MaterialSwipeToDeleteRow(
     onToggleFollow: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var offsetX by remember(streamer.key) { mutableFloatStateOf(0f) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val revealPx = with(density) { 92.dp.toPx() }
-    Box(modifier = Modifier.fillMaxWidth()) {
-        Box(
-            modifier = Modifier.matchParentSize()
-                .background(MaterialTheme.colorScheme.error, MaterialTheme.shapes.large),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
-            if (offsetX < -4f) {
-                Text(
-                    "删除",
-                    color = MaterialTheme.colorScheme.onError,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(end = 16.dp).clickable(onClick = onDelete)
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                )
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.StartToEnd) onDelete()
+            true
+        },
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = Modifier.fillMaxWidth(),
+        enableDismissFromStartToEnd = true,
+        enableDismissFromEndToStart = false,
+        backgroundContent = {
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .clip(MaterialTheme.shapes.large)
+                    .background(MaterialTheme.colorScheme.error),
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Delete,
+                        contentDescription = "删除",
+                        tint = MaterialTheme.colorScheme.onError,
+                    )
+                    Text(
+                        "删除",
+                        color = MaterialTheme.colorScheme.onError,
+                        style = MaterialTheme.typography.labelLarge,
+                    )
+                }
             }
-        }
-        Box(
-            modifier = Modifier.fillMaxWidth()
-                .offset { IntOffset(offsetX.toInt(), 0) }
-                .pointerInput(streamer.key) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val down = awaitFirstDown(requireUnconsumed = false)
-                            var lastX = down.position.x
-                            var dragging = false
-                            while (true) {
-                                val event = awaitPointerEvent()
-                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
-                                if (!change.pressed) {
-                                    if (dragging) {
-                                        if (offsetX < -(revealPx + 48f)) onDelete()
-                                        else offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
-                                    }
-                                    break
-                                }
-                                val dxTotal = change.position.x - down.position.x
-                                val dyTotal = change.position.y - down.position.y
-                                if (!dragging && kotlin.math.abs(dxTotal) > viewConfiguration.touchSlop &&
-                                    kotlin.math.abs(dxTotal) > kotlin.math.abs(dyTotal)
-                                ) dragging = true
-                                if (dragging) {
-                                    change.consume()
-                                    val next = offsetX + (change.position.x - lastX)
-                                    offsetX = if (next < -revealPx) {
-                                        -revealPx + (next + revealPx) * 0.22f
-                                    } else next.coerceAtMost(0f)
-                                }
-                                lastX = change.position.x
-                            }
-                        }
-                    }
-                },
-        ) {
-            MaterialListRow(streamer, followed, onOpen = onOpen, onToggleFollow = onToggleFollow)
-        }
+        },
+    ) {
+        MaterialListRow(streamer, followed, onOpen = onOpen, onToggleFollow = onToggleFollow)
     }
 }
 
@@ -1176,7 +1186,7 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: T
     val live = rest.filter { it.isLive }
     val offline = rest.filter { !it.isLive }
     val gridState = remember { state.homeGridState }
-    ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
+    ExpandTopBarAtTop(scrollBehavior, { !gridState.canScrollBackward }, { gridState.isScrollInProgress })
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             gridState.scrollToItem(0)
@@ -1369,7 +1379,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
     }
     val usingRemote = state.remoteCategories.isNotEmpty()
     val gridState = remember(platform) { state.platformGridStates.getOrPut(platform) { androidx.compose.foundation.lazy.grid.LazyGridState() } }
-    ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
+    ExpandTopBarAtTop(scrollBehavior, { !gridState.canScrollBackward }, { gridState.isScrollInProgress })
     val listKey = "${platform.name}-${sel.group}-${sel.cate}-${sel.sub ?: -1}"
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
@@ -1555,7 +1565,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
 fun MaterialRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior, onOpen: (Streamer) -> Unit) {
     var confirmClearRecent by remember { mutableStateOf(false) }
     val listState = remember { state.recentListState }
-    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
+    ExpandTopBarAtTop(scrollBehavior, { !listState.canScrollBackward }, { listState.isScrollInProgress })
     val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
     val items = all.filter { state.recentFilter == null || it.platform == state.recentFilter }
     if (all.isEmpty()) {
@@ -1663,7 +1673,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
     }
     val results = remoteResults
     val listState = remember { state.searchListState }
-    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
+    ExpandTopBarAtTop(scrollBehavior, { !listState.canScrollBackward }, { listState.isScrollInProgress })
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             listState.scrollToItem(0)
@@ -1950,7 +1960,7 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
     }
     val listState = rememberLazyListState()
-    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
+    ExpandTopBarAtTop(scrollBehavior, { !listState.canScrollBackward }, { listState.isScrollInProgress })
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             listState.animateScrollToItem(0)
@@ -2129,7 +2139,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
-    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
+    ExpandTopBarAtTop(scrollBehavior, { !listState.canScrollBackward }, { listState.isScrollInProgress })
     val mode = state.colorModePref
     val systemDark = isSystemInDarkTheme()
     val isDark = mode.isDark || (mode.isSystem && systemDark)

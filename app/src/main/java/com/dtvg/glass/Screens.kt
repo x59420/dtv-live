@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -139,6 +140,14 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     var hudSeq by remember { mutableStateOf(0) }
     var streamUrl by remember(s.key) { mutableStateOf<String?>(null) }
     var streamError by remember(s.key) { mutableStateOf<String?>(null) }
+    // One http retry per room for the CDN-host '_' IDN failure (StreamPlayer
+    // reports it as "__retry_http__:<url>"); never shown to the user as text.
+    var httpRetried by remember(s.key) { mutableStateOf(false) }
+    fun sanitizeStreamError(msg: String?): String {
+        val m = msg?.trim().orEmpty()
+        // Raw stream URLs / internal retry markers are not user-facing errors.
+        return if (m.isEmpty() || m.contains("://") || m.startsWith("__")) "播放失败，请重试" else m
+    }
     var streamLoading by remember(s.key) { mutableStateOf(true) }
     var exoPlayer by remember(s.key) { mutableStateOf<androidx.media3.common.Player?>(null) }
     var playbackOptions by remember(s.key) { mutableStateOf<dtv.mobile.repo.PlaybackOptions?>(null) }
@@ -158,6 +167,12 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             kotlinx.coroutines.delay(5000)
             controlsVisible = false
         }
+    }
+    // Entering fullscreen shows the controls and restarts the auto-hide
+    // countdown; leaving it restores the always-visible portrait chrome.
+    LaunchedEffect(state.playerFullscreen) {
+        controlsVisible = true
+        pokeControls()
     }
     val liveDanmaku = remember(s.key) { androidx.compose.runtime.mutableStateListOf<String>() }
     // (user, content) pairs for the list under a landscape stream, like the upstream overlay
@@ -336,14 +351,25 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             },
         )
     }
-    val playerBackdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
-        backgroundColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
-    )
+    // Keyed on fullscreen: a fresh backdrop forces a full re-record at the new
+    // size/orientation. Reusing the landscape recording after exiting
+    // fullscreen left the top buttons sampling a stale, half-height texture
+    // (lower half black).
+    val playerBackdrop = androidx.compose.runtime.key(state.playerFullscreen) {
+        top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
+            backgroundColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+        )
+    }
     // video-only recording for the glass control buttons: excludes the buttons
-    // themselves (docs: record opaque background without the glass surface)
-    val videoBackdrop = top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
-        backgroundColor = Color.Black,
-    )
+    // themselves (docs: record opaque background without the glass surface).
+    // Recorded over the full screen (see the wrapper below) so buttons above
+    // the split-layout video still sample a real texture, not the black fill.
+    val videoBackdrop = androidx.compose.runtime.key(state.playerFullscreen, landscapeVideo) {
+        top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
+            backgroundColor = if (state.playerFullscreen) Color.Black
+                else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+        )
+    }
     Box(Modifier.fillMaxSize()) {
     Box(
         modifier = Modifier.fillMaxSize().background(if (miuixStyle) Color.Black else cs.surface).miuixLayerBackdrop(playerBackdrop),
@@ -452,9 +478,9 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 }
             }
         }
+        Box(Modifier.fillMaxSize().miuixLayerBackdrop(videoBackdrop)) {
         Box(
             modifier = videoModifier
-                .miuixLayerBackdrop(videoBackdrop)
                 .then(videoGestures)
                 .pointerInput(s.key) {
                     detectTapGestures(
@@ -479,7 +505,18 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     liveMode = true,
                     zoomToFill = false,
                     onVideoAspectRatioChanged = { videoAspect = it },
-                    onError = { streamError = it },
+                    onError = { msg ->
+                        if (miuixStyle && msg.startsWith("__retry_http__:") && !httpRetried) {
+                            // Play the http variant instead of displaying the
+                            // marker+URL as an error over a black picture.
+                            httpRetried = true
+                            streamError = null
+                            streamLoading = false
+                            streamUrl = msg.removePrefix("__retry_http__:")
+                        } else {
+                            streamError = if (miuixStyle) sanitizeStreamError(msg) else msg
+                        }
+                    },
                     modifier = Modifier.fillMaxSize(),
                     onControllerReady = { exoPlayer = it; PlaybackBridge.player = it },
                 )
@@ -499,7 +536,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             } else if (streamError != null && streamUrl == null) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
                     PText("播放失败", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline2, materialStyle = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    PText(streamError ?: "", color = Color.White.copy(alpha = 0.75f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    PText(if (miuixStyle) sanitizeStreamError(streamError) else streamError ?: "", color = Color.White.copy(alpha = 0.75f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
                     PTextButton("重试") {
                         streamLoading = true; streamError = null; streamUrl = null
@@ -512,7 +549,12 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 }
             } else if (streamError != null && streamUrl != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    PText(streamError ?: "", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall)
+                    // Error over a playing picture: generic text + retry, never
+                    // the raw stream address.
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PText(if (miuixStyle) sanitizeStreamError(streamError) else streamError ?: "", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall)
+                        if (miuixStyle) PTextButton("重试") { httpRetried = false; refreshStream() }
+                    }
                 }
             }
             }
@@ -542,6 +584,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     }
                 }
             }
+        }
         }
         if (splitLayout) {
             val cfg = androidx.compose.ui.platform.LocalConfiguration.current
@@ -573,13 +616,18 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 )
             }
         }
-        if (state.playerFullscreen && !inPip) {
+        // Top chrome (back / name / heart, title pill) follows the same
+        // visibility in both styles: landscape fullscreen syncs with the
+        // tap/countdown controlsVisible, portrait always shows it. Only
+        // the rendering differs (Miuix glass capsule / Material row).
+        val topChromeVisible = !state.playerFullscreen || !landscapeVideo || controlsVisible
+        if (state.playerFullscreen && !inPip && topChromeVisible) {
             PScrim(
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
                 corner = 999.dp, // pill
             ) { PText("全屏播放中", color = if (miuixStyle) Color.White else cs.onSurface, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         }
-        if (!inPip) {
+        if (!inPip && topChromeVisible) {
         if (!miuixStyle) {
             // Material top scrim so the title row stays readable over the picture
             Box(
@@ -605,33 +653,69 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             }
             val hostText = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer else cs.onSurface
             val hostSub = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary else cs.onSurfaceVariant
+            val followedNow = state.isFollowed(s)
+            val heartScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            var heartNonce by remember { mutableStateOf(0) }
+            LaunchedEffect(heartNonce) {
+                if (heartNonce > 0) {
+                    heartScale.snapTo(0.6f)
+                    heartScale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f))
+                }
+            }
+            val heartIcon = if (miuixStyle) {
+                miuixSym(if (followedNow) "fav_fill" else "fav")
+            } else if (followedNow) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder
+            val heartTint = if (followedNow) Color(0xFFFF2D55) else if (miuixStyle) hostText else cs.onSurfaceVariant
             if (miuixStyle) {
-                // Miuix Card (default surfaceContainer/onSurfaceContainer) as the capsule;
-                // 44dp height aligns with the flanking GlassIconButtons.
+                // Adaptive-width capsule (never stretched across the screen, in
+                // either orientation): avatar + name/status + follow heart at
+                // the capsule's right edge with standard inside margins. No
+                // separate heart button outside the capsule.
                 top.yukonga.miuix.kmp.basic.Card(
-                    modifier = Modifier.weight(1f).height(44.dp),
+                    modifier = Modifier.height(44.dp)
+                        .widthIn(max = 320.dp),
                     cornerRadius = 22.dp,
-                    insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp),
+                    insideMargin = androidx.compose.foundation.layout.PaddingValues(start = 6.dp, end = 6.dp),
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().fillMaxHeight(),
+                        modifier = Modifier.fillMaxHeight(),
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         RemoteImage(s.avatar, s.key, s.name, Modifier.size(32.dp).clip(CircleShape))
-                        Column {
+                        Column(Modifier.weight(1f, fill = false)) {
                             top.yukonga.miuix.kmp.basic.Text(s.name, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2, color = hostText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             top.yukonga.miuix.kmp.basic.Text(if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = hostSub, maxLines = 1)
                         }
+                        Box(
+                            modifier = Modifier.size(36.dp).clip(CircleShape).clickable {
+                                heartNonce += 1
+                                state.toggleFollow(s)
+                                pokeControls()
+                            },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                heartIcon,
+                                contentDescription = if (followedNow) "取消关注" else "关注",
+                                tint = heartTint,
+                                modifier = Modifier.size(22.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
+                            )
+                        }
                     }
                 }
+                Spacer(Modifier.weight(1f))
             } else {
+                // Adaptive width (never stretched across the screen): avatar +
+                // name/status, then the follow heart right beside the name
+                // with the row's standard 8dp spacing — not pushed to the
+                // screen's far right edge. Long names ellipsize at the cap.
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.widthIn(max = 320.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
-                    Column(Modifier.weight(1f)) {
+                    Column(Modifier.weight(1f, fill = false)) {
                         Text(
                             s.name,
                             style = MaterialTheme.typography.titleMedium,
@@ -647,33 +731,9 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                         )
                     }
                 }
-            }
-            val followedNow = state.isFollowed(s)
-            val heartScale = remember { androidx.compose.animation.core.Animatable(1f) }
-            var heartNonce by remember { mutableStateOf(0) }
-            LaunchedEffect(heartNonce) {
-                if (heartNonce > 0) {
-                    heartScale.snapTo(0.6f)
-                    heartScale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f))
-                }
-            }
-            val heartIcon = if (miuixStyle) {
-                miuixSym(if (followedNow) "fav_fill" else "fav")
-            } else if (followedNow) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder
-            val heartTint = if (followedNow) Color(0xFFFF2D55) else if (miuixStyle) Color.White else cs.onSurfaceVariant
-            if (miuixStyle) {
-                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = { heartNonce += 1; state.toggleFollow(s) }, backdrop = videoBackdrop) {
-                    Icon(
-                        heartIcon,
-                        contentDescription = "关注",
-                        tint = heartTint,
-                        modifier = Modifier.size(24.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
-                    )
-                }
-            } else {
                 // FilledTonal defaults (secondaryContainer); only the followed red is overridden
                 FilledTonalIconButton(
-                    onClick = { heartNonce += 1; state.toggleFollow(s) },
+                    onClick = { heartNonce += 1; state.toggleFollow(s); pokeControls() },
                     colors = if (followedNow) IconButtonDefaults.filledTonalIconButtonColors(contentColor = heartTint)
                         else IconButtonDefaults.filledTonalIconButtonColors(),
                 ) {
@@ -880,7 +940,7 @@ private fun MiuixPlayerSettings(
     val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
     var newKw by remember { mutableStateOf("") }
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxSize().imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         top.yukonga.miuix.kmp.basic.SmallTitle("画面比例")

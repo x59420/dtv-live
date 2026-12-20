@@ -8,6 +8,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -115,6 +116,8 @@ import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
+import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
@@ -375,15 +378,30 @@ fun MiuixApp(state: AppState) {
         initialPage = tabScreens.indexOf(state.screen).coerceAtLeast(0),
         pageCount = { tabScreens.size },
     )
+    // Only a user-dragged swipe may drive state.screen from the pager. A tap
+    // sets state.screen first and animates the pager after it; letting the
+    // still-settled old page write back during that animation bounced the
+    // dock capsule back and the page never switched.
+    val pagerDragged by pagerState.interactionSource.collectIsDraggedAsState()
+    var pagerWasDragged by remember { mutableStateOf(false) }
+    LaunchedEffect(pagerDragged) { if (pagerDragged) pagerWasDragged = true }
     LaunchedEffect(pagerState.settledPage) {
-        if (state.screen in tabScreens) state.screen = tabScreens[pagerState.settledPage]
+        if (pagerWasDragged && state.screen in tabScreens) {
+            pagerWasDragged = false
+            state.screen = tabScreens[pagerState.settledPage]
+        }
     }
-    LaunchedEffect(state.screen) {
+    // Keyed on isScrollInProgress too: if a tap's pager animation is cancelled
+    // (interrupted touch, snap guard), retry once the pager rests instead of
+    // leaving state.screen and the visible page disagreeing.
+    LaunchedEffect(state.screen, pagerState.isScrollInProgress) {
         val idx = tabScreens.indexOf(state.screen)
         // Also animate when idx == settledPage but the pager is parked mid-page:
         // rapid taps A->B->A cancel the first animation, and the old
         // settledPage != idx check then skipped the trip back, leaving half a page.
-        if (idx >= 0 && (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)) {
+        if (idx >= 0 && !pagerState.isScrollInProgress &&
+            (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)
+        ) {
             pagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
         }
     }
@@ -428,13 +446,22 @@ fun MiuixApp(state: AppState) {
     var lastTabScreen by remember {
         mutableStateOf(if (state.screen in tabScreens) state.screen else Screen.HOME)
     }
-    LaunchedEffect(state.screen) {
-        when (state.screen) {
-            Screen.SEARCH -> if (navBackStack.lastOrNull() != DtvRoute.Search) navBackStack.add(DtvRoute.Search)
-            Screen.THEME -> if (navBackStack.lastOrNull() != DtvRoute.Theme) navBackStack.add(DtvRoute.Theme)
+    // Predictive back on: the subpage is pushed over the Main entry, so the
+    // previous tab page stays underneath (垫底) and is revealed by the gesture.
+    // Off: the subpage is NOT pushed -- Main renders it directly with nothing
+    // underneath (不垫), and an explicit BackHandler below handles back.
+    // Only Search/Theme are routes; the player never enters NavDisplay.
+    LaunchedEffect(state.screen, state.enablePredictiveBack) {
+        when {
+            !state.enablePredictiveBack -> {
+                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+                if (state.screen in tabScreens) lastTabScreen = state.screen
+            }
+            state.screen == Screen.SEARCH -> if (navBackStack.lastOrNull() != DtvRoute.Search) navBackStack.add(DtvRoute.Search)
+            state.screen == Screen.THEME -> if (navBackStack.lastOrNull() != DtvRoute.Theme) navBackStack.add(DtvRoute.Theme)
             // Player is not a route: leave the stack untouched so returning to a
             // subpage (search -> player -> back) lands back on that subpage entry.
-            Screen.PLAYER -> Unit
+            state.screen == Screen.PLAYER -> Unit
             else -> {
                 lastTabScreen = state.screen
                 while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
@@ -444,23 +471,33 @@ fun MiuixApp(state: AppState) {
     // Subpage back (system gesture/button and swipe-dismiss) goes through NavDisplay
     // onBack, predictive transition included; only tab -> HOME and player exit keep an
     // explicit BackHandler. HOME keeps none so system back still exits the app.
-    if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.HOME)) {
+    if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.HOME) ||
+        // Predictive back off: no NavDisplay entry to pop, so subpages need
+        // their own back handling or system back would exit the app.
+        (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
+    ) {
         androidx.activity.compose.BackHandler { handleBack() }
     }
     if (state.screen == Screen.PLAYER) {
-        Box(Modifier.fillMaxSize()) {
-            MiuixPlayerStyle {
-            PlayerScreen(state, onExit = {
-                val c = state.localContext
-                c.stopService(android.content.Intent(c, PlaybackService::class.java))
-                state.backFromPlayer()
-            })
+        // The player needs a Miuix Scaffold ancestor even though it has no bars:
+        // GlassBottomSheet (播放设置) registers itself with the Scaffold's dialog
+        // host, and without one the sheet was silently never rendered -- tapping
+        // 设置 appeared to do nothing. Zero insets: the player lays out edge to
+        // edge and applies its own status-bar padding.
+        Scaffold(
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            containerColor = Color.Black,
+            snackbarHost = { top.yukonga.miuix.kmp.basic.SnackbarHost(state = snackbarHostState) },
+        ) { _ ->
+            Box(Modifier.fillMaxSize()) {
+                MiuixPlayerStyle {
+                PlayerScreen(state, onExit = {
+                    val c = state.localContext
+                    c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                    state.backFromPlayer()
+                })
+                }
             }
-            // the Scaffold (and its snackbar host) is not composed on the player screen
-            top.yukonga.miuix.kmp.basic.SnackbarHost(
-                state = snackbarHostState,
-                modifier = Modifier.align(Alignment.BottomCenter),
-            )
         }
     } else {
         // One shell per NavDisplay entry. forced pins a subpage entry to its own screen so
@@ -469,10 +506,18 @@ fun MiuixApp(state: AppState) {
         // underneath stays the real tab page.
         @Composable
         fun Shell(forced: Screen?) {
-            val shellScreen = forced ?: if (state.screen in tabScreens) state.screen else lastTabScreen
+            val shellScreen = forced ?: when {
+                state.screen in tabScreens -> state.screen
+                // Predictive back off: Main renders the subpage itself, no underlay.
+                !state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME) -> state.screen
+                else -> lastTabScreen
+            }
             // Overlays/mini player/snackbar live only in the top entry's shell, otherwise
             // both entries would compose them (two sheets, two mini players) mid-transition.
-            val shellActive = if (forced == null) state.screen in tabScreens else state.screen == forced
+            val shellActive = if (forced == null) {
+                state.screen in tabScreens ||
+                    (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
+            } else state.screen == forced
             Box(Modifier.fillMaxSize().background(surface)) {
                 Scaffold(
                     contentWindowInsets = miuixPageHorizontalInsets(),
@@ -493,7 +538,11 @@ fun MiuixApp(state: AppState) {
                             MiuixDock(
                                 state = state,
                                 tabs = tabs,
-                                selected = if (shellScreen in tabScreens) pagerState.targetPage else dockIndex,
+                                // Tap selection follows state.screen at once (see
+                                // pager sync above); targetPage only previews a
+                                // user-dragged swipe. Feeding targetPage after a
+                                // tap bounced the capsule back to the old tab.
+                                selected = if (shellScreen in tabScreens && pagerDragged) pagerState.targetPage else dockIndex,
                                 onNavigate = onNavigate,
                                 onAllPlatforms = { showPlatforms = true },
                                 pageBackdrop = pageBackdrop,
@@ -571,9 +620,8 @@ fun MiuixApp(state: AppState) {
                                     backdrop = backdrop,
                                     title = "${group.name} · 全部分类",
                                 ) {
-                                  Box(Modifier.fillMaxSize().imePadding()) {
                                   ExpandableSheetContent(onDismiss = { state.showCateSheet = false }) {
-                                    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                                    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                         itemsIndexed(group.cates) { idx, c ->
                                             val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                                             BasicComponent(
@@ -589,7 +637,6 @@ fun MiuixApp(state: AppState) {
                                         }
                                         item { Spacer(Modifier.height(16.dp)) }
                                     }
-                                  }
                                   }
                                 }
                             }
@@ -608,10 +655,9 @@ fun MiuixApp(state: AppState) {
                                     })
                                 },
                             ) {
-                              Box(Modifier.fillMaxSize().imePadding()) {
                               ExpandableSheetContent(onDismiss = { state.showPicker = false }) {
                                 val followed = state.rooms.filter { it.key in state.followed }
-                                LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+                                LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                     if (followed.isEmpty()) {
                                         item { Text("还没有关注的主播", color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(16.dp)) }
                                     }
@@ -621,7 +667,9 @@ fun MiuixApp(state: AppState) {
                                             title = s.name,
                                             summary = "${s.platform.title} · ${if (s.isLive) "直播中" else "未开播"}",
                                             startAction = {
-                                                Box(Modifier.size(40.dp).clip(CircleShape)) { CoverGradient(s.key, Modifier.fillMaxSize()) }
+                                                // Real avatar (gradient only as its fallback),
+                                                // same RemoteImage the cards use.
+                                                RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
                                             },
                                             endActions = { AnimatedCheck(on) },
                                             onClick = { pendingPins = if (on) pendingPins - s.key else pendingPins + s.key },
@@ -629,7 +677,6 @@ fun MiuixApp(state: AppState) {
                                     }
                                     item { Spacer(Modifier.height(16.dp)) }
                                 }
-                              }
                               }
                             }
                         }
@@ -661,7 +708,12 @@ fun MiuixApp(state: AppState) {
         val swipeDismiss = if (state.enableSwipeDismiss) NavSwipeDirection.LeftToRight else NavSwipeDirection.None
         NavDisplay(
             backStack = navBackStack,
-            effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+            effects = NavDisplayEffects(
+                cornerClipRadius = rememberNavSystemCornerRadius(),
+                // Revealed previous page sits on the theme surface, never on
+                // transparent/black, while the top page slides away.
+                backdropColor = surface,
+            ),
             // goBack() moves state.screen; the sync effect above pops the stack.
             // Popping here as well would double-pop.
             onBack = handleBack,
@@ -775,9 +827,17 @@ private fun MiuixDock(
             selectedIndex = selected,
             onSelect = { idx -> tabs.getOrNull(idx)?.let { onNavigate(it.screen) } },
             backdrop = if (state.miuixBlur) pageBackdrop else null,
+            // Fixed at the component's own default height; the all-platforms
+            // button is the same height (Miuix glass, sampling the page
+            // backdrop like the bar) so it never stretches the bar taller.
+            height = GlassNavigationBarDefaults.Height,
             modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 400.dp),
             trailingAction = {
-                GlassIconButton(onClick = onAllPlatforms) {
+                GlassIconButton(
+                    onClick = onAllPlatforms,
+                    backdrop = if (state.miuixBlur) pageBackdrop else null,
+                    size = GlassNavigationBarDefaults.Height,
+                ) {
                     Icon(
                         imageVector = allPlatformsSymbolIcon(),
                         contentDescription = "全部平台",
@@ -801,10 +861,9 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
         backdrop = backdrop,
         title = "全部平台",
     ) {
-      Box(Modifier.fillMaxSize().imePadding()) {
       ExpandableSheetContent(onDismiss = onDismiss) {
         Column(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxWidth().imePadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
             GlassTextField(
@@ -850,7 +909,6 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
             Spacer(Modifier.height(16.dp))
         }
       }
-      }
     }
 }
 
@@ -877,7 +935,7 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
                     top.yukonga.miuix.kmp.basic.Badge()
                 }
                 if (s.viewer.isNotBlank() && s.viewer != "—") {
-                    Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, maxLines = 1)
+                    Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
                 }
             }
             Row(
@@ -897,7 +955,7 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
                     }
                 }
                 if (showPlatform) {
-                    Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
                 }
             }
         }
@@ -934,7 +992,7 @@ fun MiuixListRow(
                 ) {
                     if (s.isLive) top.yukonga.miuix.kmp.basic.Badge()
                     if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
-                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
@@ -951,14 +1009,16 @@ fun MiuixListRow(
             FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
         if (showPlatform) {
+            // Flush with the card's bottom-right corner (inside its radius),
+            // scaled down with the small card like the viewer count.
             Text(
                 s.platform.title,
                 color = c.primary,
-                style = MiuixTheme.textStyles.footnote1,
+                style = MiuixTheme.textStyles.footnote2,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 12.dp, bottom = 10.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp),
             )
         }
       }
@@ -1399,10 +1459,13 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SmallTitle("最近播放 · ${items.size} 条") }
-                TextButton(
-                    text = if (state.recentFilter == null) "清空" else "清空${state.recentFilter?.title ?: ""}",
-                    onClick = { confirmClearRecent = true },
-                )
+                IconButton(onClick = { confirmClearRecent = true }) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                        contentDescription = if (state.recentFilter == null) "清空最近播放" else "清空${state.recentFilter?.title ?: ""}最近播放",
+                        tint = miuixColors().onSurfaceVariantSummary,
+                    )
+                }
             }
         }
         items(items, key = { it.key }) { s ->
@@ -1509,6 +1572,14 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 label = "搜索直播、主播",
                 modifier = Modifier.fillMaxWidth(),
                 lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+                leadingIcon = {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Search.toImageVector(),
+                        contentDescription = null,
+                        tint = miuixColors().onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
                         SearchClearButton(
@@ -1531,31 +1602,41 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { SmallTitle("搜索历史") }
-                        TextButton(text = "清空", onClick = { state.clearSearchHistory() })
+                        IconButton(onClick = { state.clearSearchHistory() }) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                                contentDescription = "清空搜索历史",
+                                tint = miuixColors().onSurfaceVariantSummary,
+                            )
+                        }
                     }
                 }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(state.searchHistory) { h ->
-                            // No chip component in Miuix/KSU: default-radius Card with
-                            // standard inside margins; delete is a real IconButton
-                            // (library click target), not a bare clickable icon.
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Card(
-                                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                    onClick = { state.query = h; state.addSearchHistoryOnce(h) },
-                                ) {
+                            // No chip component in Miuix/KSU: default-radius Card;
+                            // the delete cross sits inside the chip at its right
+                            // edge (nested clickable wins over the chip click).
+                            Card(
+                                insideMargin = PaddingValues(start = 14.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                                onClick = { state.query = h; state.addSearchHistoryOnce(h) },
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(h, style = MiuixTheme.textStyles.body2, color = miuixColors().onSurface, maxLines = 1, softWrap = false)
-                                }
-                                IconButton(onClick = {
-                                    state.searchHistory.remove(h)
-                                    state.persist()
-                                }) {
-                                    Icon(
-                                        imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
-                                        contentDescription = "删除这条历史",
-                                        tint = miuixColors().onSurfaceVariantSummary,
-                                    )
+                                    Box(
+                                        modifier = Modifier.size(28.dp).clip(CircleShape).clickable {
+                                            state.searchHistory.remove(h)
+                                            state.persist()
+                                        },
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Icon(
+                                            imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                                            contentDescription = "删除这条历史",
+                                            tint = miuixColors().onSurfaceVariantSummary,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                    }
                                 }
                             }
                         }

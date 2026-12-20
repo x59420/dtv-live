@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -52,6 +53,7 @@ import com.kyant.backdrop.highlight.Highlight
 import com.kyant.backdrop.shadow.Shadow
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.GridView
@@ -62,6 +64,7 @@ import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 
 /** How long a pager->dock sync may suppress its own onTabSelected callback.
@@ -70,9 +73,16 @@ private const val SYNC_SUPPRESS_TIMEOUT_MS = 800L
 
 /**
  * Half-expand behaviour for content-heavy Miuix sheets (GlassBottomSheet has no
- * partially-expanded API): starts at about half screen, drag the top strip up to
- * near-full height (status bar left clear), drag down past the half point to dismiss.
- * Scrim tap / sheet drag dismissal stay with GlassBottomSheet itself.
+ * partially-expanded API): the sheet height is capped at about half the screen
+ * and drags up to near-full height (status bar left clear); dragging down past
+ * the dismiss threshold dismisses. Scrim tap / sheet drag dismissal stay with
+ * GlassBottomSheet itself.
+ *
+ * The cap is a maximum, not a fixed height: short content wraps to its natural
+ * height (no empty sheet area), long scrollable content fills the cap and can
+ * be pulled up. Callers must therefore NOT wrap this in fillMaxSize or give the
+ * content fillMaxSize/fillMaxHeight -- that forces GlassBottomSheet to measure
+ * a full-screen sheet and the cap never applies.
  *
  * No drag pill is drawn here: GlassBottomSheet already draws its own handle and
  * rc06 exposes no way to hide it (only `dragHandleColor`, and the sheet itself is
@@ -84,7 +94,7 @@ private const val SYNC_SUPPRESS_TIMEOUT_MS = 800L
 fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Unit) {
     val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
     val density = LocalDensity.current
-    var fraction by remember { mutableFloatStateOf(0.42f) }
+    var fraction by remember { mutableFloatStateOf(0.5f) }
     var dragging by remember { mutableStateOf(false) }
     val animated by androidx.compose.animation.core.animateFloatAsState(
         targetValue = fraction,
@@ -92,7 +102,7 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Uni
         label = "sheetFraction",
     )
     val shown = if (dragging) fraction else animated
-    Column(Modifier.fillMaxWidth().height((screenH * shown).dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = (screenH * shown).dp)) {
         Box(
             Modifier.fillMaxWidth().height(28.dp)
                 .pointerInput(Unit) {
@@ -101,22 +111,24 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Uni
                         onDragEnd = {
                             dragging = false
                             when {
-                                fraction < 0.32f -> onDismiss()
-                                fraction < 0.62f -> fraction = 0.42f
-                                else -> fraction = 0.84f
+                                fraction < 0.34f -> onDismiss()
+                                fraction < 0.68f -> fraction = 0.5f
+                                else -> fraction = 0.86f
                             }
                         },
-                        onDragCancel = { dragging = false; fraction = if (fraction < 0.62f) 0.42f else 0.84f },
+                        onDragCancel = { dragging = false; fraction = if (fraction < 0.68f) 0.5f else 0.86f },
                     ) { change, dragAmount ->
                         change.consume()
                         val delta = with(density) { dragAmount.toDp().value } / screenH
-                        fraction = (fraction - delta).coerceIn(0.18f, 0.84f)
+                        fraction = (fraction - delta).coerceIn(0.2f, 0.86f)
                     }
                 },
         ) {
             // Intentionally empty: see the KDoc above (no duplicate drag pill).
         }
-        Box(Modifier.fillMaxSize()) { content() }
+        // fill=false: short content keeps its natural height instead of
+        // stretching to the cap; long content is capped and scrolls/pulls up.
+        Box(Modifier.fillMaxWidth().weight(1f, fill = false)) { content() }
     }
 }
 
@@ -130,8 +142,14 @@ fun CoverGradient(key: String, modifier: Modifier = Modifier) {
 /**
  * Miuix-style swipe-to-delete row (recent list). Miuix only: the Material style
  * has its own implementation (MaterialSwipeToDeleteRow in MaterialUi.kt), so the
- * two styles never share this UI. Colours/type come from MiuixTheme; the 16dp
- * radius matches the MiuixListRow card it slides over.
+ * two styles never share this UI.
+ *
+ * miuix 0.9.5-rc06 has no SwipeToDismiss / swipe-action component (checked the
+ * miuix-ui and miuix-glass sources: no such API), so this follows the closest
+ *规范 shape instead: a spring-settled reveal (Animatable, like the foundation
+ * anchored-draggable pattern) with the Miuix Symbol Delete icon + label on the
+ * theme error colour. Drag left to reveal, tap the revealed action to delete,
+ * drag far past the reveal to delete directly, tap the open row to close it.
  */
 @Composable
 fun SwipeToDeleteRow(
@@ -141,52 +159,86 @@ fun SwipeToDeleteRow(
     onToggleFollow: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    var offsetX by remember(streamer.key) { mutableFloatStateOf(0f) }
-    var dragging by remember(streamer.key) { mutableStateOf(false) }
     val density = LocalDensity.current
     val revealPx = with(density) { 92.dp.toPx() }
+    val deletePx = revealPx + with(density) { 72.dp.toPx() }
+    val offsetX = remember(streamer.key) { androidx.compose.animation.core.Animatable(0f) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     val rowRadius = 16.dp
-    Box(modifier = Modifier.fillMaxWidth()) {
+    fun settle(target: Float) {
+        scope.launch {
+            offsetX.animateTo(
+                target,
+                androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f),
+            )
+        }
+    }
+    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(rowRadius))) {
         Box(
-            modifier = Modifier.matchParentSize().background(MiuixTheme.colorScheme.error, RoundedCornerShape(rowRadius)),
+            modifier = Modifier.matchParentSize().background(MiuixTheme.colorScheme.error),
             contentAlignment = Alignment.CenterEnd,
         ) {
-            if (offsetX < -4f) {
-                top.yukonga.miuix.kmp.basic.Text(
-                    "删除",
-                    color = MiuixTheme.colorScheme.onError,
-                    style = MiuixTheme.textStyles.footnote1.copy(fontWeight = FontWeight.SemiBold),
-                    modifier = Modifier.padding(end = 26.dp).clickable(onClick = onDelete),
-                )
+            if (offsetX.value < -4f) {
+                Column(
+                    modifier = Modifier.size(width = 92.dp, height = 64.dp)
+                        .clickable(onClick = onDelete),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                        contentDescription = "删除",
+                        tint = MiuixTheme.colorScheme.onError,
+                        modifier = Modifier.size(24.dp),
+                    )
+                    top.yukonga.miuix.kmp.basic.Text(
+                        "删除",
+                        color = MiuixTheme.colorScheme.onError,
+                        style = MiuixTheme.textStyles.footnote2,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
         Box(
             modifier = Modifier.fillMaxWidth()
                 .background(MiuixTheme.colorScheme.surface)
-                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
                 .pointerInput(streamer.key) {
                     detectHorizontalDragGestures(
-                        onDragStart = { dragging = true },
+                        onDragStart = { scope.launch { offsetX.stop() } },
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
-                            val next = offsetX + dragAmount
-                            offsetX = if (next < -revealPx) {
-                                -revealPx + (next + revealPx) * 0.22f
-                            } else next.coerceAtMost(0f)
+                            val next = offsetX.value + dragAmount
+                            val resisted = when {
+                                next > 0f -> next * 0.25f
+                                next < -deletePx -> -deletePx + (next + deletePx) * 0.22f
+                                else -> next
+                            }
+                            scope.launch { offsetX.snapTo(resisted) }
                         },
                         onDragEnd = {
-                            dragging = false
-                            if (offsetX < -(revealPx + 48f)) onDelete()
-                            else offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
+                            when {
+                                offsetX.value < -deletePx -> onDelete()
+                                offsetX.value < -(revealPx * 0.45f) -> settle(-revealPx)
+                                else -> settle(0f)
+                            }
                         },
                         onDragCancel = {
-                            dragging = false
-                            offsetX = if (offsetX < -(revealPx * 0.55f)) -revealPx else 0f
+                            settle(if (offsetX.value < -(revealPx * 0.45f)) -revealPx else 0f)
                         },
                     )
                 },
         ) {
-            MiuixListRow(streamer, followed, onOpen = onOpen, onToggleFollow = onToggleFollow, modifier = Modifier.padding(horizontal = 4.dp))
+            MiuixListRow(
+                streamer, followed,
+                onOpen = {
+                    // Tapping an open row closes it instead of opening the room.
+                    if (offsetX.value < -4f) settle(0f) else onOpen()
+                },
+                onToggleFollow = onToggleFollow,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
         }
     }
 }
@@ -257,8 +309,15 @@ fun FloatingDock(
     }
     // (target index, deadline on SystemClock.uptimeMillis); index -1 = none.
     val pendingSync = remember { mutableStateOf(-1 to 0L) }
+    // Only a *change* of the pager-driven index may sync the capsule. Re-running
+    // this effect with the same (stale) index after a tap moved dockIndex used
+    // to drag the capsule back to the old tab, so the tap bounced and the page
+    // never switched.
+    val prevSelectedIndex = remember { androidx.compose.runtime.mutableIntStateOf(selectedIndex) }
     androidx.compose.runtime.LaunchedEffect(selectedIndex) {
-        if (selectedIndex in tabs.indices && selectedIndex != dockIndex.intValue) {
+        val changed = selectedIndex != prevSelectedIndex.intValue
+        prevSelectedIndex.intValue = selectedIndex
+        if (changed && selectedIndex in tabs.indices && selectedIndex != dockIndex.intValue) {
             pendingSync.value = selectedIndex to
                 (android.os.SystemClock.uptimeMillis() + SYNC_SUPPRESS_TIMEOUT_MS)
             dockIndex.intValue = selectedIndex
@@ -291,7 +350,12 @@ fun FloatingDock(
                         // Consume the pending sync either way: a mismatched or
                         // late callback is the latest user intent, not an echo.
                         if (syncTarget >= 0) pendingSync.value = -1 to 0L
-                        if (!isSyncEcho) {
+                        // A tap already navigated immediately (see LiquidBottomTab
+                        // below); the capsule-settle callback for that same tab
+                        // must not navigate again (that would read as a re-tap
+                        // and scroll the page to top). Capsule drags still land
+                        // here with a different screen and navigate normally.
+                        if (!isSyncEcho && tabs.getOrNull(index)?.screen != state.screen) {
                             onNavigate(tabs.getOrNull(index)?.screen ?: Screen.HOME)
                         }
                     },
@@ -305,9 +369,12 @@ fun FloatingDock(
                         LiquidBottomTab({
                             // A direct tap supersedes any in-flight pager sync,
                             // so its callback can never be suppressed as an echo.
+                            // Navigate at once instead of waiting for the capsule
+                            // animation to settle: waiting let a pager sync drag
+                            // the capsule back before onTabSelected ever fired.
                             pendingSync.value = -1 to 0L
-                            if (index == dockIndex.intValue) onNavigate(tab.screen)
-                            else dockIndex.intValue = index
+                            dockIndex.intValue = index
+                            onNavigate(tab.screen)
                         }) {
                             Icon(
                                 imageVector = icons[index],
@@ -327,13 +394,15 @@ fun FloatingDock(
                     }
                 }
             }
+            // Same height as the Liquid dock itself (64dp, LiquidBottomTabs'
+            // own height): enlarged to match, never taller than the bar.
             Box(
                 modifier = Modifier
-                    .size(48.dp)
+                    .size(64.dp)
                     .drawBackdrop(
                         backdrop = backdrop,
                         shape = { CircleShape },
-                        effects = { vibrancy(); blur(8.dp.toPx()); lens(24.dp.toPx(), 24.dp.toPx()) },
+                        effects = { vibrancy(); blur(8.dp.toPx()); lens(32.dp.toPx(), 32.dp.toPx()) },
                         highlight = { Highlight.Default },
                         shadow = { Shadow(radius = 14.dp, alpha = if (dark) 0.8f else 0.5f) },
                         onDrawSurface = { drawRect(containerColor) },
@@ -342,7 +411,7 @@ fun FloatingDock(
                     .clickable(onClick = onAllPlatforms),
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(22.dp))
+                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(28.dp))
             }
         }
     }
