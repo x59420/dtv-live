@@ -264,9 +264,24 @@ private fun materialColorScheme(
 }
 
 /**
+ * KernelSU Material typography (ui/theme/Type.kt): only bodyLarge is overridden,
+ * every other style is the Material3 default. The old shared dtvTypography
+ * (titleLarge 28sp etc.) made the whole Material interface read oversized.
+ */
+private fun ksuMaterialTypography() = Typography(
+    bodyLarge = TextStyle(
+        fontWeight = FontWeight.Normal,
+        fontSize = 16.sp,
+        lineHeight = 24.sp,
+        letterSpacing = 0.5.sp,
+    ),
+)
+
+/**
  * Root theme for both interface styles. Colour choices are shared （跟随系统/浅/深、
  * Monet、强调色种子、色彩风格、色彩标准、纯黑）; Miuix colours are always provided
- * because the player (kept as-is) and its sheets read them in both styles.
+ * because the Miuix player and its sheets read them. The Material player reads
+ * the Material scheme below; each style's player uses its own components.
  */
 @Composable
 fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
@@ -297,14 +312,20 @@ fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
         val colors = if (pureBlack) base.copy(background = Color.Black, surface = Color.Black) else base
         MiuixTheme(colors = colors) {
             if (state.uiMode == UiModePref.Material) {
-                // KernelSU MaterialKernelSUTheme: expressive theme + motion, same seed choices
-                val materialScheme = remember(seed, dark, state.palettePref, state.colorSpecPref, pureBlack) {
-                    materialColorScheme(seed, dark, state.palettePref, state.colorSpecPref, pureBlack)
+                // KernelSU MaterialKernelSUTheme: expressive theme + motion, same seed
+                // choices. KernelSU always has a seed: chosen key colour, else the
+                // system dynamic colour (resolveDefaultSeedColor). Falling back to
+                // the Material baseline scheme here was the pink/purple default.
+                val materialSeed = seed ?: remember(dark) {
+                    (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
+                }
+                val materialScheme = remember(materialSeed, dark, state.palettePref, state.colorSpecPref, pureBlack) {
+                    materialColorScheme(materialSeed, dark, state.palettePref, state.colorSpecPref, pureBlack)
                 }
                 MaterialExpressiveTheme(
                     colorScheme = materialScheme,
                     motionScheme = MotionScheme.expressive(),
-                    typography = dtvTypography(),
+                    typography = ksuMaterialTypography(),
                 ) {
                     CompositionLocalProvider(
                         LocalMiuixStyle provides false,
@@ -328,8 +349,9 @@ fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
 }
 
 /**
- * Player subtree, kept exactly as before in both interface styles: Miuix style flag on
- * and the miuix-bridge Material scheme, whatever the surrounding interface style is.
+ * Miuix player subtree: Miuix style flag on and the miuix-bridge Material scheme.
+ * Only the Miuix interface wraps its player/mini player in this; the Material
+ * interface renders its own Material player without it.
  */
 @Composable
 fun MiuixPlayerStyle(content: @Composable () -> Unit) {

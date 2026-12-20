@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -163,6 +164,23 @@ private fun Modifier.overScrollTopAppBar(scrollBehavior: ScrollBehavior): Modifi
 private fun Modifier.miuixList(scrollBehavior: ScrollBehavior): Modifier =
     this.scrollEndHaptic().overScrollTopAppBar(scrollBehavior).nestedScroll(scrollBehavior.nestedScrollConnection)
 
+/** Force the large title back to fully expanded (programmatic scroll-to-top and
+ *  tab switches produce no nested-scroll delta, so the bar would stay collapsed). */
+private fun ScrollBehavior.expandTopBar() {
+    state.heightOffset = 0f
+    state.contentOffset = 0f
+}
+
+/** Whenever the page list is at its very top, the large title must be expanded. */
+@Composable
+private fun ExpandTopBarAtTop(scrollBehavior: ScrollBehavior, atTop: () -> Boolean) {
+    LaunchedEffect(scrollBehavior) {
+        androidx.compose.runtime.snapshotFlow { atTop() }.collect { top ->
+            if (top) scrollBehavior.expandTopBar()
+        }
+    }
+}
+
 private fun icon(i: ImageVector) = i
 
 /** Root of the Miuix interface: same skeleton as KernelSU's Miuix layout. */
@@ -182,7 +200,24 @@ fun MiuixApp(state: AppState) {
     // kyant backdrop for the user's original Liquid Glass dock ("Liquid" dock option)
     val kyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     var showPlatforms by remember { mutableStateOf(false) }
-    val scrollBehavior = MiuixScrollBehavior()
+    // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
+    // composable there); one shared behavior carried the collapsed state across tabs,
+    // so a page whose list was already at the top kept a collapsed large title.
+    val homeScrollBehavior = MiuixScrollBehavior()
+    val platformScrollBehavior = MiuixScrollBehavior()
+    val recentScrollBehavior = MiuixScrollBehavior()
+    val settingsScrollBehavior = MiuixScrollBehavior()
+    val searchScrollBehavior = MiuixScrollBehavior()
+    val themeScrollBehavior = MiuixScrollBehavior()
+    fun scrollBehaviorFor(screen: Screen): ScrollBehavior = when (screen) {
+        Screen.HOME -> homeScrollBehavior
+        Screen.PLATFORM -> platformScrollBehavior
+        Screen.RECENT -> recentScrollBehavior
+        Screen.SETTINGS -> settingsScrollBehavior
+        Screen.SEARCH -> searchScrollBehavior
+        Screen.THEME -> themeScrollBehavior
+        else -> homeScrollBehavior
+    }
     val tabs = listOf(
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.PLATFORM, state.platform),
@@ -201,7 +236,22 @@ fun MiuixApp(state: AppState) {
     }
     LaunchedEffect(state.screen) {
         val idx = tabScreens.indexOf(state.screen)
-        if (idx >= 0 && pagerState.settledPage != idx) pagerState.animateScrollToPage(idx)
+        // Also animate when idx == settledPage but the pager is parked mid-page:
+        // rapid taps A->B->A cancel the first animation, and the old
+        // settledPage != idx check then skipped the trip back, leaving half a page.
+        if (idx >= 0 && (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)) {
+            pagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
+        }
+    }
+    // Snap guard: if a swipe/animation is interrupted and the pager comes to rest
+    // between pages, settle onto the nearest whole page instead of staying half-way.
+    LaunchedEffect(pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+            kotlinx.coroutines.delay(80)
+            if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+                pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = PagerNavigationSpringSpec)
+            }
+        }
     }
     val onNavigate: (Screen) -> Unit = { target ->
         if (state.screen != Screen.PLAYER) {
@@ -285,7 +335,7 @@ fun MiuixApp(state: AppState) {
                         MiuixTopBar(
                             state = state,
                             screenOverride = shellScreen,
-                            scrollBehavior = scrollBehavior,
+                            scrollBehavior = scrollBehaviorFor(shellScreen),
                             backdrop = backdrop,
                             onAllPlatforms = { showPlatforms = true },
                         )
@@ -316,8 +366,8 @@ fun MiuixApp(state: AppState) {
                         // scaffold content insets: top bar height already includes status bar
                         val contentPad = innerPadding
                         when (shellScreen) {
-                            Screen.SEARCH -> MiuixSearch(state, contentPad, scrollBehavior, onOpen = { state.openPlayer(it) })
-                            Screen.THEME -> MiuixThemeSettings(state, contentPad, scrollBehavior, backdrop)
+                            Screen.SEARCH -> MiuixSearch(state, contentPad, searchScrollBehavior, onOpen = { state.openPlayer(it) })
+                            Screen.THEME -> MiuixThemeSettings(state, contentPad, themeScrollBehavior, backdrop)
                             else -> {
                                 // KernelSU 页面切换手势: 默认 = native pager gesture,
                                 // 跨轴拦截 = miuix pagerGestureOverride + nested-scroll connection
@@ -352,10 +402,10 @@ fun MiuixApp(state: AppState) {
                                     flingBehavior = pagerFlingBehavior,
                                 ) { page ->
                                     when (tabScreens[page]) {
-                                        Screen.HOME -> MiuixHome(state, contentPad, scrollBehavior)
-                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, scrollBehavior, onOpen = { state.openPlayer(it) })
-                                        Screen.RECENT -> MiuixRecent(state, contentPad, scrollBehavior, onOpen = { state.openPlayer(it) })
-                                        else -> MiuixSettings(state, contentPad, scrollBehavior, backdrop)
+                                        Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior)
+                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, onOpen = { state.openPlayer(it) })
+                                        Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
+                                        else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop)
                                     }
                                 }
                             }
@@ -753,6 +803,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
     val live = rest.filter { it.isLive }
     val offline = rest.filter { !it.isLive }
     val gridState = remember { state.homeGridState }
+    ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             gridState.scrollToItem(0)
@@ -780,6 +831,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
             }
         },
         topAppBarScrollBehavior = scrollBehavior,
+        refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新成功"),
         contentPadding = innerPadding,
     ) {
         LazyVerticalGrid(
@@ -943,6 +995,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
     }
     val usingRemote = state.remoteCategories.isNotEmpty()
     val gridState = remember(platform) { state.platformGridStates.getOrPut(platform) { androidx.compose.foundation.lazy.grid.LazyGridState() } }
+    ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
     val listKey = "${platform.name}-${sel.group}-${sel.cate}-${sel.sub ?: -1}"
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
@@ -1035,6 +1088,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
             }
         },
         topAppBarScrollBehavior = scrollBehavior,
+        refreshTexts = listOf("下拉刷新", "松开刷新", "正在刷新…", "刷新成功"),
         contentPadding = innerPadding,
     ) {
         Box(Modifier.fillMaxSize()) {
@@ -1133,6 +1187,8 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
 @Composable
 fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
     var confirmClearRecent by remember { mutableStateOf(false) }
+    val listState = remember { state.recentListState }
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
     val items = all.filter { state.recentFilter == null || it.platform == state.recentFilter }
     if (all.isEmpty()) {
@@ -1144,7 +1200,6 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
         }
         return
     }
-    val listState = remember { state.recentListState }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             listState.scrollToItem(0)
@@ -1245,6 +1300,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
     }
     val results = remoteResults
     val listState = remember { state.searchListState }
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             listState.scrollToItem(0)
@@ -1371,14 +1427,16 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
     LaunchedEffect(state.biliLoginNonce) {
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
     }
-    val scrollState = remember { state.settingsScrollState }
+    val listState = rememberLazyListState()
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
-            scrollState.animateScrollTo(0)
+            listState.animateScrollToItem(0)
             state.scrollTopRequest = 0
         }
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding() + 6.dp,
@@ -1507,7 +1565,10 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
 fun MiuixThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?) {
     val context = LocalContext.current
     var showScaleDialog by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding() + 6.dp,

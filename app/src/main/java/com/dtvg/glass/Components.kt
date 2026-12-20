@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -178,10 +181,22 @@ fun FloatingDock(
         DockTabFor(Screen.RECENT, state.platform),
         DockTabFor(Screen.SETTINGS, state.platform),
     )
-    val dockIndex = tabs.indexOfFirst { it.screen == state.screen }
-    val activeIndex = if (dockIndex >= 0) dockIndex else 0
-    val lastDockIndex = remember { androidx.compose.runtime.mutableIntStateOf(activeIndex) }
-    androidx.compose.runtime.SideEffect { if (dockIndex >= 0) lastDockIndex.intValue = dockIndex }
+    // Kyant original driving: the dock owns the selected index. Tap/drag moves
+    // the capsule first; onTabSelected (after the capsule animation) switches
+    // the page. Page swipes sync in from selectedIndex (pager targetPage),
+    // with the resulting onTabSelected suppressed so it cannot drive back.
+    val dockIndex = remember {
+        androidx.compose.runtime.mutableIntStateOf(
+            if (selectedIndex in tabs.indices) selectedIndex else 0
+        )
+    }
+    val suppressOnTabSelected = remember { androidx.compose.runtime.mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(selectedIndex) {
+        if (selectedIndex in tabs.indices && selectedIndex != dockIndex.intValue) {
+            suppressOnTabSelected.value = true
+            dockIndex.intValue = selectedIndex
+        }
+    }
     val containerColor = if (light) Color(0xFFFAFAFA).copy(0.78f) else Color(0xFF121212).copy(0.78f)
 
     Box(
@@ -191,12 +206,14 @@ fun FloatingDock(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Box(modifier = Modifier.weight(1f)) {
                 LiquidBottomTabs(
-                    selectedTabIndex = {
-                        // pager targetPage: follows taps and swipes immediately,
-                        // state.screen only settles after the page animation
-                        if (selectedIndex in tabs.indices) selectedIndex else lastDockIndex.intValue
+                    selectedTabIndex = { dockIndex.intValue },
+                    onTabSelected = { index ->
+                        if (suppressOnTabSelected.value) {
+                            suppressOnTabSelected.value = false
+                        } else {
+                            onNavigate(tabs.getOrNull(index)?.screen ?: Screen.HOME)
+                        }
                     },
-                    onTabSelected = { index -> onNavigate(tabs.getOrNull(index)?.screen ?: Screen.HOME) },
                     backdrop = backdrop,
                     tabsCount = tabs.size,
                     modifier = Modifier.fillMaxWidth().height(64.dp),
@@ -204,7 +221,10 @@ fun FloatingDock(
                     val contentColor = cs.onBackground
                     val icons = dockSymbolIcons(state.platform)
                     tabs.forEachIndexed { index, tab ->
-                        LiquidBottomTab({ onNavigate(tab.screen) }) {
+                        LiquidBottomTab({
+                            if (index == dockIndex.intValue) onNavigate(tab.screen)
+                            else dockIndex.intValue = index
+                        }) {
                             Icon(
                                 imageVector = icons[index],
                                 contentDescription = tab.label,
@@ -243,7 +263,8 @@ fun FloatingDock(
     }
 }
 
-/** Follow heart: red fill + spring bounce on toggle (miuix folme-style spring). */
+/** Follow heart: red fill + spring bounce on toggle. Icon per interface style:
+ * Miuix Symbol Favorites in the Miuix interface, Material Favorite in Material. */
 @Composable
 fun FollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
     var nonce by remember { mutableStateOf(0) }
@@ -256,8 +277,11 @@ fun FollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier = Mo
             ))
         }
     }
+    val miuix = LocalMiuixStyle.current
     val tint by androidx.compose.animation.animateColorAsState(
-        if (followed) Color(0xFFFF2D55) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        if (followed) Color(0xFFFF2D55)
+        else if (miuix) MiuixTheme.colorScheme.onSurfaceVariantSummary
+        else MaterialTheme.colorScheme.onSurfaceVariant,
         label = "heartTint",
     )
     Box(
@@ -268,7 +292,9 @@ fun FollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier = Mo
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            imageVector = (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector(),
+            imageVector = if (miuix) {
+                (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector()
+            } else if (followed) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = if (followed) "取消关注" else "关注",
             tint = tint,
             modifier = Modifier.size(iconSize).graphicsLayer {

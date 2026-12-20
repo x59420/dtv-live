@@ -257,10 +257,11 @@ fun MiniPlayerWindow(state: AppState, onOpen: () -> Unit) {
                 }
                 val cx = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
                 val miniMiuix = LocalMiuixStyle.current
+                val mcs = MaterialTheme.colorScheme
                 Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text(mini.name, color = if (miniMiuix) cx.onSurfaceContainer else Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                        Text(mini.title, color = if (miniMiuix) cx.onSurfaceVariantSummary else Color.White.copy(alpha = 0.7f), fontSize = 10.sp, maxLines = 1)
+                        Text(mini.name, color = if (miniMiuix) cx.onSurfaceContainer else mcs.onSurface, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                        Text(mini.title, color = if (miniMiuix) cx.onSurfaceVariantSummary else mcs.onSurfaceVariant, fontSize = 10.sp, maxLines = 1)
                     }
                 }
             }
@@ -278,14 +279,32 @@ private fun MiniCardSurface(miuix: Boolean, modifier: Modifier, content: @Compos
             insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
         ) { content() }
     } else {
-        Box(modifier = modifier.clip(RoundedCornerShape(16.dp)).background(Color(0xCC141418))) { content() }
+        // Material mini player: Material Card, not a hand-drawn dark box
+        androidx.compose.material3.Card(
+            modifier = modifier,
+            shape = RoundedCornerShape(16.dp),
+            colors = androidx.compose.material3.CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ),
+        ) { content() }
     }
 }
 
 @Composable
 private fun MiniButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onClick: () -> Unit) {
-    Box(
-        Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp)) }
+    if (LocalMiuixStyle.current) {
+        Box(
+            Modifier.size(26.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.5f)).clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp)) }
+    } else {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier.size(26.dp),
+            colors = androidx.compose.material3.IconButtonDefaults.filledIconButtonColors(
+                containerColor = Color.Black.copy(alpha = 0.5f),
+                contentColor = Color.White,
+            ),
+        ) { Icon(icon, contentDescription = label, tint = Color.White, modifier = Modifier.size(14.dp)) }
+    }
 }

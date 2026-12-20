@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
@@ -53,7 +54,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.OndemandVideo
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.filled.Tv
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Palette
@@ -132,13 +143,6 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.Add
-import top.yukonga.miuix.kmp.icon.symbol.ArrowDown
-import top.yukonga.miuix.kmp.icon.symbol.Favorites
-import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
-import top.yukonga.miuix.kmp.icon.symbol.GridView
-import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
@@ -149,10 +153,27 @@ import top.yukonga.miuix.kmp.nav.core.rememberNavBackStack
 import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 
+/** Force the large title back to fully expanded (programmatic scroll-to-top and
+ *  tab switches produce no nested-scroll delta, so the bar would stay collapsed). */
+private fun TopAppBarScrollBehavior.expandTopBar() {
+    state.heightOffset = 0f
+    state.contentOffset = 0f
+}
+
+/** Whenever the page list is at its very top, the large title must be expanded. */
+@Composable
+private fun ExpandTopBarAtTop(scrollBehavior: TopAppBarScrollBehavior, atTop: () -> Boolean) {
+    LaunchedEffect(scrollBehavior) {
+        androidx.compose.runtime.snapshotFlow { atTop() }.collect { top ->
+            if (top) scrollBehavior.expandTopBar()
+        }
+    }
+}
+
 /**
  * Material interface style (KernelSU UiMode.Material): same screens, state and gestures
- * as the Miuix interface, Material components throughout. The player subtree is wrapped
- * in MiuixPlayerStyle and keeps its current look in both styles.
+ * as the Miuix interface, Material components throughout, player included. Only the
+ * navigation/pager gesture machinery is shared with Miuix, as in KernelSU.
  */
 @Composable
 fun MaterialApp(state: AppState) {
@@ -163,7 +184,24 @@ fun MaterialApp(state: AppState) {
         runCatching { snackbarHostState.showSnackbar(msg) }
     }
     var showPlatforms by remember { mutableStateOf(false) }
-    val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
+    // composable there); one shared behavior carried the collapsed state across tabs,
+    // so a page whose list was already at the top kept a collapsed large title.
+    val homeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val platformScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val recentScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val settingsScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val searchScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val themeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    fun scrollBehaviorFor(screen: Screen): TopAppBarScrollBehavior = when (screen) {
+        Screen.HOME -> homeScrollBehavior
+        Screen.PLATFORM -> platformScrollBehavior
+        Screen.RECENT -> recentScrollBehavior
+        Screen.SETTINGS -> settingsScrollBehavior
+        Screen.SEARCH -> searchScrollBehavior
+        Screen.THEME -> themeScrollBehavior
+        else -> homeScrollBehavior
+    }
     val tabs = listOf(
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.PLATFORM, state.platform),
@@ -181,7 +219,22 @@ fun MaterialApp(state: AppState) {
     }
     LaunchedEffect(state.screen) {
         val idx = tabScreens.indexOf(state.screen)
-        if (idx >= 0 && pagerState.settledPage != idx) pagerState.animateScrollToPage(idx)
+        // Also animate when idx == settledPage but the pager is parked mid-page:
+        // rapid taps A->B->A cancel the first animation, and the old
+        // settledPage != idx check then skipped the trip back, leaving half a page.
+        if (idx >= 0 && (pagerState.settledPage != idx || pagerState.currentPageOffsetFraction != 0f)) {
+            pagerState.animateScrollToPage(idx, animationSpec = PagerNavigationSpringSpec)
+        }
+    }
+    // Snap guard: if a swipe/animation is interrupted and the pager comes to rest
+    // between pages, settle onto the nearest whole page instead of staying half-way.
+    LaunchedEffect(pagerState.isScrollInProgress) {
+        if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+            kotlinx.coroutines.delay(80)
+            if (!pagerState.isScrollInProgress && pagerState.currentPageOffsetFraction != 0f) {
+                pagerState.animateScrollToPage(pagerState.currentPage, animationSpec = PagerNavigationSpringSpec)
+            }
+        }
     }
     val onNavigate: (Screen) -> Unit = { target ->
         if (state.screen != Screen.PLAYER) {
@@ -235,13 +288,13 @@ fun MaterialApp(state: AppState) {
     }
     if (state.screen == Screen.PLAYER) {
         Box(Modifier.fillMaxSize()) {
-            MiuixPlayerStyle {
-                PlayerScreen(state, onExit = {
-                    val c = state.localContext
-                    c.stopService(android.content.Intent(c, PlaybackService::class.java))
-                    state.backFromPlayer()
-                })
-            }
+            // Material player: no MiuixPlayerStyle wrapper, LocalMiuixStyle stays
+            // false so Screens.kt renders the Material player UI.
+            PlayerScreen(state, onExit = {
+                val c = state.localContext
+                c.stopService(android.content.Intent(c, PlaybackService::class.java))
+                state.backFromPlayer()
+            })
             SnackbarHost(
                 hostState = snackbarHostState,
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -265,7 +318,7 @@ fun MaterialApp(state: AppState) {
                         MaterialTopBar(
                             state = state,
                             screenOverride = shellScreen,
-                            scrollBehavior = scrollBehavior,
+                            scrollBehavior = scrollBehaviorFor(shellScreen),
                             onAllPlatforms = { showPlatforms = true },
                         )
                     },
@@ -285,11 +338,11 @@ fun MaterialApp(state: AppState) {
                     Box(
                         Modifier.fillMaxSize()
                             .background(MaterialTheme.colorScheme.surfaceContainer)
-                            .nestedScroll(scrollBehavior.nestedScrollConnection),
+                            .nestedScroll(scrollBehaviorFor(shellScreen).nestedScrollConnection),
                     ) {
                         when (shellScreen) {
-                            Screen.SEARCH -> MaterialSearch(state, innerPadding, onOpen = { state.openPlayer(it) })
-                            Screen.THEME -> MaterialThemeSettings(state, innerPadding)
+                            Screen.SEARCH -> MaterialSearch(state, innerPadding, searchScrollBehavior, onOpen = { state.openPlayer(it) })
+                            Screen.THEME -> MaterialThemeSettings(state, innerPadding, themeScrollBehavior)
                             else -> {
                                 val interceptPagerGestures = state.pagerInterceptionMode == 1
                                 val pagerFlingBehavior = PagerDefaults.flingBehavior(
@@ -322,19 +375,17 @@ fun MaterialApp(state: AppState) {
                                     flingBehavior = pagerFlingBehavior,
                                 ) { page ->
                                     when (tabScreens[page]) {
-                                        Screen.HOME -> MaterialHome(state, innerPadding)
-                                        Screen.PLATFORM -> MaterialPlatform(state, innerPadding, onOpen = { state.openPlayer(it) })
-                                        Screen.RECENT -> MaterialRecent(state, innerPadding, onOpen = { state.openPlayer(it) })
-                                        else -> MaterialSettings(state, innerPadding)
+                                        Screen.HOME -> MaterialHome(state, innerPadding, homeScrollBehavior)
+                                        Screen.PLATFORM -> MaterialPlatform(state, innerPadding, platformScrollBehavior, onOpen = { state.openPlayer(it) })
+                                        Screen.RECENT -> MaterialRecent(state, innerPadding, recentScrollBehavior, onOpen = { state.openPlayer(it) })
+                                        else -> MaterialSettings(state, innerPadding, settingsScrollBehavior)
                                     }
                                 }
                             }
                         }
                         if (shellActive) {
                         if (state.miniStreamer != null && state.allowPip) {
-                            MiuixPlayerStyle {
-                                MiniPlayerWindow(state, onOpen = { state.openPlayer(state.miniStreamer!!) })
-                            }
+                            MiniPlayerWindow(state, onOpen = { state.openPlayer(state.miniStreamer!!) })
                         }
                         if (state.showCateSheet) MaterialCateSheet(state)
                         if (state.showPicker) MaterialPickerSheet(state)
@@ -433,7 +484,8 @@ private fun MaterialTopBar(
     )
 }
 
-/** KernelSU BottomBarMaterial: ShortNavigationBar, same solid Symbol icons as both Miuix docks. */
+/** KernelSU BottomBarMaterial: ShortNavigationBar with Material icons
+ * (the Miuix docks keep their Symbol set; the two styles do not share icons). */
 @Composable
 private fun MaterialBottomBar(
     state: AppState,
@@ -442,7 +494,17 @@ private fun MaterialBottomBar(
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
 ) {
-    val icons = dockSymbolIcons(state.platform)
+    val icons = listOf(
+        Icons.Filled.Home,
+        when (state.platform) {
+            Platform.DOUYU -> Icons.Filled.Tv
+            Platform.HUYA -> Icons.Filled.SmartDisplay
+            Platform.DOUYIN -> Icons.Filled.OndemandVideo
+            Platform.BILIBILI -> Icons.Filled.Movie
+        },
+        Icons.Filled.History,
+        Icons.Filled.Settings,
+    )
     ShortNavigationBar(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         windowInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).only(
@@ -460,7 +522,7 @@ private fun MaterialBottomBar(
         ShortNavigationBarItem(
             selected = false,
             onClick = onAllPlatforms,
-            icon = { Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台") },
+            icon = { Icon(Icons.Filled.Apps, contentDescription = "全部平台") },
             label = { Text("全部平台", maxLines = 1, overflow = TextOverflow.Ellipsis) },
         )
     }
@@ -771,6 +833,9 @@ private fun MaterialFilterTabs(tabs: List<String>, selected: Int, onSelect: (Int
         modifier = modifier,
         containerColor = Color.Transparent,
         divider = {},
+        // Material's default 52dp start edge padding pushed home/recent/search
+        // tabs right; the platform rows already zero it (MaterialScrollTabs).
+        edgePadding = 0.dp,
     ) {
         tabs.forEachIndexed { idx, label ->
             Tab(
@@ -805,7 +870,7 @@ private fun MaterialScrollTabs(tabs: List<String>, selected: Int, onSelect: (Int
 private fun MaterialSectionTitle(text: String) {
     Text(
         text,
-        style = MaterialTheme.typography.titleSmall,
+        style = MaterialTheme.typography.titleSmallEmphasized,
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier.padding(start = 4.dp, top = 4.dp, bottom = 2.dp),
     )
@@ -814,7 +879,7 @@ private fun MaterialSectionTitle(text: String) {
 // ---------------- Home ----------------
 
 @Composable
-fun MaterialHome(state: AppState, innerPadding: PaddingValues) {
+fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior) {
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val followedRooms = state.rooms.filter { it.key in state.followed }
@@ -825,6 +890,7 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues) {
     val live = rest.filter { it.isLive }
     val offline = rest.filter { !it.isLive }
     val gridState = remember { state.homeGridState }
+    ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             gridState.scrollToItem(0)
@@ -972,7 +1038,7 @@ private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOp
                 ) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                            imageVector = Icons.Filled.Add,
                             contentDescription = "添加置顶",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(24.dp),
@@ -988,7 +1054,7 @@ private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOp
 // ---------------- Platform ----------------
 
 @Composable
-fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, onOpen: (Streamer) -> Unit) {
+fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior, onOpen: (Streamer) -> Unit) {
     val platform = state.platform
     val scope = rememberCoroutineScope()
     LaunchedEffect(platform) {
@@ -1013,6 +1079,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, onOpen: (Stre
     }
     val usingRemote = state.remoteCategories.isNotEmpty()
     val gridState = remember(platform) { state.platformGridStates.getOrPut(platform) { androidx.compose.foundation.lazy.grid.LazyGridState() } }
+    ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
     val listKey = "${platform.name}-${sel.group}-${sel.cate}-${sel.sub ?: -1}"
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
@@ -1136,7 +1203,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, onOpen: (Stre
                             modifier = Modifier.weight(1f),
                         )
                         IconButton(onClick = { state.showCateSheet = true }) {
-                            Icon(MiuixIcons.Symbol.GridView.toImageVector(), contentDescription = "全部类型", modifier = Modifier.size(20.dp))
+                            Icon(Icons.Filled.Apps, contentDescription = "全部类型", modifier = Modifier.size(20.dp))
                         }
                     }
                 }
@@ -1184,7 +1251,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, onOpen: (Stre
                     modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
                 ) {
                     Icon(
-                        imageVector = MiuixIcons.Symbol.ArrowDown.toImageVector(),
+                        imageVector = Icons.Filled.KeyboardArrowUp,
                         contentDescription = "回顶部",
                         modifier = Modifier.size(22.dp),
                     )
@@ -1197,8 +1264,10 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, onOpen: (Stre
 // ---------------- Recent ----------------
 
 @Composable
-fun MaterialRecent(state: AppState, innerPadding: PaddingValues, onOpen: (Streamer) -> Unit) {
+fun MaterialRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior, onOpen: (Streamer) -> Unit) {
     var confirmClearRecent by remember { mutableStateOf(false) }
+    val listState = remember { state.recentListState }
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
     val items = all.filter { state.recentFilter == null || it.platform == state.recentFilter }
     if (all.isEmpty()) {
@@ -1210,7 +1279,6 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, onOpen: (Stream
         }
         return
     }
-    val listState = remember { state.recentListState }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             listState.scrollToItem(0)
@@ -1277,7 +1345,7 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, onOpen: (Stream
 // ---------------- Search ----------------
 
 @Composable
-fun MaterialSearch(state: AppState, innerPadding: PaddingValues, onOpen: (Streamer) -> Unit) {
+fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior, onOpen: (Streamer) -> Unit) {
     var remoteResults by remember { mutableStateOf<List<Streamer>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
     LaunchedEffect(state.query, state.searchPlatform) {
@@ -1300,6 +1368,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, onOpen: (Stream
     }
     val results = remoteResults
     val listState = remember { state.searchListState }
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             listState.scrollToItem(0)
@@ -1545,21 +1614,23 @@ private fun MaterialDropdownRow(
 }
 
 @Composable
-fun MaterialSettings(state: AppState, innerPadding: PaddingValues) {
+fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior) {
     val scope = rememberCoroutineScope()
     var confirmClear by remember { mutableStateOf(false) }
     var biliLogged by remember { mutableStateOf(false) }
     LaunchedEffect(state.biliLoginNonce) {
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
     }
-    val scrollState = remember { state.settingsScrollState }
+    val listState = rememberLazyListState()
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
-            scrollState.animateScrollTo(0)
+            listState.animateScrollToItem(0)
             state.scrollTopRequest = 0
         }
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding() + 6.dp,
@@ -1600,15 +1671,29 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues) {
                         title = "B站账号",
                         summary = if (biliLogged) "已登录 · 已保存 Cookie" else "未登录 · 登录后搜索、直播列表和播放地址更稳定，仅保存在本机",
                         trailing = {
-                            if (!biliLogged) {
-                                TextButton(onClick = { state.showBiliLoginSheet = true }) { Text("登录") }
-                            } else {
-                                TextButton(onClick = {
-                                    scope.launch {
-                                        state.api.clearBilibiliCookie()
-                                        biliLogged = false
-                                    }
-                                }) { Text("退出登录") }
+                            // Fixed-width centred slot: the bare TextButton sat at the
+                            // trailing edge with its own padding, so 登录 read off-centre
+                            // against the two-line summary.
+                            Box(
+                                modifier = Modifier.width(72.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (!biliLogged) {
+                                    TextButton(
+                                        onClick = { state.showBiliLoginSheet = true },
+                                        contentPadding = PaddingValues(0.dp),
+                                    ) { Text("登录", textAlign = TextAlign.Center) }
+                                } else {
+                                    TextButton(
+                                        onClick = {
+                                            scope.launch {
+                                                state.api.clearBilibiliCookie()
+                                                biliLogged = false
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(0.dp),
+                                    ) { Text("退出登录", textAlign = TextAlign.Center) }
+                                }
                             }
                         },
                     )
@@ -1688,9 +1773,12 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues) {
  * here; their stored choices are kept and apply again back in Miuix style.
  */
 @Composable
-fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues) {
+fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior) {
     val context = LocalContext.current
+    val listState = rememberLazyListState()
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = PaddingValues(
             top = innerPadding.calculateTopPadding() + 6.dp,

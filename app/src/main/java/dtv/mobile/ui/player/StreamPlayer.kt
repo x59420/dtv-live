@@ -123,7 +123,7 @@ fun StreamPlayer(
   AndroidView(
     modifier = modifier,
     factory = {
-      PlayerView(it).apply {
+      (android.view.LayoutInflater.from(it).inflate(com.dtvg.glass.R.layout.player_texture_view, null) as PlayerView).apply {
         useController = false
         controllerAutoShow = false
         setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)

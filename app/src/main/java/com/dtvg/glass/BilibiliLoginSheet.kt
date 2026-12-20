@@ -62,17 +62,27 @@ fun BilibiliWebLoginSheet(
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
   var tab by remember { mutableIntStateOf(0) }
+  val miuix = state.uiMode == UiModePref.Miuix
   val body: @Composable () -> Unit = {
     Column(
       modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
       verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-      TabRow(selectedTabIndex = tab) {
-        Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("网页登录") })
-        Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("扫码登录") })
+      // 网页/扫码 switch in the active style's own tab component
+      if (miuix) {
+        top.yukonga.miuix.kmp.basic.TabRow(
+          tabs = listOf("网页登录", "扫码登录"),
+          selectedTabIndex = tab,
+          onTabSelected = { tab = it },
+        )
+      } else {
+        TabRow(selectedTabIndex = tab) {
+          Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("网页登录") })
+          Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("扫码登录") })
+        }
       }
-      if (tab == 0) WebLoginBody(onDismissRequest, onCookieCaptured)
-      else QrLoginBody(state = state, onLoggedIn = onLoggedIn)
+      if (tab == 0) WebLoginBody(miuix, onDismissRequest, onCookieCaptured)
+      else QrLoginBody(miuix, state = state, onLoggedIn = onLoggedIn)
     }
   }
   if (state.uiMode == UiModePref.Miuix) {
@@ -93,7 +103,7 @@ fun BilibiliWebLoginSheet(
       Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         Text(
           "B站登录",
-          fontSize = 18.sp,
+          style = MaterialTheme.typography.titleLarge,
           color = MaterialTheme.colorScheme.onSurface,
           modifier = Modifier.padding(horizontal = 16.dp),
         )
@@ -106,6 +116,7 @@ fun BilibiliWebLoginSheet(
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 private fun WebLoginBody(
+  miuix: Boolean,
   onDismissRequest: () -> Unit,
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
@@ -154,20 +165,29 @@ private fun WebLoginBody(
     }
   }
 
-  top.yukonga.miuix.kmp.basic.Text(status, fontSize = 15.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+  if (miuix) {
+    top.yukonga.miuix.kmp.basic.Text(status, fontSize = 15.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+  } else {
+    Text(status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+  }
   AndroidView(
     factory = { webView },
     modifier = Modifier.fillMaxWidth().height(380.dp),
   )
   Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    top.yukonga.miuix.kmp.basic.TextButton(text = "关闭", onClick = onDismissRequest)
-    top.yukonga.miuix.kmp.basic.TextButton(text = "完成", onClick = { probeAndMaybeFinish() })
+    if (miuix) {
+      top.yukonga.miuix.kmp.basic.TextButton(text = "关闭", onClick = onDismissRequest)
+      top.yukonga.miuix.kmp.basic.TextButton(text = "完成", onClick = { probeAndMaybeFinish() })
+    } else {
+      TextButton(onClick = onDismissRequest) { Text("关闭") }
+      TextButton(onClick = { probeAndMaybeFinish() }) { Text("完成") }
+    }
   }
   Spacer(Modifier.height(12.dp))
 }
 
 @Composable
-private fun QrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
+private fun QrLoginBody(miuix: Boolean, state: AppState, onLoggedIn: () -> Unit) {
   var qrUrl by remember { mutableStateOf<String?>(null) }
   var status by remember { mutableStateOf("正在生成二维码…") }
   var error by remember { mutableStateOf<String?>(null) }
@@ -221,10 +241,18 @@ private fun QrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
         Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
       }
     }
-    top.yukonga.miuix.kmp.basic.Text(status, fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
-    error?.let { top.yukonga.miuix.kmp.basic.Text(it, fontSize = 12.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error) }
+    if (miuix) {
+      top.yukonga.miuix.kmp.basic.Text(status, fontSize = 13.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary)
+    } else {
+      Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    error?.let {
+      if (miuix) top.yukonga.miuix.kmp.basic.Text(it, fontSize = 12.sp, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error)
+      else Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    }
     if (error != null || status.contains("过期") || status.contains("失败")) {
-      top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { retryNonce += 1 })
+      if (miuix) top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { retryNonce += 1 })
+      else TextButton(onClick = { retryNonce += 1 }) { Text("重试") }
     }
   }
 }
