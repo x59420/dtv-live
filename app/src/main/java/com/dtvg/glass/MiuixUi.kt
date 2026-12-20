@@ -1251,12 +1251,17 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 modifier = Modifier.fillMaxWidth(),
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
-                            contentDescription = "清空",
-                            tint = miuixColors().onSurfaceVariantSummary,
-                            modifier = Modifier.size(20.dp).clickable { state.query = "" },
-                        )
+                        Box(
+                            modifier = Modifier.size(48.dp).clickable { state.query = "" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Close1.toImageVector(),
+                                contentDescription = "清空",
+                                tint = miuixColors().onSurfaceVariantSummary,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 },
             )
