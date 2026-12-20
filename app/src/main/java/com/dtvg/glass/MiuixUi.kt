@@ -1059,7 +1059,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                         selectedTabIndex = groupIdx(sel.group, groups),
                         onTabSelected = { idx -> state.catSel = state.catSel + (platform to CatSel(idx, 0, null)) },
                         modifier = Modifier.padding(bottom = 6.dp),
-                        minWidth = 96.dp,
+                        minWidth = 64.dp,
                         maxWidth = 180.dp,
                     )
                 }
@@ -1072,7 +1072,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                                 state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), idx, null))
                             },
                             modifier = Modifier.weight(1f),
-                            minWidth = 88.dp,
+                            minWidth = 64.dp,
                             maxWidth = 180.dp,
                         )
                         GlassIconButton(onClick = { state.showCateSheet = true }, size = 40.dp) {
@@ -1091,7 +1091,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                                     groupIdx(sel.group, groups), cateIdx(sel.cate, group), if (idx == 0) -1 else idx - 1
                                 ))
                             },
-                            minWidth = 80.dp,
+                            minWidth = 64.dp,
                             maxWidth = 180.dp,
                         )
                     }
