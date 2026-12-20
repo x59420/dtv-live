@@ -26,7 +26,7 @@ jobs:
         env:
           DTV_STORE_PASSWORD: ${{ secrets.DTV_STORE_PASSWORD }}
           DTV_KEY_PASSWORD: ${{ secrets.DTV_KEY_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: chmod +x gradlew && ./gradlew assembleRelease --no-daemon
       - name: Publish release
         uses: softprops/action-gh-release@v2
         with:
