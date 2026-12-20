@@ -63,9 +63,7 @@ import top.yukonga.miuix.kmp.icon.symbol.RecentTasks
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.glass.GlassTransformPopup
-import top.yukonga.miuix.kmp.glass.GlassPopupItem
-import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import kotlin.math.roundToInt
@@ -289,6 +287,8 @@ fun FloatingDock(
     selectedIndex: Int = -1,
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
+    platformPopupOpen: Boolean,
+    platformAnchor: GlassPopupAnchor,
 ) {
     val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
     val light = !dark
@@ -344,15 +344,20 @@ fun FloatingDock(
         }
     }
     val containerColor = if (light) Color(0xFFFAFAFA).copy(0.78f) else Color(0xFF121212).copy(0.78f)
-    var showPlatformPopup by remember { mutableStateOf(false) }
-    val platformAnchor = rememberGlassPopupAnchor()
 
     Box(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(modifier = Modifier.weight(1f)) {
+            // While the morph menu is open the Liquid glass bar itself
+            // disappears (only the button, now grown into the menu,
+            // remains); alpha keeps its layout so the anchor never moves.
+            val tabsAlpha by androidx.compose.animation.core.animateFloatAsState(
+                targetValue = if (platformPopupOpen) 0f else 1f,
+                label = "liquidDockAlpha",
+            )
+            Box(modifier = Modifier.weight(1f).graphicsLayer { alpha = tabsAlpha }) {
                 LiquidBottomTabs(
                     selectedTabIndex = { dockIndex.intValue },
                     onTabSelected = { index ->
@@ -422,28 +427,10 @@ fun FloatingDock(
                     )
                     .clip(CircleShape)
                     .glassPopupAnchor(platformAnchor, cornerRadius = 28.dp)
-                    .clickable { showPlatformPopup = true },
+                    .clickable { onAllPlatforms() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(24.dp).glassPopupAnchorContent(platformAnchor))
-            }
-        }
-        // Optically level Liquid glass button morphs/grows into the platform menu.
-        GlassTransformPopup(
-            show = showPlatformPopup,
-            onDismissRequest = { showPlatformPopup = false },
-            anchor = platformAnchor,
-            backdrop = null,
-            anchorContent = {
-                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(24.dp))
-            },
-        ) {
-            Platform.entries.forEach { p ->
-                GlassPopupItem(text = p.title, onClick = {
-                    showPlatformPopup = false
-                    state.platform = p
-                    onNavigate(Screen.PLATFORM)
-                })
             }
         }
     }

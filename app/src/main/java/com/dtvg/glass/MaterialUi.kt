@@ -464,7 +464,11 @@ fun MaterialApp(state: AppState) {
                             MaterialBottomBar(
                                 state = state,
                                 tabs = tabs,
-                                selected = if (shellScreen in tabScreens && pagerDragged) pagerState.targetPage else dockIndex,
+                                // Swipe preview follows currentPage and holds
+                                // through release until settle (pagerWasDragged);
+                                // targetPage + dropping on release made the tab
+                                // snap back, pause, then jump.
+                                selected = if (shellScreen in tabScreens && (pagerDragged || pagerWasDragged)) pagerState.currentPage else dockIndex,
                                 onNavigate = onNavigate,
                                 onAllPlatforms = { showPlatforms = true },
                             )
@@ -1074,7 +1078,7 @@ fun MaterialListRow(
                         // card (labelSmall, tight 6dp inset). White on the
                         // cover photo itself: no theme colour stays legible
                         // over arbitrary imagery.
-                        Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f), maxLines = 1)
                     }
                 }
             }
@@ -1100,7 +1104,7 @@ fun MaterialListRow(
             Text(
                 s.platform.title,
                 color = c.primary,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f),
                 maxLines = 1,
                 softWrap = false,
                 modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp),

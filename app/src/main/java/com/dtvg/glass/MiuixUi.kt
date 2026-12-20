@@ -123,6 +123,7 @@ import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
@@ -310,6 +311,13 @@ fun MiuixApp(state: AppState) {
     // kyant backdrop for the user's original Liquid Glass dock ("Liquid" dock option)
     val kyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     var showPlatforms by remember { mutableStateOf(false) }
+    // All-platforms morph menu state lives at page level: GlassTransformPopup
+    // must be the last child of a full-page Box (its placement is resolved in
+    // window coordinates against that host). Inside the dock's wrap-content
+    // Box it enlarged the bottom bar, dragging the dock to mid-screen, and
+    // its collapsed base landed offset from the button.
+    var showPlatformPopup by remember { mutableStateOf(false) }
+    val platformAnchor = rememberGlassPopupAnchor()
     // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
     // composable there); one shared behavior carried the collapsed state across tabs,
     // so a page whose list was already at the top kept a collapsed large title.
@@ -432,6 +440,67 @@ fun MiuixApp(state: AppState) {
             }
         }
     }
+    // NavDisplay back stack mirrors state.screen (the single source of truth; navigate/
+    // goBack semantics unchanged). Declared above the player branch so the stack survives
+    // a trip to the player, which lives outside NavDisplay.
+    val navBackStack = rememberNavBackStack<DtvRoute>(DtvRoute.Main)
+    // The tab page underneath a subpage (垫底) is the page the user actually came
+    // from: AppState.backStack recorded it on navigate(). Seeding from it (not
+    // HOME) keeps the underlay right after activity recreate (predictive-back
+    // toggle) and after switching interface style back to Miuix, where this
+    // composition restarts while state.screen is already SEARCH/THEME -- the
+    // old HOME seed padded the wrong (card) page underneath.
+    var lastTabScreen by remember {
+        mutableStateOf(
+            state.backStack.lastOrNull { it in tabScreens }
+                ?: if (state.screen in tabScreens) state.screen else Screen.HOME
+        )
+    }
+    // Push/pop the NavDisplay stack SYNCHRONOUSLY with the screen change, in
+    // the same event that caused it. NavDisplay's contract is that onBack()
+    // pops before it returns (its commit path then converges animatedTop to
+    // the new top); the old code only changed state.screen in onBack and let
+    // a LaunchedEffect pop the stack a frame later, so on commit the driver
+    // first sprang back toward the subpage top and only then popped -- the
+    // current page came back on top instead of sliding away over the
+    // previous page. Same on entry: the subpage route is pushed with the tap,
+    // not a frame after it.
+    // Predictive back on: the subpage is pushed over the Main entry, so the
+    // previous tab page stays underneath (垫底) and is revealed by the gesture.
+    // Off: the subpage is NOT pushed -- Main renders it directly with nothing
+    // underneath (不垫), and an explicit BackHandler below handles back.
+    // Only Search/Theme are routes; the player never enters NavDisplay.
+    fun syncNavStack() {
+        if (!state.enablePredictiveBack) {
+            while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+            if (state.screen in tabScreens) lastTabScreen = state.screen
+            return
+        }
+        when (state.screen) {
+            Screen.SEARCH, Screen.THEME -> {
+                state.backStack.lastOrNull { it in tabScreens }?.let { lastTabScreen = it }
+                val route = if (state.screen == Screen.SEARCH) DtvRoute.Search else DtvRoute.Theme
+                if (navBackStack.lastOrNull() != route) {
+                    // Replace a stale subpage entry instead of stacking two.
+                    if (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+                    navBackStack.add(route)
+                }
+            }
+            // Player is not a route: leave the stack untouched so returning to a
+            // subpage (search -> player -> back) lands back on that subpage entry.
+            Screen.PLAYER -> Unit
+            else -> {
+                lastTabScreen = state.screen
+                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+            }
+        }
+    }
+    // Entry points into the two subpages go through here so the route push
+    // happens with the tap, not in a later effect.
+    val navigateSubpage: (Screen) -> Unit = { target ->
+        state.navigate(target)
+        syncNavStack()
+    }
     val handleBack: () -> Unit = {
         when (state.screen) {
             Screen.PLAYER -> {
@@ -443,39 +512,21 @@ fun MiuixApp(state: AppState) {
                 if (!state.goBack()) {
                     state.screen = if (state.screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
                 }
+                // Pop in the same call: NavDisplay commit expects onBack to
+                // have popped already (see syncNavStack).
+                syncNavStack()
             }
-            else -> state.screen = Screen.HOME
-        }
-    }
-    // NavDisplay back stack mirrors state.screen (the single source of truth; navigate/
-    // goBack semantics unchanged). Declared above the player branch so the stack survives
-    // a trip to the player, which lives outside NavDisplay.
-    val navBackStack = rememberNavBackStack<DtvRoute>(DtvRoute.Main)
-    var lastTabScreen by remember {
-        mutableStateOf(if (state.screen in tabScreens) state.screen else Screen.HOME)
-    }
-    // Predictive back on: the subpage is pushed over the Main entry, so the
-    // previous tab page stays underneath (垫底) and is revealed by the gesture.
-    // Off: the subpage is NOT pushed -- Main renders it directly with nothing
-    // underneath (不垫), and an explicit BackHandler below handles back.
-    // Only Search/Theme are routes; the player never enters NavDisplay.
-    LaunchedEffect(state.screen, state.enablePredictiveBack) {
-        when {
-            !state.enablePredictiveBack -> {
-                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
-                if (state.screen in tabScreens) lastTabScreen = state.screen
-            }
-            state.screen == Screen.SEARCH -> if (navBackStack.lastOrNull() != DtvRoute.Search) navBackStack.add(DtvRoute.Search)
-            state.screen == Screen.THEME -> if (navBackStack.lastOrNull() != DtvRoute.Theme) navBackStack.add(DtvRoute.Theme)
-            // Player is not a route: leave the stack untouched so returning to a
-            // subpage (search -> player -> back) lands back on that subpage entry.
-            state.screen == Screen.PLAYER -> Unit
             else -> {
-                lastTabScreen = state.screen
-                while (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
+                state.screen = Screen.HOME
+                syncNavStack()
             }
         }
     }
+    // Reconciliation only, for changes that did not come through the handlers
+    // above: activity recreate after the predictive-back toggle, switching
+    // interface style back to Miuix, returning from the player. Normal
+    // entry/exit already synced synchronously, so this is a no-op then.
+    LaunchedEffect(state.screen, state.enablePredictiveBack) { syncNavStack() }
     // Subpage back (system gesture/button and swipe-dismiss) goes through NavDisplay
     // onBack, predictive transition included; only tab -> HOME and player exit keep an
     // explicit BackHandler. HOME keeps none so system back still exits the app.
@@ -518,7 +569,10 @@ fun MiuixApp(state: AppState) {
                 state.screen in tabScreens -> state.screen
                 // Predictive back off: Main renders the subpage itself, no underlay.
                 !state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME) -> state.screen
-                else -> lastTabScreen
+                // Underneath is the tab page the user came from, as recorded
+                // on navigate(); lastTabScreen covers the pop transition,
+                // after goBack() has already consumed that record.
+                else -> state.backStack.lastOrNull { it in tabScreens } ?: lastTabScreen
             }
             // Overlays/mini player/snackbar live only in the top entry's shell, otherwise
             // both entries would compose them (two sheets, two mini players) mid-transition.
@@ -537,6 +591,8 @@ fun MiuixApp(state: AppState) {
                             scrollBehavior = scrollBehaviorFor(shellScreen),
                             backdrop = backdrop,
                             onAllPlatforms = { showPlatforms = true },
+                            onSearch = { navigateSubpage(Screen.SEARCH) },
+                            onBack = { if (state.screen == shellScreen) handleBack() },
                         )
                     },
                     snackbarHost = {
@@ -548,12 +604,18 @@ fun MiuixApp(state: AppState) {
                                 state = state,
                                 tabs = tabs,
                                 // Tap selection follows state.screen at once (see
-                                // pager sync above); targetPage only previews a
-                                // user-dragged swipe. Feeding targetPage after a
-                                // tap bounced the capsule back to the old tab.
-                                selected = if (shellScreen in tabScreens && pagerDragged) pagerState.targetPage else dockIndex,
+                                // pager sync above). A user swipe previews with
+                                // currentPage (flips as the page crosses halfway)
+                                // and keeps previewing after release until the
+                                // pager settles (pagerWasDragged): targetPage only
+                                // updated late and dropping the preview on release
+                                // snapped the capsule back to the old tab, then
+                                // jumped -- the tab felt dull, then went.
+                                selected = if (shellScreen in tabScreens && (pagerDragged || pagerWasDragged)) pagerState.currentPage else dockIndex,
                                 onNavigate = onNavigate,
-                                onAllPlatforms = { showPlatforms = true },
+                                onAllPlatforms = { showPlatformPopup = true },
+                                platformPopupOpen = showPlatformPopup,
+                                platformAnchor = platformAnchor,
                                 pageBackdrop = pageBackdrop,
                                 kyantBackdrop = kyantBackdrop,
                             )
@@ -608,7 +670,7 @@ fun MiuixApp(state: AppState) {
                                         Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior)
                                         Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
-                                        else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop)
+                                        else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) })
                                     }
                                 }
                             }
@@ -710,6 +772,37 @@ fun MiuixApp(state: AppState) {
                         }
                     }
                 }
+                // Morph menu last in the full-page Box, pinned to the
+                // all-platforms button: it grows upward from the button
+                // (no room below at the screen bottom) while the dock
+                // itself never moves. Only the Main entry hosts it (the
+                // dock only exists there); kept composed through the
+                // exit animation, never wrapped in if (show).
+                if (forced == null) {
+                    val liquid = state.dockPref == DockPref.FLOATING
+                    GlassTransformPopup(
+                        show = showPlatformPopup,
+                        onDismissRequest = { showPlatformPopup = false },
+                        anchor = platformAnchor,
+                        backdrop = backdrop,
+                        anchorContent = {
+                            Icon(
+                                allPlatformsSymbolIcon(),
+                                contentDescription = "全部平台",
+                                tint = if (liquid) miuixColors().primary else miuixColors().onBackground,
+                                modifier = Modifier.size(if (liquid) 24.dp else GlassNavigationBarDefaults.IconSize * 0.9f),
+                            )
+                        },
+                    ) {
+                        Platform.entries.forEach { p ->
+                            GlassPopupItem(text = p.title, selected = state.platform == p, onClick = {
+                                showPlatformPopup = false
+                                state.platform = p
+                                onNavigate(Screen.PLATFORM)
+                            })
+                        }
+                    }
+                }
             }
         }
         // Read outside the NavDisplay builder: the builder only reruns when its lambda
@@ -723,8 +816,8 @@ fun MiuixApp(state: AppState) {
                 // transparent/black, while the top page slides away.
                 backdropColor = surface,
             ),
-            // goBack() moves state.screen; the sync effect above pops the stack.
-            // Popping here as well would double-pop.
+            // handleBack moves state.screen and pops the stack in the same
+            // call, as NavDisplay's commit path requires.
             onBack = handleBack,
         ) {
             entry<DtvRoute.Main>(swipeDismiss = NavSwipeDirection.None) { Shell(null) }
@@ -741,6 +834,8 @@ private fun MiuixTopBar(
     scrollBehavior: ScrollBehavior,
     backdrop: LayerBackdrop?,
     onAllPlatforms: () -> Unit,
+    onSearch: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val screen = screenOverride ?: state.screen
     val title = when (screen) {
@@ -763,12 +858,9 @@ private fun MiuixTopBar(
         scrollBehavior = scrollBehavior,
         navigationIcon = {
             if (showBack) {
-                GlassIconButton(onClick = {
-                    // ignore taps on the exiting entry mid-transition
-                    if (state.screen == screen && !state.goBack()) {
-                        state.screen = if (screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
-                    }
-                }) {
+                // onBack (from the shell) ignores taps on the exiting entry
+                // mid-transition and pops the NavDisplay stack synchronously.
+                GlassIconButton(onClick = onBack) {
                     if (screen == Screen.THEME) {
                         // KernelSU subpage back: ChevronBackward 28dp in a glass round button
                         Icon(
@@ -790,7 +882,7 @@ private fun MiuixTopBar(
         },
         actions = {
             if (screen == Screen.PLATFORM) {
-                GlassIconButton(onClick = { state.navigate(Screen.SEARCH) }) {
+                GlassIconButton(onClick = onSearch) {
                     Icon(
                         imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                         contentDescription = "搜索",
@@ -810,6 +902,8 @@ private fun MiuixDock(
     selected: Int,
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
+    platformPopupOpen: Boolean,
+    platformAnchor: GlassPopupAnchor,
     pageBackdrop: LayerBackdrop,
     kyantBackdrop: com.kyant.backdrop.Backdrop,
 ) {
@@ -822,14 +916,14 @@ private fun MiuixDock(
                 selectedIndex = selected,
                 onNavigate = onNavigate,
                 onAllPlatforms = onAllPlatforms,
+                platformPopupOpen = platformPopupOpen,
+                platformAnchor = platformAnchor,
             )
         }
         return
     }
     // default Miuix dock: KernelSU's GlassNavigationBar (glass capsule that floats at the bottom)
     val icons = dockSymbolIcons()
-    var showPlatformPopup by remember { mutableStateOf(false) }
-    val platformAnchor = rememberGlassPopupAnchor()
     Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
         GlassNavigationBar(
             items = tabs.mapIndexed { i, tab ->
@@ -848,7 +942,7 @@ private fun MiuixDock(
             modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 400.dp),
             trailingAction = {
                 GlassIconButton(
-                    onClick = { showPlatformPopup = true },
+                    onClick = onAllPlatforms,
                     backdrop = if (state.miuixBlur) pageBackdrop else null,
                     size = GlassNavigationBarDefaults.Height - 6.dp,
                     modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = (GlassNavigationBarDefaults.Height - 6.dp) / 2),
@@ -863,25 +957,6 @@ private fun MiuixDock(
                 }
             },
         )
-        // Button morphs/grows into the platform menu (GlassTransformPopup),
-        // not a separate bottom sheet.
-        GlassTransformPopup(
-            show = showPlatformPopup,
-            onDismissRequest = { showPlatformPopup = false },
-            anchor = platformAnchor,
-            backdrop = if (state.miuixBlur) pageBackdrop else null,
-            anchorContent = {
-                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = miuixColors().onBackground, modifier = Modifier.size(GlassNavigationBarDefaults.IconSize * 0.9f))
-            },
-        ) {
-            Platform.entries.forEach { p ->
-                GlassPopupItem(text = p.title, onClick = {
-                    showPlatformPopup = false
-                    state.platform = p
-                    onNavigate(Screen.PLATFORM)
-                })
-            }
-        }
     }
 }
 
@@ -1007,6 +1082,13 @@ fun MiuixListRow(
     modifier: Modifier = Modifier,
 ) {
     val c = miuixColors()
+    // Recent/search rows are much smaller than home/platform cover cards, so
+    // the viewer count and platform name shrink with the card (font and line
+    // height together, otherwise the glyphs keep the cover-card size).
+    val smallMetaStyle = MiuixTheme.textStyles.footnote2.copy(
+        fontSize = MiuixTheme.textStyles.footnote2.fontSize * 0.75f,
+        lineHeight = MiuixTheme.textStyles.footnote2.lineHeight * 0.75f,
+    )
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
@@ -1027,7 +1109,7 @@ fun MiuixListRow(
                 ) {
                     if (s.isLive) top.yukonga.miuix.kmp.basic.Badge()
                     if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
-                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2.copy(fontSize = MiuixTheme.textStyles.footnote2.fontSize * 0.82f), fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(formatViewerText(s.viewer), color = Color.White, style = smallMetaStyle, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
             }
@@ -1049,11 +1131,11 @@ fun MiuixListRow(
             Text(
                 s.platform.title,
                 color = c.primary,
-                style = MiuixTheme.textStyles.footnote2.copy(fontSize = MiuixTheme.textStyles.footnote2.fontSize * 0.82f),
+                style = smallMetaStyle,
                 fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 softWrap = false,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 10.dp, bottom = 4.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 3.dp),
             )
         }
       }
@@ -1718,7 +1800,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
 // ---------------- Settings ----------------
 
 @Composable
-fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?) {
+fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?, onOpenTheme: () -> Unit) {
     val scope = rememberCoroutineScope()
     var confirmClear by remember { mutableStateOf(false) }
     var biliLogged by remember { mutableStateOf(false) }
@@ -1759,7 +1841,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 ArrowPreference(
                     title = "主题设置",
                     summary = "自定义更多主题选项",
-                    onClick = { state.navigate(Screen.THEME) },
+                    onClick = onOpenTheme,
                 )
             }
         }
