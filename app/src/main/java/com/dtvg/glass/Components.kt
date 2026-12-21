@@ -35,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -246,6 +247,7 @@ fun FloatingDock(
     onAllPlatforms: () -> Unit,
     onButtonBounds: (Rect) -> Unit = {},
     buttonHidden: () -> Boolean = { false },
+    buttonRebound: GraphicsLayerScope.() -> Unit = {},
 ) {
     // Same light/dark decision as LiquidBottomTabs (system theme), so the
     // button glass cannot pick the opposite container colour from the dock
@@ -384,7 +386,14 @@ fun FloatingDock(
                 modifier = Modifier
                     .size(64.dp)
                     .onGloballyPositioned { onButtonBounds(it.boundsInWindow()) }
-                    .graphicsLayer { alpha = if (buttonHidden()) 0f else 1f }
+                    .graphicsLayer {
+                        alpha = if (buttonHidden()) 0f else 1f
+                        // Close rebound handed back from the morph panel,
+                        // mirroring GlassPopupAnchorNode: once the panel
+                        // drops below the visibility threshold the button
+                        // itself carries the springs' undershoot.
+                        if (!buttonHidden()) buttonRebound()
+                    }
                     // Same Kyant sampling and glass parameters as the
                     // LiquidBottomTabs capsule: same backdrop instance,
                     // vibrancy + blur 8dp + lens 24/24, no highlight and

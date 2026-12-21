@@ -6,6 +6,7 @@ import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import com.kyant.backdrop.drawBackdrop
@@ -19,6 +20,8 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.offset
@@ -76,6 +79,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -109,6 +113,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextOverflow
@@ -487,6 +492,17 @@ private fun MiuixAppContent(state: AppState) {
     var liquidButtonBounds by remember { mutableStateOf<Rect?>(null) }
     val liquidMorphBounds = remember { Animatable(0f) }
     val liquidMorphCenter = remember { Animatable(0f) }
+    // Close rebound, mirroring GlassPopupAnchor: when the morph springs
+    // fall below the visibility threshold the panel unmounts and the
+    // button itself carries the remaining undershoot (scale/offset on
+    // the same two springs, seeded with the panel's value+velocity).
+    val liquidReboundBounds = remember { Animatable(0f) }
+    val liquidReboundCenter = remember { Animatable(0f) }
+    var liquidReboundScaleX by remember { mutableFloatStateOf(0f) }
+    var liquidReboundScaleY by remember { mutableFloatStateOf(0f) }
+    var liquidReboundOffsetX by remember { mutableFloatStateOf(0f) }
+    var liquidReboundOffsetY by remember { mutableFloatStateOf(0f) }
+    val liquidScope = rememberCoroutineScope()
     // Home pinned-row add button morphs into the picker popup the same
     // way (GlassTransformPopup, always composed with show=false while
     // closed, last child of the full-page Box). Pending pins reset on
@@ -738,11 +754,10 @@ private fun MiuixAppContent(state: AppState) {
     ) {
         androidx.activity.compose.BackHandler { handleBack() }
     }
-    // Liquid all-platforms morph panel: back closes the panel first.
-    // Registered after the page BackHandler above so it wins while open.
-    androidx.activity.compose.BackHandler(
-        enabled = showPlatformPopup && state.dockPref == DockPref.FLOATING,
-    ) { showPlatformPopup = false }
+    // Liquid all-platforms morph panel handles back itself with a
+    // PredictiveBackHandler inside the panel (progress collapses the
+    // morph, as GlassTransformPopup does); it composes after the page
+    // BackHandler above, so it wins while open.
     // Backdrops hoisted to page level, one fixed pair per NavDisplay entry
     // kind (Main tab page vs subpage). They must NOT be remembered inside
     // the local Shell composable: Shell is recreated with every MiuixApp
@@ -812,20 +827,99 @@ private fun MiuixAppContent(state: AppState) {
             // back to the old tab, then jumped -- the tab felt dull, then went.
             val dockSelected =
                 if (shellScreen in tabScreens && (pagerDragged || pagerWasDragged)) pagerState.currentPage else dockIndex
+            // Each page's scrollBehavior state is resident
+            // (rememberTopAppBarState at shell level) and every page gets
+            // its own keyed bar below, initialised from that page's saved
+            // collapsed state -- directly the original position, no jump.
+            val topBarScreen = shellScreen
             Box(Modifier.fillMaxSize().background(surface)) {
                 Scaffold(
                     containerColor = surface,
                     contentWindowInsets = miuixPageHorizontalInsets(),
                     topBar = {
-                        MiuixTopBar(
-                            state = state,
-                            screenOverride = shellScreen,
-                            scrollBehavior = scrollBehaviorFor(shellScreen),
-                            backdrop = backdrop,
-                            onAllPlatforms = { showPlatforms = true },
-                            onSearch = { navigateSubpage(Screen.SEARCH) },
-                            onBack = { if (state.screen == shellScreen) handleBack() },
-                        )
+                        if (shellScreen in tabScreens) {
+                            // KernelSU keeps each pager page's own top bar
+                            // inside the page, so the title (and the
+                            // platform search button) travels with the
+                            // page while swiping. Our bar lives in the
+                            // Scaffold slot, so emulate that: compose the
+                            // neighbouring pages' bars side by side and
+                            // translate each by its pager offset -- the old
+                            // title slides out with its page from the
+                            // first movement instead of lingering until
+                            // halfway/settle, and the incoming title is
+                            // already at its saved collapsed position.
+                            // Reported height interpolates between the two
+                            // bars by pager fraction, so the content top
+                            // padding glides instead of jumping when the
+                            // pages' collapsed states differ.
+                            val centerPage = pagerState.currentPage
+                            val barPages = (centerPage - 1..centerPage + 1)
+                                .filter { it in tabScreens.indices }
+                            Layout(
+                                modifier = Modifier.fillMaxWidth(),
+                                content = {
+                                    barPages.forEach { page ->
+                                        key(tabScreens[page]) {
+                                            MiuixTopBar(
+                                                state = state,
+                                                screenOverride = tabScreens[page],
+                                                scrollBehavior = scrollBehaviorFor(tabScreens[page]),
+                                                backdrop = backdrop,
+                                                onAllPlatforms = { showPlatforms = true },
+                                                onSearch = { navigateSubpage(Screen.SEARCH) },
+                                                onBack = { if (state.screen == shellScreen) handleBack() },
+                                            )
+                                        }
+                                    }
+                                },
+                            ) { measurables, constraints ->
+                                val placeables = measurables.map {
+                                    it.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                }
+                                val width = constraints.constrainWidth(
+                                    placeables.maxOfOrNull { it.width } ?: 0
+                                )
+                                // Offset read in the layout phase: relayout
+                                // follows the pager without recomposing bars.
+                                val offsets = barPages.map {
+                                    pagerState.getOffsetDistanceInPages(it)
+                                }
+                                var weightedHeight = 0f
+                                var totalWeight = 0f
+                                placeables.forEachIndexed { i, placeable ->
+                                    val weight = (1f - kotlin.math.abs(offsets[i]))
+                                        .coerceIn(0f, 1f)
+                                    weightedHeight += placeable.height * weight
+                                    totalWeight += weight
+                                }
+                                val height = if (totalWeight > 0f) {
+                                    kotlin.math.round(weightedHeight / totalWeight).toInt()
+                                } else {
+                                    placeables.maxOfOrNull { it.height } ?: 0
+                                }
+                                layout(width, constraints.constrainHeight(height)) {
+                                    placeables.forEachIndexed { i, placeable ->
+                                        placeable.placeRelative(
+                                            x = kotlin.math.round(offsets[i] * width).toInt(),
+                                            y = 0,
+                                        )
+                                    }
+                                }
+                            }
+                        } else {
+                            key(topBarScreen) {
+                                MiuixTopBar(
+                                    state = state,
+                                    screenOverride = topBarScreen,
+                                    scrollBehavior = scrollBehaviorFor(topBarScreen),
+                                    backdrop = backdrop,
+                                    onAllPlatforms = { showPlatforms = true },
+                                    onSearch = { navigateSubpage(Screen.SEARCH) },
+                                    onBack = { if (state.screen == shellScreen) handleBack() },
+                                )
+                            }
+                        }
                     },
                     snackbarHost = {
                         if (shellActive) top.yukonga.miuix.kmp.basic.SnackbarHost(state = snackbarHostState)
@@ -852,9 +946,20 @@ private fun MiuixAppContent(state: AppState) {
                                 kyantBackdrop = kyantBackdrop,
                                 onLiquidButtonBounds = { liquidButtonBounds = it },
                                 liquidButtonHidden = {
+                                    // Upstream active threshold: the anchor
+                                    // reappears (with rebound) once both
+                                    // springs fall to 0.0015, not at exact 0.
                                     showPlatformPopup ||
-                                        liquidMorphBounds.value != 0f ||
-                                        liquidMorphCenter.value != 0f
+                                        liquidMorphBounds.value > 0.0015f ||
+                                        liquidMorphCenter.value > 0.0015f
+                                },
+                                liquidButtonRebound = {
+                                    scaleX = (1f + liquidReboundScaleX * liquidReboundBounds.value)
+                                        .coerceAtLeast(0.5f)
+                                    scaleY = (1f + liquidReboundScaleY * liquidReboundBounds.value)
+                                        .coerceAtLeast(0.5f)
+                                    translationX = liquidReboundOffsetX * liquidReboundCenter.value
+                                    translationY = liquidReboundOffsetY * liquidReboundCenter.value
                                 },
                             )
                         }
@@ -993,6 +1098,40 @@ private fun MiuixAppContent(state: AppState) {
                                 showPlatformPopup = false
                                 state.platform = p
                                 onNavigate(Screen.PLATFORM)
+                            },
+                            onCloseRebound = { boundsValue, boundsVelocity, centerValue, centerVelocity, scaleX, scaleY, offsetX, offsetY ->
+                                liquidReboundScaleX = scaleX
+                                liquidReboundScaleY = scaleY
+                                liquidReboundOffsetX = offsetX
+                                liquidReboundOffsetY = offsetY
+                                if ((boundsValue < 0f || boundsVelocity < 0f) && (scaleX > 0f || scaleY > 0f)) {
+                                    liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                        liquidReboundBounds.snapTo(boundsValue)
+                                        liquidReboundBounds.animateTo(
+                                            0f,
+                                            GlassMotion.transformBounds(false),
+                                            initialVelocity = boundsVelocity,
+                                        )
+                                    }
+                                }
+                                if ((centerValue < 0f || centerVelocity < 0f) && (offsetX != 0f || offsetY != 0f)) {
+                                    liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                        liquidReboundCenter.snapTo(centerValue)
+                                        liquidReboundCenter.animateTo(
+                                            0f,
+                                            GlassMotion.transformCenter(false),
+                                            initialVelocity = centerVelocity,
+                                        )
+                                    }
+                                }
+                            },
+                            onCancelRebound = {
+                                liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    liquidReboundBounds.snapTo(0f)
+                                }
+                                liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    liquidReboundCenter.snapTo(0f)
+                                }
                             },
                         )
                     } else {
@@ -1323,6 +1462,7 @@ private fun MiuixDock(
     kyantBackdrop: com.kyant.backdrop.Backdrop,
     onLiquidButtonBounds: (Rect) -> Unit = {},
     liquidButtonHidden: () -> Boolean = { false },
+    liquidButtonRebound: androidx.compose.ui.graphics.GraphicsLayerScope.() -> Unit = {},
 ) {
     if (state.dockPref == DockPref.FLOATING) {
         // the app's original Liquid Glass dock (LiquidBottomTabs + round all-platforms button)
@@ -1335,6 +1475,7 @@ private fun MiuixDock(
                 onAllPlatforms = onAllPlatforms,
                 onButtonBounds = onLiquidButtonBounds,
                 buttonHidden = liquidButtonHidden,
+                buttonRebound = liquidButtonRebound,
             )
         }
         return
@@ -1382,8 +1523,9 @@ private fun MiuixDock(
  * on the Liquid dock's own glass: the resting 64dp button, the growing
  * surface and the expanded panel all sample the same Kyant [backdrop]
  * instance with the dock capsule's parameters (vibrancy + blur 8dp
- * + lens 24/24, no highlight/shadow passed -- the same drawBackdrop
- * call the capsule and the button make), except solidity: like the
+ * + lens 24/24 -- the same drawBackdrop call the capsule and the
+ * button make; the official popup shadow/edge stroke fade in over
+ * it with morph progress), except solidity: like the
  * Miuix popup, which is more solid than the Miuix bar (popup material
  * tint alpha 0.72 vs the bar's 0.6 in miuix-glass 0.9.5-rc06), the
  * container alpha springs 0.4 (resting button, identical to the dock)
@@ -1450,26 +1592,104 @@ private fun LiquidPlatformMorphPanel(
     current: Platform,
     onDismissRequest: () -> Unit,
     onSelect: (Platform) -> Unit,
+    onCloseRebound: (
+        boundsValue: Float,
+        boundsVelocity: Float,
+        centerValue: Float,
+        centerVelocity: Float,
+        scaleXFactor: Float,
+        scaleYFactor: Float,
+        offsetX: Float,
+        offsetY: Float,
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
+    onCancelRebound: () -> Unit = {},
 ) {
     // Glyph / row dissolve fractions, internal: only the bounds and
     // centre springs are hoisted, because the dock button must stay
     // hidden until both have settled back onto it.
     val iconMaterial = remember { Animatable(0f) }
     val contentMaterial = remember { Animatable(0f) }
-    LaunchedEffect(show) {
-        launch { boundsProgress.animateTo(if (show) 1f else 0f, GlassMotion.transformBounds(show)) }
-        launch { centerProgress.animateTo(if (show) 1f else 0f, GlassMotion.transformCenter(show)) }
-        launch { iconMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformIconMaterial(show)) }
-        launch { contentMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformContentMaterial(show)) }
+    // Predictive-back fraction, upstream rememberGlassPopupBackProgress:
+    // every morph fraction is scaled by (1 - backProgress) while the
+    // gesture runs, retained through the exit on completion, and
+    // sprung back to 0 on cancellation.
+    val backProgress = remember { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    // Start the four animations in the same frame show flips, like
+    // upstream updateTransition, instead of a LaunchedEffect frame
+    // later; explicit initialVelocity carries momentum across a
+    // mid-flight reversal exactly as the transition springs do.
+    var lastShow by remember { mutableStateOf(show) }
+    SideEffect {
+        if (lastShow != show) {
+            lastShow = show
+            if (show) {
+                onCancelRebound()
+                scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    backProgress.snapTo(0f)
+                }
+            }
+            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                boundsProgress.animateTo(
+                    if (show) 1f else 0f,
+                    GlassMotion.transformBounds(show),
+                    initialVelocity = boundsProgress.velocity,
+                )
+            }
+            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                centerProgress.animateTo(
+                    if (show) 1f else 0f,
+                    GlassMotion.transformCenter(show),
+                    initialVelocity = centerProgress.velocity,
+                )
+            }
+            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                iconMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformIconMaterial(show))
+            }
+            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                contentMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformContentMaterial(show))
+            }
+        }
     }
+    androidx.activity.compose.PredictiveBackHandler(enabled = show) { progress ->
+        try {
+            progress.collect { event ->
+                backProgress.snapTo(event.progress.coerceIn(0f, 1f))
+            }
+            onDismissRequest()
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            scope.launch {
+                backProgress.animateTo(0f, GlassMotion.transformBounds(true))
+            }
+            throw e
+        }
+    }
+    // Travel geometry of the last laid-out frame, for the close
+    // rebound handoff (upstream TransformTravel).
+    val travel = remember {
+        object {
+            var endCenterX = 0f
+            var endCenterY = 0f
+            var endWidth = 0f
+            var endHeight = 0f
+            var btnCenterX = 0f
+            var btnCenterY = 0f
+            var btnWidth = 0f
+            var btnHeight = 0f
+        }
+    }
+    var wasActive by remember { mutableStateOf(false) }
+    val panelScrollState = rememberScrollState()
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     Box(
         Modifier.fillMaxSize()
             .onGloballyPositioned { rootBounds = it.boundsInWindow() },
     ) {
-        val bounds = boundsProgress.value
-        val center = centerProgress.value
-        if (!show && bounds == 0f && center == 0f) return@Box
+        // Effective fractions with predictive back folded in, upstream
+        // popupFractionWithBack: overshoot preserved, gesture clamped.
+        val back = backProgress.value.coerceIn(0f, 1f)
+        val bounds = boundsProgress.value * (1f - back)
+        val center = centerProgress.value * (1f - back)
         val button = buttonBounds ?: return@Box
         val root = rootBounds
         val density = LocalDensity.current
@@ -1516,12 +1736,22 @@ private fun LiquidPlatformMorphPanel(
         // width is the minimum unless the window itself is narrower.
         // Height follows content, capped by the 416dp maximum and the
         // placement height minus twice the safe margin.
+        // Intrinsic size, upstream measured from the rows: short titles
+        // stay at the 200dp minimum, but large font scale widens/tallens
+        // the panel instead of clipping (body1 16sp, tick + gaps 64dp).
+        val fontScale = density.fontScale
+        val intrinsicWidthDp = (Platform.entries.maxOf { it.title.length } * 16f * fontScale + 64f)
+            .coerceIn(GlassPopupDefaults.MinWidth.value, GlassPopupDefaults.MaxWidth.value).dp
         val panelWidthPx = minOf(
-            with(density) { GlassPopupDefaults.MinWidth.toPx() },
+            with(density) { intrinsicWidthDp.toPx() },
             (placementRight - placementLeft - safeMarginPx * 2f).coerceAtLeast(0f),
         )
+        val rowHeightDp = maxOf(
+            GlassPopupDefaults.ItemMinHeight,
+            (GlassPopupDefaults.ItemPaddingVertical * 2) + (24f * fontScale).dp,
+        )
         val desiredHeightDp = GlassPopupDefaults.ContentPaddingVertical * 2 +
-            GlassPopupDefaults.ItemMinHeight * Platform.entries.size
+            rowHeightDp * Platform.entries.size
         val panelHeightPx = minOf(
             with(density) { desiredHeightDp.toPx() },
             with(density) { GlassPopupDefaults.MaxHeight.toPx() },
@@ -1548,6 +1778,48 @@ private fun LiquidPlatformMorphPanel(
             maxOf(minTop, placementBottom - panelHeightPx - safeMarginPx),
         )
         val panelBottom = panelTop + panelHeightPx
+        travel.endCenterX = (panelLeft + panelRight) / 2f
+        travel.endCenterY = (panelTop + panelBottom) / 2f
+        travel.endWidth = panelWidthPx
+        travel.endHeight = panelHeightPx
+        travel.btnCenterX = (btnLeft + btnRight) / 2f
+        travel.btnCenterY = (btnTop + btnBottom) / 2f
+        travel.btnWidth = btnWidth
+        travel.btnHeight = btnHeight
+        // Upstream active: show, or either spring above the visibility
+        // threshold. Below it the panel unmounts and the button carries
+        // the rebound; the scrim goes with the panel.
+        val active = show || bounds > 0.0015f || center > 0.0015f
+        SideEffect {
+            if (active) {
+                wasActive = true
+            } else if (wasActive) {
+                wasActive = false
+                val momentum = kotlin.math.sqrt(1f - back)
+                onCloseRebound(
+                    bounds,
+                    boundsProgress.velocity * momentum,
+                    center,
+                    centerProgress.velocity * momentum,
+                    if (travel.btnWidth > 0f && travel.endWidth > travel.btnWidth) {
+                        travel.endWidth / travel.btnWidth - 1f
+                    } else {
+                        0f
+                    },
+                    if (travel.btnHeight > 0f && travel.endHeight > travel.btnHeight) {
+                        travel.endHeight / travel.btnHeight - 1f
+                    } else {
+                        0f
+                    },
+                    if (travel.btnWidth > 0f) travel.endCenterX - travel.btnCenterX else 0f,
+                    if (travel.btnHeight > 0f) travel.endCenterY - travel.btnCenterY else 0f,
+                )
+                scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                    backProgress.snapTo(0f)
+                }
+            }
+        }
+        if (!active) return@Box
 
         // transformFrame: size on the bounds spring, centre on the
         // centre spring, neither fraction clamped.
@@ -1577,21 +1849,51 @@ private fun LiquidPlatformMorphPanel(
             Color(0xFF121212).copy(containerAlpha)
         }
 
-        // Transparent dismiss scrim above page and dock: any tap outside
-        // the panel (including on the dock capsule) closes it.
+        // Transparent dismiss scrim above page and dock, upstream
+        // gesture: consume the down, dismiss on the matching up
+        // (system cancellation is a consumed up and does not dismiss).
         Box(
-            Modifier.fillMaxSize().clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onDismissRequest,
-            ),
+            Modifier.fillMaxSize().pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    down.consume()
+                    while (true) {
+                        val event = awaitPointerEvent(androidx.compose.ui.input.pointer.PointerEventPass.Initial)
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        val released = change.changedToUp()
+                        change.consume()
+                        if (!change.pressed) {
+                            if (released) onDismissRequest()
+                            break
+                        }
+                    }
+                }
+            },
         )
         Box(
             modifier = Modifier
-                .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
+                // Fractional translation, not rounded offset: upstream
+                // places the panel at rounded bounds but compensates the
+                // foreground by the fractional remainder, so motion has
+                // no 1px stepping. Translating the whole panel by the
+                // exact float is the same net geometry.
+                .graphicsLayer {
+                    translationX = left
+                    translationY = top
+                }
                 .size(
                     with(density) { widthPx.coerceAtLeast(0f).toDp() },
                     with(density) { heightPx.coerceAtLeast(0f).toDp() },
+                )
+                // Official panel shadow (GlassShadows.Regular, black
+                // 5%) fading in with morph progress; the resting Liquid
+                // button has none, so progress 0 must stay shadowless.
+                .shadow(
+                    elevation = (16f * bounds.coerceIn(0f, 1f)).dp,
+                    shape = shape,
+                    clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.05f),
+                    spotColor = Color.Black.copy(alpha = 0.05f),
                 )
                 .drawBackdrop(
                     backdrop = backdrop,
@@ -1604,6 +1906,23 @@ private fun LiquidPlatformMorphPanel(
                     onDrawSurface = { drawRect(containerColor) },
                 )
                 .clip(shape)
+                .drawWithContent {
+                    drawContent()
+                    // Official bloom edge stroke (Small light/dark),
+                    // approximated as its base rim fading in with
+                    // progress over the Liquid lens edge.
+                    val strokeAlpha = 0.14f * bounds.coerceIn(0f, 1f)
+                    if (strokeAlpha > 0.001f) {
+                        val inset = 0.4.dp.toPx()
+                        drawRoundRect(
+                            color = Color.White.copy(alpha = strokeAlpha),
+                            topLeft = Offset(inset, inset),
+                            size = Size(size.width - inset * 2f, size.height - inset * 2f),
+                            cornerRadius = CornerRadius(radiusDp.toPx(), radiusDp.toPx()),
+                            style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx()),
+                        )
+                    }
+                }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -1620,7 +1939,7 @@ private fun LiquidPlatformMorphPanel(
                     .align(Alignment.TopStart)
                     .requiredSize(panelWidthDp, panelHeightDp)
                     .graphicsLayer {
-                        val fraction = contentMaterial.value
+                        val fraction = contentMaterial.value * (1f - back)
                         val scale = if (panelWidthPx > 0f) {
                             (widthPx / panelWidthPx).coerceAtLeast(0f)
                         } else {
@@ -1641,7 +1960,17 @@ private fun LiquidPlatformMorphPanel(
                             null
                         }
                     }
-                    .verticalScroll(rememberScrollState())
+                    .then(
+                        // Official resident scrollbar when content
+                        // exceeds the capped panel height.
+                        Modifier.verticalScrollBar(
+                            state = panelScrollState,
+                            trackPadding = PaddingValues(vertical = 16.dp),
+                            isFadeEnabled = false,
+                            interactive = false,
+                        ),
+                    )
+                    .verticalScroll(panelScrollState)
                     .padding(vertical = GlassPopupDefaults.ContentPaddingVertical),
             ) {
                 Platform.entries.forEach { platform ->
@@ -1661,23 +1990,21 @@ private fun LiquidPlatformMorphPanel(
         // Button glyph dissolving out while travelling with the centre
         // spring and scaling with the growing width, the upstream
         // anchor-content copy.
-        val iconFraction = iconMaterial.value
+        val iconFraction = iconMaterial.value * (1f - back)
         if (iconFraction < 0.999f) {
             Box(
                 modifier = Modifier
-                    .offset {
-                        IntOffset(
-                            ((btnLeft + btnRight) / 2f - with(density) { 14.dp.toPx() }).roundToInt(),
-                            ((btnTop + btnBottom) / 2f - with(density) { 14.dp.toPx() }).roundToInt(),
-                        )
-                    }
                     .size(28.dp)
                     .graphicsLayer {
-                        translationX = ((panelLeft + panelRight) / 2f - (btnLeft + btnRight) / 2f) * center
-                        translationY = ((panelTop + panelBottom) / 2f - (btnTop + btnBottom) / 2f) * center
+                        // Fractional placement like the panel: exact
+                        // button centre plus centre-spring travel.
+                        translationX = (btnLeft + btnRight) / 2f - 14.dp.toPx() +
+                            ((panelLeft + panelRight) / 2f - (btnLeft + btnRight) / 2f) * center
+                        translationY = (btnTop + btnBottom) / 2f - 14.dp.toPx() +
+                            ((panelTop + panelBottom) / 2f - (btnTop + btnBottom) / 2f) * center
                         val growth = if (btnWidth > 0f) widthPx / btnWidth else 1f
-                        scaleX = growth.coerceAtLeast(0f)
-                        scaleY = growth.coerceAtLeast(0f)
+                        scaleX = growth
+                        scaleY = growth
                         transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.5f)
                         alpha = 1f - iconFraction
                         val blurPx = GlassMotion.TRANSFORM_BLUR_PX * iconFraction
@@ -2666,7 +2993,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
     LaunchedEffect(state.biliLoginNonce) {
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
     }
-    val listState = rememberLazyListState()
+    val listState = remember { state.settingsListState }
     ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {

@@ -85,6 +85,9 @@ class AppState(context: Context) {
     // scroll position per platform category key (level-1/2/3 combination)
     val platformScrollPositions = mutableStateMapOf<String, Pair<Int, Int>>()
     val recentListState = androidx.compose.foundation.lazy.LazyListState()
+    // settings page likewise: without this its list (and therefore its
+    // large-title collapsed state) reset whenever the pager disposed it
+    val settingsListState = androidx.compose.foundation.lazy.LazyListState()
     val searchListState = androidx.compose.foundation.lazy.LazyListState()
     var loadedRoomsKey by mutableStateOf<String?>(null)
     val backStack = mutableStateListOf<Screen>()

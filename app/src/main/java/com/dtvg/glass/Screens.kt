@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.heightIn
 import com.kyant.backdrop.effects.blur
 import androidx.compose.foundation.layout.offset
@@ -749,14 +750,93 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
         }
     }
         if (logic.showSheet && !logic.inPip) {
+            // Half-screen open, handle pulls up to expand: the cap lives
+            // here so the drag-handle overlay below and the settings
+            // content share it. Read inside layout/pointer code only,
+            // never in composition, so dragging does not recompose.
+            val sheetScreenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat()
+            val sheetHalfCapDp = (sheetScreenHeightDp * 0.5f - 72f).coerceAtLeast(160f)
+            val sheetMaxCapDp = (sheetScreenHeightDp * 0.86f - 72f).coerceAtLeast(sheetHalfCapDp + 80f)
+            val sheetCapDp = remember(sheetHalfCapDp) { mutableFloatStateOf(sheetHalfCapDp) }
+            val sheetDensity = androidx.compose.ui.platform.LocalDensity.current
+            val sheetExpandScope = rememberCoroutineScope()
             top.yukonga.miuix.kmp.glass.GlassBottomSheet(
                 show = true,
                 onDismissRequest = { logic.showSheet = false },
                 backdrop = playerBackdrop,
                 title = "播放设置",
+                headerBottomContent = {
+                    // Transparent strip over the official drag-handle area
+                    // (full width, 24dp, above the title row). It only
+                    // takes upward drags to expand the sheet 1:1;
+                    // downward drags are left unconsumed so the official
+                    // handle drag-to-close underneath still runs.
+                    Box(Modifier.fillMaxWidth().height(0.dp)) {
+                        Box(
+                            Modifier.offset(y = (-62).dp).fillMaxWidth().requiredHeight(24.dp)
+                                .pointerInput(sheetHalfCapDp, sheetMaxCapDp) {
+                                    awaitPointerEventScope {
+                                        while (true) {
+                                            val down = awaitPointerEvent().changes
+                                                .firstOrNull { it.pressed } ?: continue
+                                            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                                            tracker.addPosition(down.uptimeMillis, down.position)
+                                            var lastY = down.position.y
+                                            var totalDy = 0f
+                                            var expanding = false
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes
+                                                    .firstOrNull { it.id == down.id } ?: break
+                                                tracker.addPosition(change.uptimeMillis, change.position)
+                                                if (!change.pressed) break
+                                                val dy = change.position.y - lastY
+                                                lastY = change.position.y
+                                                totalDy += dy
+                                                if (!expanding && totalDy < -viewConfiguration.touchSlop) {
+                                                    expanding = true
+                                                    val growDp = -totalDy / sheetDensity.density
+                                                    sheetCapDp.floatValue =
+                                                        (sheetCapDp.floatValue + growDp)
+                                                            .coerceAtMost(sheetMaxCapDp)
+                                                } else if (expanding) {
+                                                    val growDp = -dy / sheetDensity.density
+                                                    sheetCapDp.floatValue =
+                                                        (sheetCapDp.floatValue + growDp)
+                                                            .coerceIn(sheetHalfCapDp, sheetMaxCapDp)
+                                                }
+                                                if (expanding) change.consume()
+                                            }
+                                            // Settle a part-grown sheet like before:
+                                            // fling up finishes expanding, otherwise
+                                            // back to half. Fully expanded is left
+                                            // alone; pulling down closes via the
+                                            // official handle, never back to half.
+                                            if (expanding &&
+                                                sheetCapDp.floatValue > sheetHalfCapDp &&
+                                                sheetCapDp.floatValue < sheetMaxCapDp
+                                            ) {
+                                                val target =
+                                                    if (tracker.calculateVelocity().y < 0f) sheetMaxCapDp
+                                                    else sheetHalfCapDp
+                                                sheetExpandScope.launch {
+                                                    androidx.compose.animation.core.animate(
+                                                        initialValue = sheetCapDp.floatValue,
+                                                        targetValue = target,
+                                                        animationSpec = top.yukonga.miuix.kmp.anim.folmeSpring(damping = 0.85f, response = 0.35f),
+                                                    ) { value, _ -> sheetCapDp.floatValue = value }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                        )
+                    }
+                },
             ) {
                 MiuixPlayerSettings(
                     state, { logic.showSheet = false }, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
+                    capDp = sheetCapDp,
                     backdrop = playerBackdrop,
                     showDanmaku = logic.showDanmaku,
                     onShowDanmakuChange = { on ->
@@ -1268,67 +1348,30 @@ private fun MiuixPlayerSettings(
     selectedQuality: String?,
     reload: (String?, String?) -> Unit,
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    capDp: androidx.compose.runtime.MutableFloatState,
     showDanmaku: Boolean = true,
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
     val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
     val newKwState = androidx.compose.foundation.text.input.rememberTextFieldState()
-    // Drawer rule: tall content opens half-screen, pulls up to expand,
-    // pulls down to close. GlassBottomSheet itself has no half state --
-    // it sizes to content up to the top safe area, so uncapped tall
-    // content opened near-fullscreen. Cap the content column at half
-    // screen on open and let an upward content drag grow the cap 1:1
-    // with the finger (consumed in onPreScroll, read in the layout
-    // phase so dragging does not recompose the whole sheet). Downward
-    // drags are never consumed here: at scroll top they transfer to
-    // the sheet's own drag-to-close, expanded or not.
-    val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat()
-    val halfCapDp = (screenHeightDp * 0.5f - 72f).coerceAtLeast(160f)
-    val maxCapDp = (screenHeightDp * 0.86f - 72f).coerceAtLeast(halfCapDp + 80f)
-    var capDp by remember(halfCapDp) { mutableFloatStateOf(halfCapDp) }
-    val density = androidx.compose.ui.platform.LocalDensity.current
-    val expandScope = rememberCoroutineScope()
-    val expandConnection = remember(halfCapDp, maxCapDp, density) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                val roomDp = maxCapDp - capDp
-                if (roomDp <= 0f) return Offset.Zero
-                val growDp = minOf(roomDp, -available.y / density.density)
-                capDp += growDp
-                return Offset(0f, -growDp * density.density)
-            }
-
-            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
-                // Settle a part-grown sheet: fling up finishes expanding,
-                // fling down returns to half. A fully expanded sheet is
-                // left alone -- pulling down from there closes it via
-                // the sheet's own drag, never back to half.
-                if (capDp > halfCapDp && capDp < maxCapDp) {
-                    val target = if (available.y < 0f) maxCapDp else halfCapDp
-                    expandScope.launch {
-                        androidx.compose.animation.core.animate(
-                            initialValue = capDp,
-                            targetValue = target,
-                            animationSpec = top.yukonga.miuix.kmp.anim.folmeSpring(damping = 0.85f, response = 0.35f),
-                        ) { value, _ -> capDp = value }
-                    }
-                }
-                return androidx.compose.ui.unit.Velocity.Zero
-            }
-        }
-    }
+    // Drawer rule: tall content opens half-screen, the drag handle
+    // pulls up to expand, pulling down closes. GlassBottomSheet itself
+    // has no half state -- it sizes to content up to the top safe area,
+    // so uncapped tall content opened near-fullscreen. The content
+    // column is capped (cap state hoisted to the sheet caller, where
+    // the handle overlay grows it); content drags only scroll, and at
+    // scroll top a downward drag transfers to the sheet's own
+    // drag-to-close, expanded or not.
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth()
             .layout { measurable, constraints ->
-                val capPx = capDp.dp.roundToPx()
+                val capPx = capDp.floatValue.dp.roundToPx()
                 val placeable = measurable.measure(
                     constraints.copy(maxHeight = minOf(constraints.maxHeight, capPx)),
                 )
                 layout(placeable.width, placeable.height) { placeable.place(0, 0) }
             }
             .imePadding()
-            .nestedScroll(expandConnection)
             .padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

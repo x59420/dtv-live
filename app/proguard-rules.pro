@@ -95,19 +95,32 @@
 #   - ScriptableObject.defineClass(...) scans the Native* host classes for
 #     jsConstructor / jsFunction_* / jsGet_* / jsSet_* members by name
 #     prefix when initStandardObjects() builds the standard library.
-#   - LazilyLoadedCtor loads some standard classes by class-name string
-#     (e.g. org.mozilla.javascript.NativeRegExp for RegExp).
+#   - LazilyLoadedCtor loads some standard classes by class-name string.
+#     The ones in subpackages are NOT matched by the Native* rule below
+#     (a ProGuard * does not cross a package separator), and both are on
+#     the Douyu signing path: RegExp is registered as
+#     org.mozilla.javascript.regexp.NativeRegExp, Context.getRegExpProxy()
+#     loads org.mozilla.javascript.regexp.RegExpImpl by name via
+#     Kit.classOrNull(...), and the homeH5Enc script uses regex literals;
+#     ArrayBuffer / the typed arrays are registered as
+#     org.mozilla.javascript.typedarrays.Native*, and cryptojs.min.js
+#     probes typeof ArrayBuffer / Uint8Array at load time. Without these
+#     two package keeps R8 renames the classes, the by-name lookups miss,
+#     and Douyu signing throws before getH5Play is ever called (this is
+#     what broke Douyu playback in the first minified build, 1.1.9).
 #   - VMBridge loads org.mozilla.javascript.VMBridge_jdk* by name.
 #   - The E4X XML implementation org.mozilla.javascript.xmlimpl.XMLLibImpl
 #     is loaded by name if a script touches XML.
-# Keeping Native* + the defineClass machinery preserves exactly those
-# names. The rest of Rhino (parser, interpreter, AST, regexp engine) is
-# reached by direct references and may be shrunk/renamed; the bytecode
+# Keeping Native* + the two subpackages + the defineClass machinery
+# preserves exactly those names. The rest of Rhino (parser, interpreter,
+# AST) is reached by direct references and may be shrunk/renamed; the bytecode
 # optimizer (org.mozilla.javascript.optimizer.Codegen, loaded by name only
 # when optimizationLevel >= 0) and the tools/shell/debugger packages are
 # never used here and are left for R8 to remove.
 # ---------------------------------------------------------------------------
 -keep class org.mozilla.javascript.Native* { *; }
+-keep class org.mozilla.javascript.regexp.** { *; }
+-keep class org.mozilla.javascript.typedarrays.** { *; }
 -keep class org.mozilla.javascript.VMBridge* { *; }
 -keep class org.mozilla.javascript.ScriptableObject { *; }
 -keep class org.mozilla.javascript.IdScriptableObject { *; }

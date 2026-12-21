@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 扫码导入的系统相机照片,只放 cache 的 lan-sync-scan 子目录 -->
+    <cache-path
+        name="lan_sync_scan"
+        path="lan-sync-scan/" />
+</paths>

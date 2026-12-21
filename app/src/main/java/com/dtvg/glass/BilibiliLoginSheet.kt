@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -11,7 +12,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -54,17 +55,6 @@ import kotlinx.coroutines.delay
 private const val BILIBILI_LOGIN_URL = "https://passport.bilibili.com/login"
 private const val BILIBILI_COOKIE_PROBE_URL = "https://www.bilibili.com"
 private const val BILIBILI_COOKIE_PROBE_URL_2 = "https://passport.bilibili.com"
-
-// Fixed content heights per login method (same arithmetic in both styles,
-// each style animates between them with its own motion spec):
-// web = 20 status + 12 + 380 WebView + 12 + 48 actions = 472dp.
-// The action row is 48dp, not the buttons' 40dp minimum: a text button
-// with its inside margin measures taller than 40dp and was clipped.
-// QR  = 220 code + 12 + 40 status/error/retry = 272dp. Status, error
-// and retry share that one row, so generating, failing or expiring never
-// pushes the sheet height around and no empty reserved row sits below.
-private const val LOGIN_WEB_HEIGHT_DP = 472f
-private const val LOGIN_QR_HEIGHT_DP = 272f
 
 private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
   val raw = cookieHeader?.lowercase().orEmpty()
@@ -140,27 +130,32 @@ private fun MiuixBilibiliLoginSheet(
         surfaceAlpha = if (backdrop != null) 1f else 0f,
         modifier = Modifier.fillMaxWidth(),
       )
-      // Keep both visited bodies composed, each at its own fixed content
-      // height: web is tall, QR is short, neither is stretched to the
-      // other's height. The pane height animates with GlassMotion instead
-      // of jumping in one frame, and returning to a method neither reloads
-      // the WebView nor regenerates the QR code -- together those were the
-      // visible flash on every switch.
-      val paneHeightDp by animateFloatAsState(
-        targetValue = if (tab == 0) LOGIN_WEB_HEIGHT_DP else LOGIN_QR_HEIGHT_DP,
-        animationSpec = top.yukonga.miuix.kmp.glass.GlassMotion.default(),
-        label = "miuixLoginPaneHeight",
-      )
-      Box(
-        modifier = Modifier.fillMaxWidth().height(paneHeightDp.dp).clipToBounds(),
-      ) {
-        MiuixLoginPane(visible = tab == 0, heightDp = LOGIN_WEB_HEIGHT_DP) {
-          MiuixWebLoginBody(onDismissRequest, onCookieCaptured)
-        }
-        if (qrVisited) {
-          MiuixLoginPane(visible = tab == 1, heightDp = LOGIN_QR_HEIGHT_DP) {
-            MiuixQrLoginBody(state, onLoggedIn)
+      // Adaptive height: the pane area is exactly as tall as the visible
+      // body's own content (web taller, QR shorter), and animateContentSize
+      // with GlassMotion moves the sheet smoothly between the two instead
+      // of jumping in one frame. Both visited bodies stay composed (the
+      // hidden one is measured but does not size the area), so returning
+      // to a method neither reloads the WebView nor regenerates the QR
+      // code -- together those were the visible flash on every switch.
+      Layout(
+        content = {
+          MiuixLoginPane(visible = tab == 0) {
+            MiuixWebLoginBody(onDismissRequest, onCookieCaptured)
           }
+          if (qrVisited) {
+            MiuixLoginPane(visible = tab == 1) {
+              MiuixQrLoginBody(state, onLoggedIn)
+            }
+          }
+        },
+        modifier = Modifier.fillMaxWidth()
+          .animateContentSize(top.yukonga.miuix.kmp.glass.GlassMotion.default())
+          .clipToBounds(),
+      ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+        val visible = placeables[tab.coerceAtMost(placeables.lastIndex)]
+        layout(visible.width, visible.height) {
+          placeables.forEach { it.placeRelative(0, 0) }
         }
       }
     }
@@ -220,26 +215,32 @@ private fun MaterialBilibiliLoginSheet(
           )
         }
       }
-      // Same fixed heights per method as the content arithmetic above,
-      // animated with the Material expressive spatial spec. Visited bodies
-      // stay composed (no crossfade -- the visible body swaps at once) so
-      // the height animation never reveals a blank, reloaded WebView or a
-      // regenerated QR code underneath.
-      val paneHeightDp by animateFloatAsState(
-        targetValue = if (tab == 0) LOGIN_WEB_HEIGHT_DP else LOGIN_QR_HEIGHT_DP,
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
-        label = "materialLoginPaneHeight",
-      )
-      Box(
-        modifier = Modifier.fillMaxWidth().height(paneHeightDp.dp).clipToBounds(),
-      ) {
-        MaterialLoginPane(visible = tab == 0, heightDp = LOGIN_WEB_HEIGHT_DP) {
-          MaterialWebLoginBody(onDismissRequest, onCookieCaptured)
-        }
-        if (qrVisited) {
-          MaterialLoginPane(visible = tab == 1, heightDp = LOGIN_QR_HEIGHT_DP) {
-            MaterialQrLoginBody(state, onLoggedIn)
+      // Adaptive height: the pane area is exactly as tall as the visible
+      // body's own content (web taller, QR shorter), and animateContentSize
+      // with the Material expressive spatial spec moves the sheet smoothly
+      // between the two. Visited bodies stay composed (no crossfade -- the
+      // visible body swaps at once; the hidden one is measured but does
+      // not size the area) so the height animation never reveals a blank,
+      // reloaded WebView or a regenerated QR code.
+      Layout(
+        content = {
+          MaterialLoginPane(visible = tab == 0) {
+            MaterialWebLoginBody(onDismissRequest, onCookieCaptured)
           }
+          if (qrVisited) {
+            MaterialLoginPane(visible = tab == 1) {
+              MaterialQrLoginBody(state, onLoggedIn)
+            }
+          }
+        },
+        modifier = Modifier.fillMaxWidth()
+          .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
+          .clipToBounds(),
+      ) { measurables, constraints ->
+        val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
+        val visible = placeables[tab.coerceAtMost(placeables.lastIndex)]
+        layout(visible.width, visible.height) {
+          placeables.forEach { it.placeRelative(0, 0) }
         }
       }
     }
@@ -370,7 +371,7 @@ private fun qrBitmap(url: String) = remember(url) {
  * touches instead of letting them reach the invisible body underneath.
  */
 @Composable
-private fun MiuixLoginPane(visible: Boolean, heightDp: Float, content: @Composable () -> Unit) {
+private fun MiuixLoginPane(visible: Boolean, content: @Composable () -> Unit) {
   val alpha by animateFloatAsState(
     targetValue = if (visible) 1f else 0f,
     animationSpec = if (visible) {
@@ -381,7 +382,7 @@ private fun MiuixLoginPane(visible: Boolean, heightDp: Float, content: @Composab
     label = "miuixLoginPaneAlpha",
   )
   Box(
-    modifier = Modifier.fillMaxWidth().height(heightDp.dp)
+    modifier = Modifier.fillMaxWidth()
       .zIndex(if (visible) 1f else 0f)
       .graphicsLayer { this.alpha = alpha }
       .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
@@ -408,7 +409,7 @@ private fun MiuixWebLoginBody(
 ) {
   val holder = rememberWebLogin(onDismissRequest, onCookieCaptured)
   Column(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxWidth(),
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
@@ -420,7 +421,7 @@ private fun MiuixWebLoginBody(
     }
     AndroidView(
       factory = { holder.webView },
-      // Fixed 380dp viewport inside the 472dp web pane.
+      // 380dp WebView viewport; the sheet height adapts to the content.
       modifier = Modifier.fillMaxWidth().height(380.dp),
     )
     Row(
@@ -439,7 +440,7 @@ private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
   val holder = rememberQrLogin(state, onLoggedIn)
   val showRetry = holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")
   Column(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxWidth(),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
@@ -454,7 +455,7 @@ private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
     }
     // Status, error and retry share one 40dp row: the pane stays tight
     // under the code in the normal waiting state, and a failure appearing
-    // in the same row never grows the fixed 272dp QR pane.
+    // in the same row never grows the adaptive QR pane.
     Row(
       modifier = Modifier.fillMaxWidth().height(40.dp),
       horizontalArrangement = Arrangement.Center,
@@ -479,15 +480,15 @@ private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
 }
 
 /**
- * One retained Material login body at its fixed method height. Unlike the
- * Miuix pane there is no fade: the visible body swaps immediately while the
- * pane height animates, and the hidden body is removed from semantics and
- * swallows touches.
+ * One retained Material login body at its own content height. Unlike
+ * the Miuix pane there is no fade: the visible body swaps immediately
+ * while the pane height animates, and the hidden body is removed from
+ * semantics and swallows touches.
  */
 @Composable
-private fun MaterialLoginPane(visible: Boolean, heightDp: Float, content: @Composable () -> Unit) {
+private fun MaterialLoginPane(visible: Boolean, content: @Composable () -> Unit) {
   Box(
-    modifier = Modifier.fillMaxWidth().height(heightDp.dp)
+    modifier = Modifier.fillMaxWidth()
       .zIndex(if (visible) 1f else 0f)
       .graphicsLayer { alpha = if (visible) 1f else 0f }
       .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
@@ -546,12 +547,12 @@ private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
   val holder = rememberQrLogin(state, onLoggedIn)
   val showRetry = holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")
   Column(
-    modifier = Modifier.fillMaxSize(),
+    modifier = Modifier.fillMaxWidth(),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    // Reserve the QR area while the code is being generated so the fixed
-    // 272dp pane does not collapse and jump when the image arrives.
+    // Reserve the QR area while the code is being generated so the
+    // status text does not jump when the image arrives.
     Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
       holder.qrUrl?.let { url ->
         qrBitmap(url)?.let { bmp ->
@@ -559,8 +560,8 @@ private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
         }
       }
     }
-    // Status, error and retry share one 40dp row, same tight fixed-height
-    // reason as the Miuix body: no empty reserved row under the status.
+    // Status, error and retry share one 40dp row: no empty reserved
+    // row under the status, and a failure never grows the adaptive pane.
     Row(
       modifier = Modifier.fillMaxWidth().height(40.dp),
       horizontalArrangement = Arrangement.Center,
