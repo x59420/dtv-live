@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class, top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi::class)
 package com.dtvg.glass
 
 import android.app.Activity
@@ -12,7 +12,6 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
-import top.yukonga.miuix.kmp.anim.folmeSpring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
@@ -47,6 +46,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -133,6 +133,7 @@ import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SearchClearButton
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.basic.verticalScrollBar
 import top.yukonga.miuix.kmp.blur.LayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop
 import com.kyant.backdrop.backdrops.layerBackdrop as kyantLayerBackdrop
@@ -478,17 +479,24 @@ private fun MiuixAppContent(state: AppState) {
     val platformAnchor = rememberGlassPopupAnchor()
     // Liquid all-platforms morph (hand-written Kyant panel, see
     // LiquidPlatformMorphPanel): the button's window bounds anchor the
-    // morph, and the progress Animatable is hoisted here so the button
-    // can hide exactly while the morph surface replaces it. The default
-    // Miuix dock keeps using GlassTransformPopup + platformAnchor.
+    // morph, and the bounds/centre Animatable pair (the two upstream
+    // GlassTransformPopup springs) is hoisted here so the button can
+    // hide exactly while the morph surface replaces it, until both
+    // springs have settled back onto it. The default Miuix dock keeps
+    // using GlassTransformPopup + platformAnchor.
     var liquidButtonBounds by remember { mutableStateOf<Rect?>(null) }
-    val liquidMorphProgress = remember { Animatable(0f) }
+    val liquidMorphBounds = remember { Animatable(0f) }
+    val liquidMorphCenter = remember { Animatable(0f) }
     // Home pinned-row add button morphs into the picker popup the same
     // way (GlassTransformPopup, always composed with show=false while
     // closed, last child of the full-page Box). Pending pins reset on
     // every open/close toggle: checks are staged until 完成 saves them,
     // closing directly discards them.
     val pickerAnchor = rememberGlassPopupAnchor()
+    // Platform category button morphs into the category popup the same
+    // way (GlassTransformPopup, always composed with show=false while
+    // closed, last child of the full-page Box).
+    val cateAnchor = rememberGlassPopupAnchor()
     var pendingPins by remember(state.showPicker) { mutableStateOf(state.pinned.toList()) }
     // The platform back-to-top button is rendered by the shell OUTSIDE the
     // page layerBackdrop capture (see Shell): LayerBackdrop deliberately
@@ -844,7 +852,9 @@ private fun MiuixAppContent(state: AppState) {
                                 kyantBackdrop = kyantBackdrop,
                                 onLiquidButtonBounds = { liquidButtonBounds = it },
                                 liquidButtonHidden = {
-                                    showPlatformPopup || liquidMorphProgress.value > 0f
+                                    showPlatformPopup ||
+                                        liquidMorphBounds.value != 0f ||
+                                        liquidMorphCenter.value != 0f
                                 },
                             )
                         }
@@ -901,7 +911,7 @@ private fun MiuixAppContent(state: AppState) {
                                 ) { page ->
                                     when (tabScreens[page]) {
                                         Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior, pickerAnchor)
-                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, platformBackToTop, onOpen = { state.openPlayer(it) })
+                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, platformBackToTop, cateAnchor, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
                                         else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) })
                                     }
@@ -912,42 +922,14 @@ private fun MiuixAppContent(state: AppState) {
                         if (state.miniStreamer != null && state.allowPip) {
                             MiuixPlayerStyle { MiniPlayerWindow(state, onOpen = { state.openPlayer(state.miniStreamer!!) }) }
                         }
-                        if (state.showCateSheet) {
-                            val platform = state.platform
-                            val groups = state.remoteCategories.ifEmpty { DemoData.tree[platform].orEmpty() }
-                            val sel = state.catSel[platform] ?: CatSel()
-                            val group = groups.getOrElse(sel.group) { groups.firstOrNull() }
-                            if (group != null) {
-                                GlassBottomSheet(
-                                    show = true,
-                                    onDismissRequest = { state.showCateSheet = false },
-                                    backdrop = backdrop,
-                                    title = "${group.name} · 全部分类",
-                                ) {
-                                    Column(
-                                        Modifier.fillMaxWidth()
-                                            .verticalScroll(rememberScrollState())
-                                            .padding(horizontal = 12.dp),
-                                    ) {
-                                        group.cates.forEachIndexed { idx, c ->
-                                            val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
-                                            BasicComponent(
-                                                title = c.name,
-                                                endActions = { AnimatedCheck(on) },
-                                                onClick = {
-                                                    state.catSel = state.catSel + (platform to CatSel(
-                                                        groups.indexOfFirst { it.id == group.id }.coerceAtLeast(0), idx, null
-                                                    ))
-                                                    state.showCateSheet = false
-                                                },
-                                            )
-                                        }
-                                        Spacer(Modifier.height(16.dp))
-                                    }
-                                }
-                            }
-                        }
                         if (showPlatforms) MiuixPlatformsSheet(state, backdrop) { showPlatforms = false }
+                    if (state.showSyncSheet) {
+                        LanSyncSheet(
+                            state = state,
+                            backdrop = backdrop,
+                            onDismissRequest = { state.showSyncSheet = false },
+                        )
+                    }
                     if (state.showBiliLoginSheet) {
                         BilibiliWebLoginSheet(
                             state = state,
@@ -1001,7 +983,8 @@ private fun MiuixAppContent(state: AppState) {
                         // (which can only sample the Miuix LayerBackdrop).
                         LiquidPlatformMorphPanel(
                             show = showPlatformPopup,
-                            progress = liquidMorphProgress,
+                            boundsProgress = liquidMorphBounds,
+                            centerProgress = liquidMorphCenter,
                             buttonBounds = liquidButtonBounds,
                             backdrop = kyantBackdrop,
                             current = state.platform,
@@ -1042,15 +1025,25 @@ private fun MiuixAppContent(state: AppState) {
                     // Pinned-picker morph popup, anchored to the home
                     // add button. Default GlassPopupSizing (official
                     // spec): width 200-288dp, height follows content up
-                    // to 416dp then the content scrolls inside, 12dp
-                    // safe margin, 24dp panel corner. Always composed
-                    // with show=false while closed so the opening morph
-                    // plays and the close shrink-back runs; while closed
-                    // it draws nothing and takes no touches. Placed
-                    // after the Scaffold, so it grows over the top bar
-                    // and dock instead of being covered by them, and
-                    // placement clamps it inside the window safe area
-                    // against the add button's bounds.
+                    // to 416dp, 12dp safe margin, 24dp panel corner.
+                    // Always composed with show=false while closed so
+                    // the opening morph plays and the close shrink-back
+                    // runs; while closed it draws nothing and takes no
+                    // touches. Placed after the Scaffold, so it grows
+                    // over the top bar and dock instead of being covered
+                    // by them, and placement clamps it inside the window
+                    // safe area against the add button's bounds.
+                    // Scrollbar deviation (user decision): the popup's
+                    // built-in scroll hardcodes a resident scrollbar
+                    // (isFadeEnabled=false, no parameter), so the list
+                    // scrolls in its own capped column below a fixed
+                    // title row instead. Total content then never
+                    // exceeds the 416dp panel (400dp cap + 8dp vertical
+                    // content padding each side), the built-in scroll
+                    // never engages and its resident bar never draws,
+                    // and the list's own verticalScrollBar keeps the
+                    // default fade: shown while scrolling, gone about
+                    // a second after stopping.
                     GlassTransformPopup(
                         show = state.showPicker,
                         onDismissRequest = { state.showPicker = false },
@@ -1065,40 +1058,164 @@ private fun MiuixAppContent(state: AppState) {
                             )
                         },
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(
-                                "选择置顶主播",
-                                style = MiuixTheme.textStyles.headline1,
-                                color = miuixColors().onBackground,
-                                modifier = Modifier.weight(1f),
-                            )
-                            TextButton(text = "完成", onClick = {
-                                state.setPinnedOrder(pendingPins)
-                                state.showPicker = false
-                            })
+                        // 400dp cap + the popup's 8dp vertical content
+                        // padding top and bottom = the 416dp panel max,
+                        // so the popup's own scroll (and its resident
+                        // scrollbar) never engages; see above. The
+                        // title row stays fixed and only the list below
+                        // it scrolls, in a shorter window the weighted
+                        // list shrinks to whatever height is left.
+                        Column(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    "选择置顶主播",
+                                    style = MiuixTheme.textStyles.body1,
+                                    color = miuixColors().onBackground,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(text = "完成", onClick = {
+                                    state.setPinnedOrder(pendingPins)
+                                    state.showPicker = false
+                                })
+                            }
+                            // Back to the top on open; resetting on
+                            // close instead would snap the list while
+                            // the shrink-back morph is still playing.
+                            val pickerScrollState = remember { ScrollState(0) }
+                            LaunchedEffect(state.showPicker) {
+                                if (state.showPicker) pickerScrollState.scrollTo(0)
+                            }
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .weight(1f, fill = false)
+                                    .verticalScrollBar(pickerScrollState)
+                                    .verticalScroll(pickerScrollState),
+                            ) {
+                                val followed = state.rooms.filter { it.key in state.followed }
+                                if (followed.isEmpty()) {
+                                    Text("还没有关注的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+                                }
+                                followed.forEach { streamer ->
+                                    val on = streamer.key in pendingPins
+                                    // Official popup row, all defaults:
+                                    // 44dp min height, 20/10dp padding,
+                                    // body1 title, body2 summary, built-in
+                                    // 16dp tick and press inset. Its only
+                                    // leading slot is an ImageVector icon,
+                                    // which cannot hold the avatar image,
+                                    // so the 40dp avatar overlays the row's
+                                    // leading edge and the row is inset by
+                                    // avatar + icon gap (40 + 8dp) to keep
+                                    // the text clear of it. Clicking only
+                                    // toggles the staged selection: the
+                                    // item has no auto-dismiss, 完成 saves
+                                    // and closes, outside tap / back
+                                    // closes without saving.
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        GlassPopupItem(
+                                            text = streamer.name,
+                                            summary = "${streamer.platform.title} · ${if (streamer.isLive) "直播中" else "未开播"}",
+                                            selected = on,
+                                            onClick = { pendingPins = if (on) pendingPins - streamer.key else pendingPins + streamer.key },
+                                            modifier = Modifier.padding(start = 48.dp),
+                                        )
+                                        // Real avatar (gradient only as its
+                                        // fallback), same RemoteImage the
+                                        // cards use.
+                                        RemoteImage(
+                                            streamer.avatar,
+                                            streamer.key,
+                                            streamer.name,
+                                            Modifier
+                                                .align(Alignment.CenterStart)
+                                                .padding(start = 20.dp)
+                                                .size(40.dp)
+                                                .clip(CircleShape),
+                                        )
+                                    }
+                                }
+                            }
                         }
-                        val followed = state.rooms.filter { it.key in state.followed }
-                        if (followed.isEmpty()) {
-                            Text("还没有关注的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
-                        }
-                        followed.forEach { streamer ->
-                            val on = streamer.key in pendingPins
-                            BasicComponent(
-                                title = streamer.name,
-                                summary = "${streamer.platform.title} · ${if (streamer.isLive) "直播中" else "未开播"}",
-                                insideMargin = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
-                                startAction = {
-                                    // Real avatar (gradient only as its
-                                    // fallback), same RemoteImage the
-                                    // cards use.
-                                    RemoteImage(streamer.avatar, streamer.key, streamer.name, Modifier.size(40.dp).clip(CircleShape))
-                                },
-                                endActions = { AnimatedCheck(on) },
-                                onClick = { pendingPins = if (on) pendingPins - streamer.key else pendingPins + streamer.key },
+                    }
+                    // Platform category morph popup, anchored to the
+                    // grid button beside the category tabs. Default
+                    // GlassPopupSizing (official spec): width
+                    // 200-288dp, height follows content up to 416dp,
+                    // 12dp safe margin, 24dp panel corner. Always
+                    // composed with show=false while closed so the
+                    // opening morph plays and the close shrink-back
+                    // runs. Content is the current group's categories
+                    // only (the group and sub levels stay as tab rows
+                    // on the page, as before); picking one closes and
+                    // switches, like the all-platforms menu. Scrollbar
+                    // deviation (user decision, same as the pinned
+                    // picker): the list scrolls in its own capped
+                    // column below a fixed title instead of the
+                    // popup's built-in scroll, so its scrollbar keeps
+                    // the default fade instead of the official
+                    // resident bar.
+                    GlassTransformPopup(
+                        show = state.showCateSheet,
+                        onDismissRequest = { state.showCateSheet = false },
+                        anchor = cateAnchor,
+                        backdrop = backdrop,
+                        anchorContent = {
+                            Icon(
+                                MiuixIcons.Symbol.GridView.toImageVector(),
+                                contentDescription = "全部类型",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(28.dp),
                             )
+                        },
+                    ) {
+                        val platform = state.platform
+                        val groups = state.remoteCategories.ifEmpty { DemoData.tree[platform].orEmpty() }
+                        val sel = state.catSel[platform] ?: CatSel()
+                        val group = groups.getOrElse(sel.group) { groups.firstOrNull() }
+                        val cateScrollState = remember { ScrollState(0) }
+                        LaunchedEffect(state.showCateSheet) {
+                            if (state.showCateSheet) cateScrollState.scrollTo(0)
+                        }
+                        if (group != null) {
+                            // 400dp cap + the popup's 8dp vertical
+                            // content padding top and bottom = the
+                            // 416dp panel max, so the popup's own
+                            // scroll (and its resident scrollbar) never
+                            // engages; the title stays fixed and only
+                            // the list below it scrolls, with the
+                            // default fading scrollbar.
+                            Column(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
+                                Text(
+                                    "${group.name} · 全部分类",
+                                    style = MiuixTheme.textStyles.body1,
+                                    color = miuixColors().onBackground,
+                                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
+                                )
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = false)
+                                        .verticalScrollBar(cateScrollState)
+                                        .verticalScroll(cateScrollState),
+                                ) {
+                                    group.cates.forEachIndexed { idx, c ->
+                                        GlassPopupItem(
+                                            text = c.name,
+                                            selected = idx == cateIdx(sel.cate, group),
+                                            onClick = {
+                                                state.catSel = state.catSel + (platform to CatSel(
+                                                    groups.indexOfFirst { it.id == group.id }.coerceAtLeast(0), idx, null
+                                                ))
+                                                state.showCateSheet = false
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -1278,96 +1395,174 @@ private fun MiuixDock(
  * The default Miuix dock still uses GlassTransformPopup; this panel is
  * Liquid-only.
  *
- * Geometry: the glass rect springs (folmeSpring 0.85/0.35, the sheet
- * settle spring) from the button's window bounds to a 200dp-wide panel
- * (GlassPopup minimum width) whose right edge aligns with the button's
- * right edge and whose bottom sits 12dp above the button, clamped to a
- * 12dp safe margin and below the status bar. Corner radius springs
- * 32dp (the button circle) -> 24dp (GlassPopup panel corner);
- * RoundedCornerShape is used because lens() only supports
- * RoundedRectangularShape/CornerBasedShape. The button glyph fades out
- * in place, the platform list fades in clipped inside the growing glass.
+ * Animation and final placement mirror GlassTransformPopup in
+ * miuix-glass 0.9.5-rc06 (GlassMotion / placeGlassPopup /
+ * GlassPopupSurface), so the Liquid morph moves and lands exactly
+ * like the Miuix dock's:
+ * - Size and centre run on separate springs: bounds damping 0.8,
+ *   response 0.4s opening / 0.28s closing; centre damping 0.8,
+ *   response 0.25s opening / 0.4s closing (the panel arrives before
+ *   it finishes growing, and leaves the other way round). Neither
+ *   fraction is clamped, so the spring overshoot past the panel and
+ *   the undershoot past the button both show, as upstream.
+ * - The button glyph and the panel rows cross-dissolve on 80ms
+ *   linear ramps staggered by 50ms (glyph first opening, rows first
+ *   closing), each blurring up to 50px as it dissolves. The rows are
+ *   laid out at the final panel size and scaled by
+ *   currentWidth / panelWidth from the panel's top-start corner; the
+ *   glyph travels with the centre spring and scales by
+ *   currentWidth / buttonWidth around its own centre.
+ * - Corner radius interpolates on the bounds fraction from the
+ *   button's half-height (32dp circle) to the 24dp panel corner;
+ *   RoundedCornerShape is used because lens() only supports
+ *   RoundedRectangularShape/CornerBasedShape.
+ * - Placement is placeGlassPopup with the default gap of 0 and
+ *   Alignment.End: the panel's end edge aligns with the button's end
+ *   edge, clamped inside the window safe area (system bars union
+ *   display cutout, intersected with this host) with the 12dp safe
+ *   margin. Vertically it opens downward from the button's top when
+ *   the panel fits below (or below is the roomier side), otherwise
+ *   upward with its bottom edge on the button's bottom edge -- the
+ *   dock case, so the expanded panel covers the button's place
+ *   instead of floating above it. Panel width is the 200dp
+ *   GlassPopup minimum (the four short platform rows never reach it
+ *   intrinsically), height follows content (8dp vertical padding +
+ *   44dp rows) capped by the 416dp maximum and the safe area minus
+ *   twice the safe margin, scrolling past that.
+ * - No scrim colour: upstream only dims for a stacked secondary
+ *   menu, so the dismiss layer here stays transparent.
  *
  * The panel lives outside the Scaffold content capture that feeds
  * [backdrop], so it never samples itself; page content scrolling under
- * it keeps updating the sampled layer. While closed (progress 0) it
- * draws nothing and intercepts no touches; while open a transparent
- * scrim covers the page and the dock, so tapping the dock closes the
- * panel instead of switching tabs and the dock stays visible.
+ * it keeps updating the sampled layer. While closed (both springs
+ * settled at 0) it draws nothing and intercepts no touches; while
+ * open a transparent scrim covers the page and the dock, so tapping
+ * the dock closes the panel instead of switching tabs and the dock
+ * stays visible.
  */
 @Composable
 private fun LiquidPlatformMorphPanel(
     show: Boolean,
-    progress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    boundsProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
+    centerProgress: Animatable<Float, androidx.compose.animation.core.AnimationVector1D>,
     buttonBounds: Rect?,
     backdrop: com.kyant.backdrop.Backdrop,
     current: Platform,
     onDismissRequest: () -> Unit,
     onSelect: (Platform) -> Unit,
 ) {
+    // Glyph / row dissolve fractions, internal: only the bounds and
+    // centre springs are hoisted, because the dock button must stay
+    // hidden until both have settled back onto it.
+    val iconMaterial = remember { Animatable(0f) }
+    val contentMaterial = remember { Animatable(0f) }
     LaunchedEffect(show) {
-        progress.animateTo(
-            if (show) 1f else 0f,
-            folmeSpring(damping = 0.85f, response = 0.35f),
-        )
+        launch { boundsProgress.animateTo(if (show) 1f else 0f, GlassMotion.transformBounds(show)) }
+        launch { centerProgress.animateTo(if (show) 1f else 0f, GlassMotion.transformCenter(show)) }
+        launch { iconMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformIconMaterial(show)) }
+        launch { contentMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformContentMaterial(show)) }
     }
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     Box(
         Modifier.fillMaxSize()
             .onGloballyPositioned { rootBounds = it.boundsInWindow() },
     ) {
-        val p = progress.value
-        if (!show && p == 0f) return@Box
+        val bounds = boundsProgress.value
+        val center = centerProgress.value
+        if (!show && bounds == 0f && center == 0f) return@Box
         val button = buttonBounds ?: return@Box
         val root = rootBounds
         val density = LocalDensity.current
+        val layoutDirection = androidx.compose.ui.platform.LocalLayoutDirection.current
+        val containerSize = androidx.compose.ui.platform.LocalWindowInfo.current.containerSize
         // Button rect in this overlay's coordinates. The overlay is the
         // full-page Box, so before its first layout the window coords are
         // already (nearly) local; the measured root corrects any offset
         // from the NavDisplay transition transform.
         val originX = root?.left ?: 0f
         val originY = root?.top ?: 0f
-        val rootWidth = root?.width ?: button.right
         val btnLeft = button.left - originX
         val btnRight = button.right - originX
         val btnTop = button.top - originY
         val btnBottom = button.bottom - originY
+        val btnWidth = btnRight - btnLeft
+        val btnHeight = btnBottom - btnTop
 
-        val safeMarginPx = with(density) { 12.dp.toPx() }
-        val gapPx = with(density) { 12.dp.toPx() }
-        val statusTopPx = WindowInsets.systemBars.getTop(density).toFloat()
-        val panelWidthDp = 200.dp
-        val panelWidthPx = with(density) { panelWidthDp.toPx() }
+        // Placement bounds, upstream GlassPopupSurface: the window safe
+        // area (system bars union display cutout) intersected with the
+        // popup host, here in overlay coordinates.
+        val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout)
+        val safeLeft = safeInsets.getLeft(density, layoutDirection).coerceIn(0, containerSize.width)
+        val safeTop = safeInsets.getTop(density).coerceIn(0, containerSize.height)
+        val safeRight = (containerSize.width - safeInsets.getRight(density, layoutDirection))
+            .coerceIn(safeLeft, containerSize.width)
+        val safeBottom = (containerSize.height - safeInsets.getBottom(density))
+            .coerceIn(safeTop, containerSize.height)
+        val placementLeft = maxOf(safeLeft.toFloat(), originX) - originX
+        val placementTop = maxOf(safeTop.toFloat(), originY) - originY
+        val placementRight = minOf(
+            safeRight.toFloat(),
+            root?.right ?: containerSize.width.toFloat(),
+        ).coerceAtLeast(placementLeft + originX) - originX
+        val placementBottom = minOf(
+            safeBottom.toFloat(),
+            root?.bottom ?: containerSize.height.toFloat(),
+        ).coerceAtLeast(placementTop + originY) - originY
+
+        val safeMarginPx = with(density) { GlassPopupDefaults.SafeMargin.toPx() }
+        // Upstream sizing: width is the content intrinsic clamped to
+        // 200-288dp and to the placement width minus twice the safe
+        // margin; the four short rows stay under the minimum, so the
+        // width is the minimum unless the window itself is narrower.
+        // Height follows content, capped by the 416dp maximum and the
+        // placement height minus twice the safe margin.
+        val panelWidthPx = minOf(
+            with(density) { GlassPopupDefaults.MinWidth.toPx() },
+            (placementRight - placementLeft - safeMarginPx * 2f).coerceAtLeast(0f),
+        )
         val desiredHeightDp = GlassPopupDefaults.ContentPaddingVertical * 2 +
             GlassPopupDefaults.ItemMinHeight * Platform.entries.size
-        val availableHeightPx = btnTop - gapPx - (statusTopPx + safeMarginPx)
         val panelHeightPx = minOf(
             with(density) { desiredHeightDp.toPx() },
-            availableHeightPx,
-        ).coerceAtLeast(with(density) { 64.dp.toPx() })
+            with(density) { GlassPopupDefaults.MaxHeight.toPx() },
+            (placementBottom - placementTop - safeMarginPx * 2f).coerceAtLeast(0f),
+        )
+        val panelWidthDp = with(density) { panelWidthPx.toDp() }
         val panelHeightDp = with(density) { panelHeightPx.toDp() }
 
-        var panelRight = minOf(btnRight, rootWidth - safeMarginPx)
-        val panelLeft = maxOf(safeMarginPx, panelRight - panelWidthPx)
-        panelRight = panelLeft + panelWidthPx
-        var panelBottom = btnTop - gapPx
-        var panelTop = panelBottom - panelHeightPx
-        if (panelTop < statusTopPx + safeMarginPx) {
-            panelTop = statusTopPx + safeMarginPx
-            panelBottom = panelTop + panelHeightPx
-        }
+        // placeGlassPopup with gap 0 and Alignment.End.
+        val alignedLeft = if (layoutDirection == LayoutDirection.Ltr) btnRight - panelWidthPx else btnLeft
+        val minLeft = placementLeft + safeMarginPx
+        val panelLeft = alignedLeft.coerceIn(
+            minLeft,
+            maxOf(minLeft, placementRight - panelWidthPx - safeMarginPx),
+        )
+        val panelRight = panelLeft + panelWidthPx
+        val minTop = minOf(placementTop + safeMarginPx, btnTop).coerceAtLeast(placementTop)
+        val below = placementBottom - safeMarginPx - btnTop
+        val above = btnBottom - minTop
+        val alignTop = panelHeightPx <= below || below >= above
+        val wantedTop = if (alignTop) btnTop else btnBottom - panelHeightPx
+        val panelTop = wantedTop.coerceIn(
+            minTop,
+            maxOf(minTop, placementBottom - panelHeightPx - safeMarginPx),
+        )
+        val panelBottom = panelTop + panelHeightPx
 
-        fun lerpF(a: Float, b: Float, t: Float) = a + (b - a) * t
-        // Slight spring overshoot past 1 is kept (morph settle); the
-        // closing undershoot below 0 is clamped so the glass never
-        // shrinks past the button it collapses into.
-        val gp = p.coerceIn(0f, 1.08f)
-        val left = lerpF(btnLeft, panelLeft, gp)
-        val right = lerpF(btnRight, panelRight, gp)
-        val bottom = lerpF(btnBottom, panelBottom, gp)
-        val heightPx = lerpF(btnBottom - btnTop, panelHeightPx, gp)
-        val top = bottom - heightPx
-        val radiusDp = lerpF(32f, 24f, p.coerceIn(0f, 1f)).dp
+        // transformFrame: size on the bounds spring, centre on the
+        // centre spring, neither fraction clamped.
+        val widthPx = btnWidth + (panelWidthPx - btnWidth) * bounds
+        val heightPx = btnHeight + (panelHeightPx - btnHeight) * bounds
+        val centerX = (btnLeft + btnRight) / 2f +
+            ((panelLeft + panelRight) / 2f - (btnLeft + btnRight) / 2f) * center
+        val centerY = (btnTop + btnBottom) / 2f +
+            ((panelTop + panelBottom) / 2f - (btnTop + btnBottom) / 2f) * center
+        val left = centerX - widthPx / 2f
+        val top = centerY - heightPx / 2f
+        val startRadiusDp = with(density) { btnHeight.toDp().value } / 2f
+        val radiusDp = (startRadiusDp +
+            (GlassPopupDefaults.CornerRadius.value - startRadiusDp) * bounds)
+            .coerceAtLeast(0f).dp
         val shape = RoundedCornerShape(radiusDp)
         // Same light/dark decision and container colour as the dock
         // capsule and the resting button (system theme). Solidity is
@@ -1375,7 +1570,7 @@ private fun LiquidPlatformMorphPanel(
         // with morph progress (Miuix popup material tint alpha vs its
         // bar's 0.6), so the expanded panel is more solid than the
         // dock glass; at progress 0 it matches the button exactly.
-        val containerAlpha = lerpF(0.4f, 0.72f, p.coerceIn(0f, 1f))
+        val containerAlpha = 0.4f + (0.72f - 0.4f) * bounds.coerceIn(0f, 1f)
         val containerColor = if (!isSystemInDarkTheme()) {
             Color(0xFFFAFAFA).copy(containerAlpha)
         } else {
@@ -1395,8 +1590,8 @@ private fun LiquidPlatformMorphPanel(
             modifier = Modifier
                 .offset { IntOffset(left.roundToInt(), top.roundToInt()) }
                 .size(
-                    with(density) { (right - left).toDp() },
-                    with(density) { heightPx.toDp() },
+                    with(density) { widthPx.coerceAtLeast(0f).toDp() },
+                    with(density) { heightPx.coerceAtLeast(0f).toDp() },
                 )
                 .drawBackdrop(
                     backdrop = backdrop,
@@ -1415,38 +1610,59 @@ private fun LiquidPlatformMorphPanel(
                     onClick = {},
                 ),
         ) {
-            // Content laid out at the final panel size, anchored to the
-            // morph rect's bottom-end and clipped by the growing glass,
-            // so rows are revealed by the morph instead of reflowing.
+            // Rows laid out at the final panel size from the panel's
+            // top-start corner, scaled by currentWidth / panelWidth
+            // and dissolved in on the content material ramp, exactly
+            // the upstream contentLayer. Content padding is vertical
+            // only upstream; the rows carry their own press inset.
             Column(
                 modifier = Modifier
-                    .align(Alignment.BottomEnd)
+                    .align(Alignment.TopStart)
                     .requiredSize(panelWidthDp, panelHeightDp)
                     .graphicsLayer {
-                        alpha = ((p - 0.35f) / 0.65f).coerceIn(0f, 1f)
+                        val fraction = contentMaterial.value
+                        val scale = if (panelWidthPx > 0f) {
+                            (widthPx / panelWidthPx).coerceAtLeast(0f)
+                        } else {
+                            1f
+                        }
+                        scaleX = scale
+                        scaleY = scale
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+                        alpha = fraction
+                        val blurPx = GlassMotion.TRANSFORM_BLUR_PX * (1f - fraction)
+                        renderEffect = if (blurPx > 0.5f) {
+                            androidx.compose.ui.graphics.BlurEffect(
+                                blurPx,
+                                blurPx,
+                                androidx.compose.ui.graphics.TileMode.Decal,
+                            )
+                        } else {
+                            null
+                        }
                     }
                     .verticalScroll(rememberScrollState())
-                    .padding(
-                        horizontal = GlassPopupDefaults.ItemPressInset,
-                        vertical = GlassPopupDefaults.ContentPaddingVertical,
-                    ),
+                    .padding(vertical = GlassPopupDefaults.ContentPaddingVertical),
             ) {
                 Platform.entries.forEach { platform ->
                     GlassPopupItem(
                         text = platform.title,
                         selected = current == platform,
                         onClick = {
-                            // Ignore taps mid-morph: the row under the
-                            // finger is still moving.
-                            if (show && p > 0.85f) onSelect(platform)
+                            // Rows accept input while open, as upstream
+                            // (interactive = show); a tap mid-morph
+                            // still lands on the row it hits.
+                            if (show) onSelect(platform)
                         },
                     )
                 }
             }
         }
-        // Button glyph fading out in place over the growing glass.
-        val iconAlpha = (1f - p * 2.2f).coerceIn(0f, 1f)
-        if (iconAlpha > 0f) {
+        // Button glyph dissolving out while travelling with the centre
+        // spring and scaling with the growing width, the upstream
+        // anchor-content copy.
+        val iconFraction = iconMaterial.value
+        if (iconFraction < 0.999f) {
             Box(
                 modifier = Modifier
                     .offset {
@@ -1456,7 +1672,25 @@ private fun LiquidPlatformMorphPanel(
                         )
                     }
                     .size(28.dp)
-                    .graphicsLayer { alpha = iconAlpha },
+                    .graphicsLayer {
+                        translationX = ((panelLeft + panelRight) / 2f - (btnLeft + btnRight) / 2f) * center
+                        translationY = ((panelTop + panelBottom) / 2f - (btnTop + btnBottom) / 2f) * center
+                        val growth = if (btnWidth > 0f) widthPx / btnWidth else 1f
+                        scaleX = growth.coerceAtLeast(0f)
+                        scaleY = growth.coerceAtLeast(0f)
+                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.5f)
+                        alpha = 1f - iconFraction
+                        val blurPx = GlassMotion.TRANSFORM_BLUR_PX * iconFraction
+                        renderEffect = if (blurPx > 0.5f) {
+                            androidx.compose.ui.graphics.BlurEffect(
+                                blurPx,
+                                blurPx,
+                                androidx.compose.ui.graphics.TileMode.Decal,
+                            )
+                        } else {
+                            null
+                        }
+                    },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -1872,7 +2106,7 @@ private fun MiuixPlatformBackToTop(
 // ---------------- Platform ----------------
 
 @Composable
-fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backToTopState: MutableState<Pair<Boolean, (() -> Unit)?>>, onOpen: (Streamer) -> Unit) {
+fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backToTopState: MutableState<Pair<Boolean, (() -> Unit)?>>, cateAnchor: GlassPopupAnchor, onOpen: (Streamer) -> Unit) {
     val platform = state.platform
     val scope = rememberCoroutineScope()
     LaunchedEffect(platform) {
@@ -2041,8 +2275,22 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                             },
                             modifier = Modifier.weight(1f),
                         )
-                        GlassIconButton(onClick = { state.showCateSheet = true }) {
-                            Icon(MiuixIcons.Symbol.GridView.toImageVector(), contentDescription = "全部类型", tint = miuixColors().onBackground, modifier = Modifier.size(28.dp))
+                        // Morph anchor, same wiring as the home add
+                        // button: whole glass circle grows into the
+                        // category popup and shrinks back on close. No
+                        // backdrop: inside the page layerBackdrop
+                        // capture sampling is skipped; the popup panel
+                        // itself samples the page backdrop.
+                        GlassIconButton(
+                            onClick = { state.showCateSheet = true },
+                            modifier = Modifier.glassPopupAnchor(cateAnchor, cornerRadius = 22.dp),
+                        ) {
+                            Icon(
+                                MiuixIcons.Symbol.GridView.toImageVector(),
+                                contentDescription = "全部类型",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(28.dp).glassPopupAnchorContent(cateAnchor),
+                            )
                         }
                     }
                 }
@@ -2505,6 +2753,11 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
             Column {
                 SmallTitle("数据")
                 Card(Modifier.fillMaxWidth()) {
+                    ArrowPreference(
+                        title = "导入 / 共享",
+                        summary = "局域网同步关注和弹幕屏蔽词",
+                        onClick = { state.showSyncSheet = true },
+                    )
                     ArrowPreference(
                         title = "清理缓存",
                         summary = "直播封面 · 头像图片",

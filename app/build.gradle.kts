@@ -18,8 +18,8 @@ android {
         // miuix-blur (same as KernelSU) requires API 33+
         minSdk = 33
         targetSdk = 36
-        versionCode = 19
-        versionName = "1.1.8"
+        versionCode = 20
+        versionName = "1.1.9"
     }
 
     buildFeatures { compose = true }
@@ -62,7 +62,16 @@ android {
     buildTypes {
         getByName("release") {
             signingConfig = signingConfigs.getByName("release")
-            isMinifyEnabled = false
+            // R8 code shrinking/obfuscation/optimization + resource shrinking.
+            // The bulk of the unminified APK is unused library code (thousands of
+            // material-icons-extended / miuix symbol icons, unused Miuix/Material3/
+            // Media3/Ktor surface) and unused library resources; only ~42 material
+            // icons and ~23 miuix symbol icons are actually referenced.
+            // Reflective/JNI entry points that R8 cannot see are kept in
+            // proguard-rules.pro (serialization companions, Media3 HLS factory,
+            // Rhino Native*/VMBridge, QuickJS JNI, HiddenApiBypass).
+            isMinifyEnabled = true
+            isShrinkResources = true
             isDebuggable = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }
@@ -79,7 +88,14 @@ dependencies {
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.compose.ui:ui:1.13.0")
     implementation("org.jetbrains.compose.material3:material3:1.13.0")
-    implementation("org.jetbrains.compose.material:material:1.13.0")
+    // Compose Material 2 (org.jetbrains.compose.material:material) removed:
+    // zero references in the codebase (no androidx.compose.material.* import
+    // outside material3/material.icons, no M2 type in any source or layout);
+    // both UI styles are Material3 / Miuix only. If a library ever needs M2
+    // transitively, Gradle still pulls it through that library's own POM.
+    // material-icons-extended stays: ~42 Icons.Filled/Outlined/AutoMirrored
+    // icons are referenced (several extended-only, e.g. AspectRatio, Swipe,
+    // ViewCarousel, Brightness*); R8 tree-shakes the unused icon classes.
     implementation("org.jetbrains.compose.material:material-icons-extended:1.7.3")
     implementation("io.github.kyant0:backdrop:2.0.2")
     implementation("io.github.kyant0:shapes:1.2.1")

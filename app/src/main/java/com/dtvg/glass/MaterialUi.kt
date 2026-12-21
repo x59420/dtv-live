@@ -698,6 +698,12 @@ private fun MaterialAppContent(state: AppState) {
                         if (state.showCateSheet) MaterialCateSheet(state)
                         if (state.showPicker) MaterialPickerSheet(state)
                         if (showPlatforms) MaterialPlatformsSheet(state) { showPlatforms = false }
+                            if (state.showSyncSheet) {
+                                LanSyncSheet(
+                                    state = state,
+                                    onDismissRequest = { state.showSyncSheet = false },
+                                )
+                            }
                             if (state.showBiliLoginSheet) {
                                 BilibiliWebLoginSheet(
                                     state = state,
@@ -2407,6 +2413,14 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
         }
         item {
             MaterialGroup(title = "数据", rows = listOf(
+                {
+                    MaterialInfoRow(
+                        title = "导入 / 共享",
+                        summary = "局域网同步关注和弹幕屏蔽词",
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        onClick = { state.showSyncSheet = true },
+                    )
+                },
                 {
                     MaterialInfoRow(
                         title = "清理缓存",

@@ -46,6 +46,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -56,12 +57,14 @@ private const val BILIBILI_COOKIE_PROBE_URL_2 = "https://passport.bilibili.com"
 
 // Fixed content heights per login method (same arithmetic in both styles,
 // each style animates between them with its own motion spec):
-// web = 20 status + 12 + 380 WebView + 12 + 40 actions = 464dp.
-// QR  = 8 + 220 code + 12 + 20 status + 12 + 40 error/retry + 8 = 320dp.
-// The QR error/retry row is reserved so generating, failing or expiring
-// never pushes the sheet height around inside one method.
-private const val LOGIN_WEB_HEIGHT_DP = 464f
-private const val LOGIN_QR_HEIGHT_DP = 320f
+// web = 20 status + 12 + 380 WebView + 12 + 48 actions = 472dp.
+// The action row is 48dp, not the buttons' 40dp minimum: a text button
+// with its inside margin measures taller than 40dp and was clipped.
+// QR  = 220 code + 12 + 40 status/error/retry = 272dp. Status, error
+// and retry share that one row, so generating, failing or expiring never
+// pushes the sheet height around and no empty reserved row sits below.
+private const val LOGIN_WEB_HEIGHT_DP = 472f
+private const val LOGIN_QR_HEIGHT_DP = 272f
 
 private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
   val raw = cookieHeader?.lowercase().orEmpty()
@@ -122,7 +125,7 @@ private fun MiuixBilibiliLoginSheet(
       modifier = Modifier.fillMaxWidth()
         .windowInsetsPadding(WindowInsets.navigationBars)
         // GlassBottomSheet insideMargin is 12dp; +12 here = 24dp sheet margin.
-        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
+        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
@@ -188,7 +191,7 @@ private fun MaterialBilibiliLoginSheet(
     Column(
       modifier = Modifier.fillMaxWidth()
         .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-        .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 12.dp),
+        .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
       Text(
@@ -417,11 +420,11 @@ private fun MiuixWebLoginBody(
     }
     AndroidView(
       factory = { holder.webView },
-      // Fixed 380dp viewport inside the 464dp web pane.
+      // Fixed 380dp viewport inside the 472dp web pane.
       modifier = Modifier.fillMaxWidth().height(380.dp),
     )
     Row(
-      modifier = Modifier.fillMaxWidth().height(40.dp),
+      modifier = Modifier.fillMaxWidth().height(48.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -434,8 +437,9 @@ private fun MiuixWebLoginBody(
 @Composable
 private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
   val holder = rememberQrLogin(state, onLoggedIn)
+  val showRetry = holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")
   Column(
-    modifier = Modifier.fillMaxSize().padding(vertical = 8.dp),
+    modifier = Modifier.fillMaxSize(),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
@@ -448,29 +452,26 @@ private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
         }
       }
     }
-    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.Center) {
-      top.yukonga.miuix.kmp.basic.Text(
-        holder.status,
-        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
-        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
-      )
-    }
-    // Reserved error/retry row: appearing only on failure must not grow
-    // the fixed 320dp QR pane.
+    // Status, error and retry share one 40dp row: the pane stays tight
+    // under the code in the normal waiting state, and a failure appearing
+    // in the same row never grows the fixed 272dp QR pane.
     Row(
       modifier = Modifier.fillMaxWidth().height(40.dp),
       horizontalArrangement = Arrangement.Center,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      holder.error?.let {
-        top.yukonga.miuix.kmp.basic.Text(
-          it,
-          style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2,
-          color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error,
-          modifier = Modifier.weight(1f),
-        )
-      }
-      if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
+      top.yukonga.miuix.kmp.basic.Text(
+        holder.error ?: holder.status,
+        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+        color = if (showRetry) {
+          top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error
+        } else {
+          top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary
+        },
+        textAlign = TextAlign.Center,
+        modifier = Modifier.weight(1f),
+      )
+      if (showRetry) {
         top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { holder.retryNonce += 1 })
       }
     }
@@ -530,7 +531,7 @@ private fun MaterialWebLoginBody(
       modifier = Modifier.fillMaxWidth().height(380.dp),
     )
     Row(
-      modifier = Modifier.fillMaxWidth().height(40.dp),
+      modifier = Modifier.fillMaxWidth().height(48.dp),
       horizontalArrangement = Arrangement.SpaceBetween,
       verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -543,13 +544,14 @@ private fun MaterialWebLoginBody(
 @Composable
 private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
   val holder = rememberQrLogin(state, onLoggedIn)
+  val showRetry = holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")
   Column(
-    modifier = Modifier.fillMaxSize().padding(vertical = 8.dp),
+    modifier = Modifier.fillMaxSize(),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
     // Reserve the QR area while the code is being generated so the fixed
-    // 320dp pane does not collapse and jump when the image arrives.
+    // 272dp pane does not collapse and jump when the image arrives.
     Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
       holder.qrUrl?.let { url ->
         qrBitmap(url)?.let { bmp ->
@@ -557,28 +559,21 @@ private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
         }
       }
     }
-    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.Center) {
-      Text(
-        holder.status,
-        style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-    // Reserved error/retry row, same fixed-height reason as the QR box.
+    // Status, error and retry share one 40dp row, same tight fixed-height
+    // reason as the Miuix body: no empty reserved row under the status.
     Row(
       modifier = Modifier.fillMaxWidth().height(40.dp),
       horizontalArrangement = Arrangement.Center,
       verticalAlignment = Alignment.CenterVertically,
     ) {
-      holder.error?.let {
-        Text(
-          it,
-          style = MaterialTheme.typography.bodySmall,
-          color = MaterialTheme.colorScheme.error,
-          modifier = Modifier.weight(1f),
-        )
-      }
-      if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
+      Text(
+        holder.error ?: holder.status,
+        style = MaterialTheme.typography.bodySmall,
+        color = if (showRetry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.weight(1f),
+      )
+      if (showRetry) {
         TextButton(onClick = { holder.retryNonce += 1 }) { Text("重试") }
       }
     }

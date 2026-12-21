@@ -185,6 +185,7 @@ class AppState(context: Context) {
     var useRealStream by mutableStateOf(true)
     var pageLimits by mutableStateOf(mapOf<String, Int>())
     var showBiliLoginSheet by mutableStateOf(false)
+    var showSyncSheet by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
@@ -595,6 +596,50 @@ class AppState(context: Context) {
     }
     fun setPinnedOrder(list: List<String>) {
         pinned.clear(); pinned.addAll(list); persist()
+    }
+
+    // ---- LAN import/share (upstream dtv_mobile sync) ----
+
+    /** Followed streamers with the best snapshot we have, for export. */
+    fun followedSnapshots(): List<Streamer> = followed.map { key ->
+        rooms.firstOrNull { it.key == key }
+            ?: Streamer(
+                platform = Platform.entries.firstOrNull { it.name == key.substringBefore(":") } ?: Platform.DOUYU,
+                roomId = key.substringAfter(":", ""),
+                name = key.substringAfter(":", ""),
+                title = "", viewer = "", isLive = false, tag = "",
+            )
+    }.filter { it.roomId.isNotBlank() }
+
+    /**
+     * Incremental import merge, same rule as upstream: only add follows and
+     * block keywords that are not already here, never remove anything.
+     * Returns (added follows, added keywords).
+     */
+    fun mergeImportedSync(streamers: List<Streamer>, keywords: List<String>): Pair<Int, Int> {
+        var addedFollows = 0
+        for (s in streamers) {
+            mergeStreamer(s)
+            if (s.key !in followed) {
+                followed.add(s.key)
+                addedFollows++
+            }
+        }
+        var addedKeywords = 0
+        for (k in keywords) {
+            val v = k.trim()
+            if (v.isNotEmpty() && v !in danmuBlockKeywords) {
+                danmuBlockKeywords.add(v)
+                addedKeywords++
+            }
+        }
+        if (addedFollows > 0 || addedKeywords > 0) {
+            persist()
+            ensureSnapshotPlaceholders()
+            prefetchStreamerImages(snapshotPriorityOrder(snapshotStreamersInDisplayOrder()))
+            appScope.launch { runCatching { refreshSnapshots(force = false) } }
+        }
+        return addedFollows to addedKeywords
     }
     fun openPlayer(s: Streamer) {
         playerReturnScreen = if (screen == Screen.PLAYER) Screen.HOME else screen

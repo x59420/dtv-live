@@ -107,6 +107,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -857,9 +858,11 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
         // Landscape streams watched in portrait: video pinned to the top at 16:9 and the
         // danmaku shown as a list underneath instead of scrolling over the video.
         val splitLayout = !logic.inPip && !state.playerFullscreen && landscapeVideo && aspect == null
-        // keep the picture clear of the status bar, the avatar/name bar and the title pill
+        // keep the picture clear of the status bar, the avatar/name bar and the title pill:
+        // the title pill's bottom edge sits 100dp below the status bar (64dp offset +
+        // 36dp pill), then the Material-standard 16dp gap before the picture
         val splitTop = androidx.compose.foundation.layout.WindowInsets.statusBars
-            .asPaddingValues().calculateTopPadding() + 100.dp
+            .asPaddingValues().calculateTopPadding() + 116.dp
         val videoModifier = when {
             splitLayout -> Modifier.fillMaxWidth().padding(top = splitTop).aspectRatio(16f / 9f).align(Alignment.TopCenter)
             aspect != null -> Modifier.fillMaxWidth().aspectRatio(aspect).align(Alignment.Center)
@@ -1270,8 +1273,63 @@ private fun MiuixPlayerSettings(
 ) {
     val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
     val newKwState = androidx.compose.foundation.text.input.rememberTextFieldState()
+    // Drawer rule: tall content opens half-screen, pulls up to expand,
+    // pulls down to close. GlassBottomSheet itself has no half state --
+    // it sizes to content up to the top safe area, so uncapped tall
+    // content opened near-fullscreen. Cap the content column at half
+    // screen on open and let an upward content drag grow the cap 1:1
+    // with the finger (consumed in onPreScroll, read in the layout
+    // phase so dragging does not recompose the whole sheet). Downward
+    // drags are never consumed here: at scroll top they transfer to
+    // the sheet's own drag-to-close, expanded or not.
+    val screenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat()
+    val halfCapDp = (screenHeightDp * 0.5f - 72f).coerceAtLeast(160f)
+    val maxCapDp = (screenHeightDp * 0.86f - 72f).coerceAtLeast(halfCapDp + 80f)
+    var capDp by remember(halfCapDp) { mutableFloatStateOf(halfCapDp) }
+    val density = androidx.compose.ui.platform.LocalDensity.current
+    val expandScope = rememberCoroutineScope()
+    val expandConnection = remember(halfCapDp, maxCapDp, density) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                val roomDp = maxCapDp - capDp
+                if (roomDp <= 0f) return Offset.Zero
+                val growDp = minOf(roomDp, -available.y / density.density)
+                capDp += growDp
+                return Offset(0f, -growDp * density.density)
+            }
+
+            override suspend fun onPreFling(available: androidx.compose.ui.unit.Velocity): androidx.compose.ui.unit.Velocity {
+                // Settle a part-grown sheet: fling up finishes expanding,
+                // fling down returns to half. A fully expanded sheet is
+                // left alone -- pulling down from there closes it via
+                // the sheet's own drag, never back to half.
+                if (capDp > halfCapDp && capDp < maxCapDp) {
+                    val target = if (available.y < 0f) maxCapDp else halfCapDp
+                    expandScope.launch {
+                        androidx.compose.animation.core.animate(
+                            initialValue = capDp,
+                            targetValue = target,
+                            animationSpec = top.yukonga.miuix.kmp.anim.folmeSpring(damping = 0.85f, response = 0.35f),
+                        ) { value, _ -> capDp = value }
+                    }
+                }
+                return androidx.compose.ui.unit.Velocity.Zero
+            }
+        }
+    }
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth()
+            .layout { measurable, constraints ->
+                val capPx = capDp.dp.roundToPx()
+                val placeable = measurable.measure(
+                    constraints.copy(maxHeight = minOf(constraints.maxHeight, capPx)),
+                )
+                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+            }
+            .imePadding()
+            .nestedScroll(expandConnection)
+            .padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         top.yukonga.miuix.kmp.basic.SmallTitle("画面比例")
