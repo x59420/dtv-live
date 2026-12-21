@@ -85,6 +85,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -1190,9 +1191,13 @@ fun MiuixListRow(
     // Recent/search rows are much smaller than home/platform cover cards, so
     // the viewer count and platform name shrink with the card (font and line
     // height together, otherwise the glyphs keep the cover-card size).
-    val smallMetaStyle = MiuixTheme.textStyles.footnote2.copy(
-        fontSize = MiuixTheme.textStyles.footnote2.fontSize * 0.75f,
-        lineHeight = MiuixTheme.textStyles.footnote2.lineHeight * 0.75f,
+    // footnote2 leaves fontSize/lineHeight Unspecified in miuix, and
+    // arithmetic on an Unspecified TextUnit throws (crash on entering
+    // Recent). Scale only the values that are actually specified.
+    val footnote2 = MiuixTheme.textStyles.footnote2
+    val smallMetaStyle = footnote2.copy(
+        fontSize = if (footnote2.fontSize.isSpecified) footnote2.fontSize * 0.75f else footnote2.fontSize,
+        lineHeight = if (footnote2.lineHeight.isSpecified) footnote2.lineHeight * 0.75f else footnote2.lineHeight,
     )
     Card(
         modifier = modifier.fillMaxWidth(),
