@@ -9,12 +9,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -31,7 +29,6 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.displayCutout
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,15 +59,14 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.MenuOpen
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Brightness1
 import androidx.compose.material.icons.filled.Brightness3
 import androidx.compose.material.icons.filled.Brightness4
@@ -81,50 +77,53 @@ import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Style
+import androidx.compose.material.icons.filled.Swipe
+import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DesignServices
 import androidx.compose.material.icons.filled.DisplaySettings
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.automirrored.rounded.MenuOpen
 import androidx.compose.material.icons.outlined.Apps as OutlinedApps
 import androidx.compose.material.icons.outlined.History as OutlinedHistory
 import androidx.compose.material.icons.outlined.Home as OutlinedHome
 import androidx.compose.material.icons.outlined.Settings as OutlinedSettings
 import androidx.compose.material.icons.outlined.SmartDisplay as OutlinedSmartDisplay
-import androidx.compose.material.icons.rounded.AspectRatio
-import androidx.compose.material.icons.rounded.Check as RoundedCheck
-import androidx.compose.material.icons.rounded.DesignServices
-import androidx.compose.material.icons.rounded.Style
-import androidx.compose.material.icons.rounded.Swipe
-import androidx.compose.material.icons.rounded.ViewCarousel
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.AssistChip
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DockedSearchBar
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
 import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ListItemShapes
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
-import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SearchBarDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SegmentedListItem
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ShortNavigationBar
 import androidx.compose.material3.ShortNavigationBarItem
@@ -142,7 +141,6 @@ import androidx.compose.material3.ToggleButtonDefaults
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.rememberSliderState
-import androidx.compose.material3.ripple
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
@@ -178,9 +176,6 @@ import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -198,10 +193,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
@@ -797,67 +790,17 @@ private fun MaterialExpressiveSwitch(
 }
 
 /**
- * Selection check with a draw-on + spring motion (pinned picker / category
- * sheet): the tick strokes itself in along its path while scaling up with a
- * slightly under-damped spring, and reverses on uncheck. Always composed so
- * both directions animate; 24dp box, primary stroke.
+ * Search field in the Material3 DockedSearchBar form: the stock component
+ * at its spec 56dp height on the default surfaceContainerHigh container,
+ * with SearchBarDefaults.InputField (leading search icon, trailing clear,
+ * IME search action). It stays collapsed (expanded = false) because the
+ * results / history / platform list already live below it in the existing
+ * search page and all-platforms sheet; the expanded search surface would
+ * duplicate that list and fight the page structure, so the collapsed
+ * DockedSearchBar is the closest spec form that keeps the external query
+ * state and the lists below unchanged.
  */
-@Composable
-private fun MaterialAnimatedCheck(checked: Boolean, modifier: Modifier = Modifier) {
-    val progress by animateFloatAsState(
-        targetValue = if (checked) 1f else 0f,
-        animationSpec = spring(dampingRatio = 0.65f, stiffness = 420f),
-        label = "animatedCheck",
-    )
-    val color = MaterialTheme.colorScheme.primary
-    Canvas(
-        modifier = modifier.size(24.dp).semantics {
-            contentDescription = if (checked) "已选中" else "未选中"
-        },
-    ) {
-        val drawn = progress.coerceIn(0f, 1f)
-        if (drawn <= 0f) return@Canvas
-        val scale = 0.7f + 0.3f * progress
-        val center = Offset(size.width / 2f, size.height / 2f)
-        val points = listOf(
-            Offset(size.width * 0.20f, size.height * 0.55f),
-            Offset(size.width * 0.42f, size.height * 0.76f),
-            Offset(size.width * 0.82f, size.height * 0.28f),
-        ).map { center + (it - center) * scale }
-        val seg1 = (points[1] - points[0]).getDistance()
-        val seg2 = (points[2] - points[1]).getDistance()
-        var remaining = (seg1 + seg2) * drawn
-        val path = Path().apply { moveTo(points[0].x, points[0].y) }
-        for (i in 1 until points.size) {
-            val seg = (points[i] - points[i - 1]).getDistance()
-            if (remaining >= seg) {
-                path.lineTo(points[i].x, points[i].y)
-                remaining -= seg
-            } else {
-                val f = if (seg == 0f) 0f else remaining / seg
-                val end = points[i - 1] + (points[i] - points[i - 1]) * f
-                path.lineTo(end.x, end.y)
-                remaining = 0f
-                break
-            }
-        }
-        drawPath(
-            path = path,
-            color = color,
-            alpha = drawn,
-            style = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
-        )
-    }
-}
-
-/**
- * Search field in KernelSU SearchBar form (pill shape, surfaceContainerHighest
- * container, leading search icon, trailing clear, IME search action) on an
- * OutlinedTextField with transparent borders, so the existing external query
- * state, results list and history below it keep working unchanged instead of
- * moving into a contained full-screen SearchBar. Used by the search page and
- * the all-platforms sheet alike.
- */
+@Suppress("DEPRECATION")
 @Composable
 private fun MaterialSearchField(
     value: String,
@@ -867,36 +810,32 @@ private fun MaterialSearchField(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    val colors = MaterialTheme.colorScheme
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        modifier = modifier,
-        placeholder = { Text(placeholder) },
-        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-        trailingIcon = {
-            if (value.isNotEmpty()) {
-                IconButton(onClick = { onValueChange("") }) {
-                    Icon(Icons.Filled.Close, contentDescription = "清空")
-                }
-            }
+    DockedSearchBar(
+        inputField = {
+            SearchBarDefaults.InputField(
+                query = value,
+                onQueryChange = onValueChange,
+                onSearch = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                },
+                expanded = false,
+                onExpandedChange = {},
+                placeholder = { Text(placeholder) },
+                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+                trailingIcon = {
+                    if (value.isNotEmpty()) {
+                        IconButton(onClick = { onValueChange("") }) {
+                            Icon(Icons.Filled.Close, contentDescription = "清空")
+                        }
+                    }
+                },
+            )
         },
-        singleLine = true,
-        shape = CircleShape,
-        colors = OutlinedTextFieldDefaults.colors(
-            focusedContainerColor = colors.surfaceContainerHighest,
-            unfocusedContainerColor = colors.surfaceContainerHighest,
-            focusedBorderColor = Color.Transparent,
-            unfocusedBorderColor = Color.Transparent,
-            focusedPlaceholderColor = colors.onSurfaceVariant,
-            unfocusedPlaceholderColor = colors.onSurfaceVariant,
-        ),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = {
-            focusManager.clearFocus()
-            keyboardController?.hide()
-        }),
-    )
+        expanded = false,
+        onExpandedChange = {},
+        modifier = modifier,
+    ) {}
 }
 
 @Composable
@@ -934,7 +873,7 @@ private fun MaterialTopBar(
                         contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                     ),
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回")
                 }
             }
         },
@@ -1048,12 +987,10 @@ private fun MaterialPlatformsSheet(state: AppState, onDismiss: () -> Unit) {
         // = false, no fillMaxHeight forcing full height). imePadding keeps
         // its bottom on the keyboard instead of hiding behind it.
         sheetState = platformsSheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
             Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.86f).dp).imePadding().navigationBarsPadding()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Text("全部平台", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
@@ -1137,11 +1074,9 @@ private fun MaterialCateSheet(state: AppState) {
     ModalBottomSheet(
         onDismissRequest = { state.showCateSheet = false },
         sheetState = cateSheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.nestedScroll(cateExpandConnection),
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp)) {
             Text("${group.name} · 全部分类", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1158,7 +1093,7 @@ private fun MaterialCateSheet(state: AppState) {
                         shapes = materialSegmentedShapes(idx, group.cates.size),
                         colors = materialSegmentedColors(),
                         verticalAlignment = Alignment.CenterVertically,
-                        trailingContent = { MaterialAnimatedCheck(checked = on) },
+                        trailingContent = { RadioButton(selected = on, onClick = null) },
                         content = { Text(c.name) },
                     )
                 }
@@ -1192,11 +1127,9 @@ private fun MaterialPickerSheet(state: AppState) {
     ModalBottomSheet(
         onDismissRequest = { state.showPicker = false },
         sheetState = pickerSheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.nestedScroll(pickerExpandConnection),
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("选择置顶主播", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
@@ -1233,7 +1166,7 @@ private fun MaterialPickerSheet(state: AppState) {
                             // (with initial) only as its fallback.
                             RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
                         },
-                        trailingContent = { MaterialAnimatedCheck(checked = on) },
+                        trailingContent = { Checkbox(checked = on, onCheckedChange = null) },
                         content = { Text(s.name) },
                     )
                 }
@@ -1323,11 +1256,10 @@ fun MaterialListRow(
                 ) {
                     if (s.isLive) Badge()
                     if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
-                        // Viewer count scaled down with the small thumbnail
-                        // card (labelSmall, tight 6dp inset). White on the
-                        // cover photo itself: no theme colour stays legible
-                        // over arbitrary imagery.
-                        Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f), maxLines = 1)
+                        // Viewer count at the labelSmall type step as-is.
+                        // White on the cover photo itself: no theme colour
+                        // stays legible over arbitrary imagery.
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
                     }
                 }
             }
@@ -1415,73 +1347,88 @@ private fun MaterialSwipeToDeleteRow(
 }
 
 /**
- * KernelSU ExpressiveTabRow form for every category row (home / recent /
- * search platform filters, platform groups, categories and sub-categories):
- * PrimaryScrollableTabRow on surfaceContainer so long labels stay complete
- * and the row scrolls, each tab a selectable box with an inset CircleShape
- * ripple (vertical 8dp), titleSmall text padded 16x8dp, selected in the
- * content colour and unselected onSurfaceVariant. edgePadding is zero because
- * the page already carries the 16dp margin; no divider, these rows sit inside
- * page content rather than under a top bar.
+ * Platform filter row in the Material3 FilterChip form: a horizontally
+ * scrollable row of filter chips (8dp apart), the selected chip carrying
+ * the spec leading check and primary selected label/icon colours. Used
+ * where the row filters a list by platform (home / recent / search).
  */
 @Composable
-private fun MaterialExpressiveTabRow(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+private fun MaterialFilterChipRow(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
     if (tabs.isEmpty()) return
     val safeIndex = selected.coerceIn(0, tabs.lastIndex)
-    PrimaryScrollableTabRow(
-        selectedTabIndex = safeIndex,
+    LazyRow(
         modifier = modifier,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-        edgePadding = 0.dp,
-        divider = {},
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        tabs.forEachIndexed { index, label ->
+        itemsIndexed(tabs) { index, label ->
             val isSelected = safeIndex == index
-            val interactionSource = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .selectable(
-                        selected = isSelected,
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = { onSelect(index) },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(vertical = 8.dp)
-                        .clip(CircleShape)
-                        .indication(interactionSource, ripple()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = if (isSelected) LocalContentColor.current
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelect(index) },
+                label = { Text(label, maxLines = 1, softWrap = false) },
+                leadingIcon = if (isSelected) {
+                    {
+                        Icon(
+                            Icons.Filled.Check,
+                            contentDescription = null,
+                            modifier = Modifier.size(FilterChipDefaults.IconSize),
+                        )
+                    }
+                } else {
+                    null
+                },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedLabelColor = MaterialTheme.colorScheme.primary,
+                    selectedLeadingIconColor = MaterialTheme.colorScheme.primary,
+                ),
+            )
         }
     }
 }
 
-/** KernelSU SegmentedColumn section title: titleSmallEmphasized primary,
- *  start 16dp / bottom 8dp, used for every section heading in the app. */
+/**
+ * Single-choice row in the Material3 SegmentedButton form
+ * (SingleChoiceSegmentedButtonRow, equal-width buttons, primary active
+ * content colour) for the platform category groups / categories /
+ * sub-categories. Segmented buttons are the spec component for two to
+ * five options; longer category lists keep the scrollable FilterChip row
+ * above (single-select) instead of crushing every label into one row.
+ */
+@Composable
+private fun MaterialSingleChoiceRow(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    if (tabs.isEmpty()) return
+    if (tabs.size !in 2..5) {
+        MaterialFilterChipRow(tabs, selected, onSelect, modifier)
+        return
+    }
+    val safeIndex = selected.coerceIn(0, tabs.lastIndex)
+    SingleChoiceSegmentedButtonRow(modifier = modifier.fillMaxWidth()) {
+        tabs.forEachIndexed { index, label ->
+            SegmentedButton(
+                selected = safeIndex == index,
+                onClick = { onSelect(index) },
+                shape = SegmentedButtonDefaults.itemShape(index = index, count = tabs.size),
+                modifier = Modifier.weight(1f),
+                colors = SegmentedButtonDefaults.colors(
+                    activeContentColor = MaterialTheme.colorScheme.primary,
+                ),
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
+        }
+    }
+}
+
+/** Section title: titleSmallEmphasized primary, bottom 8dp, used for
+ *  every section heading in the app. No start indent of its own: every
+ *  page already carries the 16dp page margin, so the title aligns with
+ *  the cards below it instead of sitting a second 16dp in. */
 @Composable
 private fun MaterialSectionTitle(text: String) {
     Text(
         text,
         style = MaterialTheme.typography.titleSmallEmphasized,
         color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(start = 16.dp, bottom = 8.dp),
+        modifier = Modifier.padding(bottom = 8.dp),
     )
 }
 
@@ -1540,7 +1487,7 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: T
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(span = { GridItemSpan(2) }) {
-                MaterialExpressiveTabRow(
+                MaterialFilterChipRow(
                     tabs = listOf("全部") + Platform.entries.map { it.title },
                     selected = state.homeFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
                     onSelect = { idx -> state.homeFilter = if (idx == 0) null else Platform.entries[idx - 1] },
@@ -1576,11 +1523,15 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: T
 private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen: (Streamer) -> Unit) {
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var dragX by remember { mutableFloatStateOf(0f) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+    // Spec sizes: 56dp avatar / add button (expressive medium), 12dp apart,
+    // so one drag slot is 68dp; convert through density instead of treating
+    // a dp figure as px.
+    val slotPx = with(LocalDensity.current) { 68.dp.toPx() }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         itemsIndexed(pinnedRooms, key = { _, it -> it.key }) { itemIndex, st ->
             val dragging = draggingKey == st.key
             val dragIdx = state.pinned.indexOf(draggingKey)
-            val slot = if (draggingKey != null) (dragX / 74f).toInt() else 0
+            val slot = if (draggingKey != null) (dragX / slotPx).toInt() else 0
             val targetIdx = if (dragIdx >= 0) (dragIdx + slot).coerceIn(0, (pinnedRooms.size - 1).coerceAtLeast(0)) else -1
             val neighborShift = if (!dragging && dragIdx in 0 until pinnedRooms.size) {
                 when {
@@ -1589,16 +1540,20 @@ private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOp
                     else -> 0f
                 }
             } else 0f
-            val shiftPx by androidx.compose.animation.core.animateFloatAsState(neighborShift * 74f, label = "pinShift")
+            val shiftPx by animateFloatAsState(
+                targetValue = neighborShift * slotPx,
+                animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                label = "pinShift",
+            )
             Column(
-                modifier = Modifier.width(60.dp)
+                modifier = Modifier.width(56.dp)
                     .offset { IntOffset(if (dragging) dragX.toInt() else shiftPx.toInt(), 0) }
                     .pointerInput(st.key) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = { draggingKey = st.key; dragX = 0f },
                             onDrag = { change: androidx.compose.ui.input.pointer.PointerInputChange, amount: androidx.compose.ui.geometry.Offset -> change.consume(); dragX += amount.x },
                             onDragEnd = {
-                                val shift = (dragX / 74f).toInt()
+                                val shift = (dragX / slotPx).toInt()
                                 val idx = state.pinned.indexOf(st.key)
                                 if (idx >= 0 && shift != 0) {
                                     val list = state.pinned.toMutableList()
@@ -1617,10 +1572,9 @@ private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOp
                 Box {
                     Box(
                         modifier = Modifier
-                            .size(58.dp)
+                            .size(56.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colorScheme.surfaceContainerHighest)
-                            .padding(2.5.dp)
                             .clickable { onOpen(st) },
                         contentAlignment = Alignment.Center,
                     ) {
@@ -1638,11 +1592,11 @@ private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOp
         }
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Material tonal icon button (secondaryContainer), sized to sit
-                // beside the 58dp pinned avatars; not the Miuix circle look.
+                // Material tonal icon button (secondaryContainer) at the
+                // same 56dp spec size as the pinned avatars beside it.
                 FilledTonalIconButton(
                     onClick = { state.showPicker = true },
-                    modifier = Modifier.size(58.dp),
+                    modifier = Modifier.size(56.dp),
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
                         containerColor = MaterialTheme.colorScheme.secondaryContainer,
                         contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
@@ -1798,7 +1752,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 item(span = { GridItemSpan(2) }) {
-                    MaterialExpressiveTabRow(
+                    MaterialSingleChoiceRow(
                         tabs = groups.map { it.name },
                         selected = groupIdx(sel.group, groups),
                         onSelect = { idx -> state.catSel = state.catSel + (platform to CatSel(idx, 0, null)) },
@@ -1806,7 +1760,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
                 }
                 item(span = { GridItemSpan(2) }) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MaterialExpressiveTabRow(
+                        MaterialSingleChoiceRow(
                             tabs = group.cates.map { it.name },
                             selected = cateIdx(sel.cate, group),
                             onSelect = { idx ->
@@ -1822,7 +1776,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
                 val douyuSubs = if (platform == Platform.DOUYU && state.remoteSubs.isNotEmpty()) listOf("全部") + state.remoteSubs.map { it.name } else emptyList()
                 if (douyuSubs.isNotEmpty()) {
                     item(span = { GridItemSpan(2) }) {
-                        MaterialExpressiveTabRow(
+                        MaterialSingleChoiceRow(
                             tabs = douyuSubs,
                             selected = (sel.sub ?: -1) + 1,
                             onSelect = { idx ->
@@ -1837,16 +1791,18 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
                 if (state.remoteCategories.isNotEmpty() || rooms.size > shown.size) {
                     item(span = { GridItemSpan(2) }) {
                         Box(Modifier.fillMaxWidth().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
-                            TextButton(onClick = {
-                                if (!state.remoteLoading) {
+                            if (state.remoteLoading) {
+                                CircularProgressIndicator()
+                            } else {
+                                TextButton(onClick = {
                                     scope.launch {
                                         val subCat = if (platform == Platform.DOUYU) {
                                             sel.sub?.let { idx -> state.remoteSubs.getOrNull(idx)?.let { if (it.id == "c3:") null else it } }
                                         } else null
                                         state.loadCategoryRooms(platform, group, cate, subCat, reset = false, offset = state.remoteRooms.size, cacheKey = listKey)
                                     }
-                                }
-                            }) { Text(if (state.remoteLoading) "加载中…" else "加载更多") }
+                                }) { Text("加载更多") }
+                            }
                         }
                     }
                 } else if (shown.isNotEmpty()) {
@@ -1938,7 +1894,7 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior:
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item {
-            MaterialExpressiveTabRow(
+            MaterialFilterChipRow(
                 tabs = listOf("全部") + Platform.entries.map { it.title },
                 selected = state.recentFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
                 onSelect = { idx -> state.recentFilter = if (idx == 0) null else Platform.entries[idx - 1] },
@@ -1964,10 +1920,10 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior:
         }
     }
     if (confirmClearRecent) {
-        // KernelSU ExpressiveDialog form: shapes.extraLarge, surfaceContainer.
+        // Dialog at the spec default container colour
+        // (surfaceContainerHigh), shapes.extraLarge.
         AlertDialog(
             shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             onDismissRequest = { confirmClearRecent = false },
             title = { Text("清空最近播放") },
             text = { Text(if (state.recentFilter == null) "将清空全部最近播放记录，关注和设置不受影响。" else "将清空${state.recentFilter?.title ?: ""}的最近播放记录。") },
@@ -2043,7 +1999,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
             )
         }
         item {
-            MaterialExpressiveTabRow(
+            MaterialFilterChipRow(
                 tabs = listOf("全部") + Platform.entries.map { it.title },
                 selected = state.searchPlatform?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
                 onSelect = { idx -> state.searchPlatform = if (idx == 0) null else Platform.entries[idx - 1] },
@@ -2060,33 +2016,24 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         items(state.searchHistory) { h ->
-                            AssistChip(
+                            InputChip(
+                                selected = false,
                                 onClick = { state.query = h; state.addSearchHistoryOnce(h) },
                                 label = { Text(h, maxLines = 1) },
-                                leadingIcon = {
+                                avatar = {
                                     Icon(
                                         Icons.Filled.History,
                                         contentDescription = null,
-                                        modifier = Modifier.size(AssistChipDefaults.IconSize),
+                                        modifier = Modifier.size(InputChipDefaults.AvatarSize),
                                     )
                                 },
                                 trailingIcon = {
-                                    // 32dp delete target (chip height) around the
-                                    // standard chip icon, instead of the bare
-                                    // 16dp glyph being the whole touch area.
-                                    Box(
-                                        modifier = Modifier.size(32.dp).clip(CircleShape)
-                                            .clickable {
-                                                pendingDeleteSearchHistory = h
-                                            },
-                                        contentAlignment = Alignment.Center,
-                                    ) {
-                                        Icon(
-                                            Icons.Filled.Close,
-                                            contentDescription = "删除这条历史",
-                                            modifier = Modifier.size(AssistChipDefaults.IconSize),
-                                        )
-                                    }
+                                    Icon(
+                                        Icons.Filled.Close,
+                                        contentDescription = "删除这条历史",
+                                        modifier = Modifier.size(InputChipDefaults.IconSize)
+                                            .clickable { pendingDeleteSearchHistory = h },
+                                    )
                                 },
                             )
                         }
@@ -2131,7 +2078,6 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
     if (confirmClearSearchHistory) {
         AlertDialog(
             shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             onDismissRequest = { confirmClearSearchHistory = false },
             title = { Text("清空搜索历史") },
             text = { Text("将清空全部搜索历史记录。") },
@@ -2149,7 +2095,6 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
     pendingDeleteSearchHistory?.let { history ->
         AlertDialog(
             shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             onDismissRequest = { pendingDeleteSearchHistory = null },
             title = { Text("删除搜索历史") },
             text = { Text("将删除“$history”这条搜索历史记录。") },
@@ -2170,7 +2115,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
 // ---------------- Settings ----------------
 
 /**
- * KernelSU SegmentedColumn: optional title (start 16dp / bottom 8dp via
+ * KernelSU SegmentedColumn: optional title (bottom 8dp via
  * MaterialSectionTitle), rows 2dp apart, each row handed its
  * ListItemDefaults.segmentedShapes(index, count) through
  * LocalMaterialSegmentedShapes and rendered as a SegmentedListItem with
@@ -2204,16 +2149,33 @@ private fun MaterialInfoRow(
     trailing: (@Composable () -> Unit)? = null,
     onClick: (() -> Unit)? = null,
 ) {
-    SegmentedListItem(
-        onClick = onClick ?: {},
-        shapes = LocalMaterialSegmentedShapes.current ?: materialSegmentedShapes(0, 1),
-        colors = materialSegmentedColors(),
-        verticalAlignment = Alignment.CenterVertically,
-        supportingContent = if (summary != null) ({ Text(summary) }) else null,
-        leadingContent = if (icon != null) ({ Icon(icon, contentDescription = title) }) else null,
-        trailingContent = trailing,
-        content = { Text(title) },
-    )
+    val shapes = LocalMaterialSegmentedShapes.current ?: materialSegmentedShapes(0, 1)
+    val colors = materialSegmentedColors()
+    if (onClick != null) {
+        SegmentedListItem(
+            onClick = onClick,
+            shapes = shapes,
+            colors = colors,
+            verticalAlignment = Alignment.CenterVertically,
+            supportingContent = if (summary != null) ({ Text(summary) }) else null,
+            leadingContent = if (icon != null) ({ Icon(icon, contentDescription = title) }) else null,
+            trailingContent = trailing,
+            content = { Text(title) },
+        )
+    } else {
+        // No action behind the row (the About rows): the non-clickable
+        // SegmentedListItem overload, so it shows no ripple / pressed
+        // state and is not announced as a button.
+        SegmentedListItem(
+            shapes = shapes,
+            colors = colors,
+            verticalAlignment = Alignment.CenterVertically,
+            supportingContent = if (summary != null) ({ Text(summary) }) else null,
+            leadingContent = if (icon != null) ({ Icon(icon, contentDescription = title) }) else null,
+            trailingContent = trailing,
+            content = { Text(title) },
+        )
+    }
 }
 
 @Composable
@@ -2385,52 +2347,36 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
         item {
             MaterialGroup(title = "账号", rows = listOf(
                 {
-                    // Custom row instead of ListItem: the trailing 登录/退出登录
-                    // must sit vertically centred against the multi-line summary
-                    // with its right edge at the Material 16dp margin. ListItem's
-                    // trailing slot is top-aligned for three-line rows and the old
-                    // fixed-width centred slot pushed the text off the margin.
-                    Surface(
-                        color = MaterialTheme.colorScheme.surfaceBright,
-                        shape = LocalMaterialSegmentedShapes.current?.shape
-                            ?: MaterialTheme.shapes.large,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 12.dp),
+                    // Same SegmentedListItem spec row as the rest of this
+                    // page; the trailing 登录/退出登录 is a TextButton and
+                    // tapping the row itself does the same action.
+                    val onBiliAccountClick: () -> Unit = {
+                        if (!biliLogged) {
+                            state.showBiliLoginSheet = true
+                        } else {
+                            scope.launch {
+                                state.api.clearBilibiliCookie()
+                                biliLogged = false
+                            }
+                        }
+                    }
+                    SegmentedListItem(
+                        onClick = onBiliAccountClick,
+                        shapes = LocalMaterialSegmentedShapes.current ?: materialSegmentedShapes(0, 1),
+                        colors = materialSegmentedColors(),
                         verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("B站账号", style = MaterialTheme.typography.bodyLarge)
+                        supportingContent = {
                             Text(
                                 if (biliLogged) "已登录 · 已保存 Cookie" else "未登录 · 登录后搜索、直播列表和播放地址更稳定，仅保存在本机",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
-                        }
-                        Spacer(Modifier.width(16.dp))
-                        Text(
-                            text = if (biliLogged) "退出登录" else "登录",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier
-                                .semantics { role = Role.Button }
-                                .clickable {
-                                    if (!biliLogged) {
-                                        state.showBiliLoginSheet = true
-                                    } else {
-                                        scope.launch {
-                                            state.api.clearBilibiliCookie()
-                                            biliLogged = false
-                                        }
-                                    }
-                                }
-                                .padding(start = 8.dp, top = 14.dp, bottom = 14.dp),
-                        )
-                    }
-                    }
+                        },
+                        trailingContent = {
+                            TextButton(onClick = onBiliAccountClick) {
+                                Text(if (biliLogged) "退出登录" else "登录")
+                            }
+                        },
+                        content = { Text("B站账号") },
+                    )
                 },
             ))
         }
@@ -2486,10 +2432,10 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
         }
     }
     if (confirmClear) {
-        // KernelSU ExpressiveDialog form: shapes.extraLarge, surfaceContainer.
+        // Dialog at the spec default container colour
+        // (surfaceContainerHigh), shapes.extraLarge.
         AlertDialog(
             shape = MaterialTheme.shapes.extraLarge,
-            containerColor = MaterialTheme.colorScheme.surfaceContainer,
             onDismissRequest = { confirmClear = false },
             title = { Text("清理缓存") },
             text = { Text("将清空已下载的封面和头像图片，下次打开会重新加载；关注、最近播放、搜索历史和设置不受影响。") },
@@ -2654,7 +2600,9 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             ),
                         ) {
-                            Icon(imageVector = icon, contentDescription = label)
+                            Icon(imageVector = icon, contentDescription = null)
+                            Spacer(Modifier.width(8.dp))
+                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 }
@@ -2666,7 +2614,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                     {
                         MaterialDropdownRow(
                             title = "色彩风格",
-                            icon = Icons.Rounded.Style,
+                            icon = Icons.Filled.Style,
                             items = PalettePref.entries.map { it.name },
                             selectedIndex = state.palettePref.ordinal,
                             onSelect = { idx ->
@@ -2679,7 +2627,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                         val isCmf = state.palettePref == PalettePref.Cmf
                         MaterialDropdownRow(
                             title = "色彩标准",
-                            icon = Icons.Rounded.DesignServices,
+                            icon = Icons.Filled.DesignServices,
                             items = if (isCmf) listOf("SPEC_2026") else listOf("SPEC_2021", "SPEC_2025"),
                             selectedIndex = if (isCmf) 0 else state.colorSpecPref.ordinal,
                             enabled = !isCmf,
@@ -2699,7 +2647,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                         {
                             MaterialSwitchRow(
                                 title = "预测性返回手势",
-                                icon = Icons.AutoMirrored.Rounded.MenuOpen,
+                                icon = Icons.AutoMirrored.Filled.MenuOpen,
                                 summary = "启用对预测性返回手势的支持",
                                 checked = state.enablePredictiveBack,
                                 onCheckedChange = { enabled ->
@@ -2721,7 +2669,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                     {
                         MaterialSwitchRow(
                             title = "横移返回手势",
-                            icon = Icons.Rounded.Swipe,
+                            icon = Icons.Filled.Swipe,
                             summary = "从屏幕边缘横移返回上一页",
                             checked = state.enableSwipeDismiss,
                             onCheckedChange = {
@@ -2733,7 +2681,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                     {
                         MaterialDropdownRow(
                             title = "页面切换手势",
-                            icon = Icons.Rounded.ViewCarousel,
+                            icon = Icons.Filled.ViewCarousel,
                             items = listOf("默认", "跨轴拦截"),
                             selectedIndex = state.pagerInterceptionMode,
                             onSelect = { idx ->
@@ -2765,7 +2713,7 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Icon(
-                            Icons.Rounded.AspectRatio,
+                            Icons.Filled.AspectRatio,
                             contentDescription = "界面缩放",
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -2926,8 +2874,16 @@ private fun MaterialColorButton(
         null
     }
     val containerColor = resolvedPalette?.surfaceContainer ?: MaterialTheme.colorScheme.surfaceContainer
-    val contentAlphaState = animateFloatAsState(targetValue = if (resolvedPalette != null) 1f else 0f)
-    val selectedProgressState = animateFloatAsState(targetValue = if (isSelected) 1f else 0f)
+    val contentAlphaState = animateFloatAsState(
+        targetValue = if (resolvedPalette != null) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "colorButtonAlpha",
+    )
+    val selectedProgressState = animateFloatAsState(
+        targetValue = if (isSelected) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "colorButtonSelected",
+    )
     val showCheck by remember { derivedStateOf { selectedProgressState.value > 0f } }
     Box(
         modifier = Modifier
@@ -2994,7 +2950,7 @@ private fun MaterialColorButton(
         }
         if (resolvedPalette != null && showCheck) {
             Icon(
-                imageVector = Icons.Rounded.RoundedCheck,
+                imageVector = Icons.Filled.Check,
                 contentDescription = null,
                 tint = resolvedPalette.onPrimary,
                 modifier = Modifier.size(16.dp).graphicsLayer {

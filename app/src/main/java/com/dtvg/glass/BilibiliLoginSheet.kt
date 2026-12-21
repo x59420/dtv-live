@@ -138,9 +138,8 @@ private fun MaterialBilibiliLoginSheet(
   ModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = loginSheetState,
-    // KernelSU Material sheet container; the tab row uses the same colour so
-    // it sits flush in the sheet instead of wearing its own surface.
-    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+    // Default ModalBottomSheet container (surfaceContainerLow per M3 spec);
+    // the tab row below uses the same colour so it sits flush in the sheet.
     // Insets are applied on the content below, not by the sheet.
     contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
   ) {
@@ -155,11 +154,11 @@ private fun MaterialBilibiliLoginSheet(
         style = MaterialTheme.typography.titleLarge,
         color = MaterialTheme.colorScheme.onSurface,
       )
-      // KernelSU ExpressiveTabRow norm: PrimaryTabRow on surfaceContainer,
+      // KernelSU ExpressiveTabRow norm: PrimaryTabRow on the sheet container,
       // titleSmall labels, onSurface / onSurfaceVariant content colours.
       PrimaryTabRow(
         selectedTabIndex = tab,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
         contentColor = MaterialTheme.colorScheme.onSurface,
       ) {
         listOf("网页登录", "扫码登录").forEachIndexed { index, label ->

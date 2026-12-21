@@ -10,9 +10,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.Arrangement
 import kotlinx.coroutines.launch
@@ -74,19 +72,24 @@ import top.yukonga.miuix.kmp.icon.symbol.DisplayBrightness as MxDisplayBrightnes
 import top.yukonga.miuix.kmp.icon.symbol.Close1 as MxClose
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import androidx.compose.material3.Icon
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.HorizontalFloatingToolbar
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.InputChipDefaults
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryScrollableTabRow
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
-import androidx.compose.material3.AssistChipDefaults
 import androidx.compose.material3.LinearProgressIndicator as MaterialLinearProgressIndicator
-import androidx.compose.material3.ripple
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
@@ -110,8 +113,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
@@ -128,72 +129,78 @@ fun cateIdx(sel: Int, group: CategoryGroup) = sel.coerceIn(0, (group.cates.size 
 // ---------------- Player ----------------
 @Composable
 fun PlayerScreen(state: AppState, onExit: () -> Unit) {
-    // UI layer split by interface style; playback logic/gestures/data below are shared.
-    // Miuix interface wraps the player in MiuixPlayerStyle (LocalMiuixStyle=true);
-    // Material interface does not, so this renders the Material player.
-    val miuixStyle = LocalMiuixStyle.current
-    val cs = MaterialTheme.colorScheme
+    // Dispatch only: the Miuix interface wraps the player in MiuixPlayerStyle
+    // (LocalMiuixStyle=true) and gets the complete Miuix shell; the Material
+    // interface does not and gets the complete Material shell. The two shells
+    // share no layout, colour or type spec -- only the pure playback logic in
+    // PlayerLogic / rememberPlayerLogic below (stream loading, exoPlayer
+    // lifecycle, danmaku connection; no UI of any kind).
     val s = state.currentStreamer ?: return
-    var showSheet by remember { mutableStateOf(false) }
-    LaunchedEffect(s.key) { state.layoutSeg = state.defaultRatio; state.dmArea = state.defaultDmArea }
-    var showDanmaku by remember { mutableStateOf(state.danmakuOn) }
-    var prevDanmakuOn by remember { mutableStateOf(state.danmakuOn) }
-    // System-style on-screen indicator for the brightness/volume drag: picture in the middle,
-    // icon + progress bar. (kind 0 = brightness, 1 = volume)
-    var hudLevel by remember { mutableStateOf<Float?>(null) }
-    var hudKind by remember { mutableStateOf(0) }
-    var hudSeq by remember { mutableStateOf(0) }
-    var streamUrl by remember(s.key) { mutableStateOf<String?>(null) }
-    var streamError by remember(s.key) { mutableStateOf<String?>(null) }
+    val logic = rememberPlayerLogic(state, s)
+    if (LocalMiuixStyle.current) {
+        MiuixPlayerScreen(state, s, logic, onExit)
+    } else {
+        MaterialPlayerScreen(state, s, logic, onExit)
+    }
+}
+
+/** Pure playback state/logic shared by the two player shells. Holds every
+ * player state field plus the stream reload/refresh and HUD-timing actions;
+ * contains no layout, colour, typography or component of either style.
+ * One instance per streamer key (see rememberPlayerLogic). */
+private class PlayerLogic(
+    val state: AppState,
+    val streamer: Streamer,
+    val scope: kotlinx.coroutines.CoroutineScope,
+    val ctx: android.content.Context,
+    val sysControls: SystemControls,
+) {
+    var showSheet by mutableStateOf(false)
+    var showDanmaku by mutableStateOf(state.danmakuOn)
+    // System-style on-screen indicator for the brightness/volume drag: picture
+    // in the middle, icon + progress bar. (kind 0 = brightness, 1 = volume)
+    var hudLevel by mutableStateOf<Float?>(null)
+    var hudKind by mutableStateOf(0)
+    var hudSeq by mutableStateOf(0)
+    var streamUrl by mutableStateOf<String?>(null)
+    var streamError by mutableStateOf<String?>(null)
     // One http retry per room for the CDN-host '_' IDN failure (StreamPlayer
     // reports it as "__retry_http__:<url>"); never shown to the user as text.
-    var httpRetried by remember(s.key) { mutableStateOf(false) }
+    var httpRetried by mutableStateOf(false)
+    var streamLoading by mutableStateOf(true)
+    var exoPlayer by mutableStateOf<androidx.media3.common.Player?>(null)
+    var playbackOptions by mutableStateOf<dtv.mobile.repo.PlaybackOptions?>(null)
+    var selectedLine by mutableStateOf<String?>(null)
+    var selectedQuality by mutableStateOf<String?>(null)
+    var paused by mutableStateOf(false)
+    var autoPaused by mutableStateOf(false)
+    var muted by mutableStateOf(false)
+    var videoAspect by mutableStateOf<Float?>(null)
+    // The video control buttons auto-hide 5s after the last touch; tapping
+    // the picture toggles them at once.
+    var controlsVisible by mutableStateOf(true)
+    var controlsTick by androidx.compose.runtime.mutableIntStateOf(0)
+    val liveDanmaku = androidx.compose.runtime.mutableStateListOf<String>()
+    // (user, content) pairs for the list under a landscape stream, like the upstream overlay
+    val liveDanmakuList = androidx.compose.runtime.mutableStateListOf<Pair<String, String>>()
+    var danmakuError by mutableStateOf<String?>(null)
+    var danmakuConnected by mutableStateOf(false)
+    var danmakuPhase by mutableStateOf<String?>(null)
+    var danmakuRetry by mutableStateOf(0)
+    // Picture-in-picture must show the picture only. Refreshed every
+    // composition by rememberPlayerLogic (state.inPiP can lag one frame if
+    // the activity was recreated on the transition, so the activity itself
+    // is consulted too).
+    var inPip by mutableStateOf(false)
+
     fun sanitizeStreamError(msg: String?): String {
         val m = msg?.trim().orEmpty()
         // Raw stream URLs / internal retry markers are not user-facing errors.
         return if (m.isEmpty() || m.contains("://") || m.startsWith("__")) "播放失败，请重试" else m
     }
-    var streamLoading by remember(s.key) { mutableStateOf(true) }
-    var exoPlayer by remember(s.key) { mutableStateOf<androidx.media3.common.Player?>(null) }
-    var playbackOptions by remember(s.key) { mutableStateOf<dtv.mobile.repo.PlaybackOptions?>(null) }
-    var selectedLine by remember(s.key) { mutableStateOf<String?>(null) }
-    var selectedQuality by remember(s.key) { mutableStateOf<String?>(null) }
-    var paused by remember(s.key) { mutableStateOf(false) }
-    var autoPaused by remember(s.key) { mutableStateOf(false) }
-    var muted by remember(s.key) { mutableStateOf(false) }
-    var videoAspect by remember(s.key) { mutableStateOf<Float?>(null) }
-    // The five video control buttons (mute / play-pause / settings / refresh / fullscreen)
-    // auto-hide 5s after the last touch; tapping the picture toggles them at once.
-    var controlsVisible by remember(s.key) { mutableStateOf(true) }
-    var controlsTick by remember(s.key) { androidx.compose.runtime.mutableIntStateOf(0) }
+
     fun pokeControls() { controlsTick += 1 }
-    LaunchedEffect(controlsVisible, controlsTick) {
-        if (controlsVisible) {
-            kotlinx.coroutines.delay(5000)
-            controlsVisible = false
-        }
-    }
-    // Entering fullscreen shows the controls and restarts the auto-hide
-    // countdown; leaving it restores the always-visible portrait chrome.
-    LaunchedEffect(state.playerFullscreen) {
-        controlsVisible = true
-        pokeControls()
-    }
-    val liveDanmaku = remember(s.key) { androidx.compose.runtime.mutableStateListOf<String>() }
-    // (user, content) pairs for the list under a landscape stream, like the upstream overlay
-    val liveDanmakuList = remember(s.key) { androidx.compose.runtime.mutableStateListOf<Pair<String, String>>() }
-    var danmakuError by remember(s.key) { mutableStateOf<String?>(null) }
-    var danmakuConnected by remember(s.key) { mutableStateOf(false) }
-    var danmakuPhase by remember(s.key) { mutableStateOf<String?>(null) }
-    var danmakuRetry by remember(s.key) { mutableStateOf(0) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    // Picture-in-picture must show the picture only. state.inPiP is set from
-    // onPictureInPictureModeChanged, but if the activity was recreated on the transition the
-    // flag can lag one frame, so also consult the activity itself.
-    val inPip = state.inPiP || (ctx as? android.app.Activity)?.isInPictureInPictureMode == true
-    val sysControls = remember(ctx) { SystemControls(ctx) }
-    val scope = rememberCoroutineScope()
-    androidx.compose.runtime.LaunchedEffect(s.key) { DebugLog.append(ctx, "PLAYER enter ${s.key} ${s.name}") }
+
     fun hudLevelShow(kind: Int, level: Float) {
         hudKind = kind
         hudLevel = level.coerceIn(0f, 1f)
@@ -204,32 +211,12 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             if (hudSeq == seq) hudLevel = null
         }
     }
-    LaunchedEffect(s.key, state.useRealStream) {
-        if (!state.useRealStream) {
-            streamLoading = false
-            streamError = null
-            streamUrl = null
-            return@LaunchedEffect
-        }
-        streamLoading = true
-        streamError = null
-        val options = state.api.fetchPlaybackOptions(s.platform, s.roomId)
-        playbackOptions = options
-        selectedLine = options?.defaultLineId
-        selectedQuality = options?.defaultQualityId
-        val result = if (selectedLine != null || selectedQuality != null) {
-            state.api.resolvePlaybackWith(s.platform, s.roomId, selectedQuality, selectedLine)
-        } else {
-            state.api.resolvePlaybackUrl(s.platform, s.roomId)
-        }
-        result.onSuccess { streamUrl = it; streamLoading = false }
-            .onFailure { streamError = it.message ?: "播放地址获取失败"; streamLoading = false }
-    }
+
     fun reloadWith(line: String?, quality: String?) {
         selectedLine = line; selectedQuality = quality
         streamLoading = true; streamError = null; streamUrl = null
         scope.launch {
-            val r = state.api.resolvePlaybackWith(s.platform, s.roomId, quality, line)
+            val r = state.api.resolvePlaybackWith(streamer.platform, streamer.roomId, quality, line)
             r.onSuccess { streamUrl = it; streamLoading = false }
                 .onFailure { streamError = it.message ?: "播放地址获取失败"; streamLoading = false }
         }
@@ -240,66 +227,113 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
         streamError = null
         streamUrl = null
         scope.launch {
-            val options = state.api.fetchPlaybackOptions(s.platform, s.roomId)
+            val options = state.api.fetchPlaybackOptions(streamer.platform, streamer.roomId)
             playbackOptions = options
             if (selectedLine == null) selectedLine = options?.defaultLineId
             if (selectedQuality == null) selectedQuality = options?.defaultQualityId
             val result = if (selectedLine != null || selectedQuality != null) {
-                state.api.resolvePlaybackWith(s.platform, s.roomId, selectedQuality, selectedLine)
+                state.api.resolvePlaybackWith(streamer.platform, streamer.roomId, selectedQuality, selectedLine)
             } else {
-                state.api.resolvePlaybackUrl(s.platform, s.roomId)
+                state.api.resolvePlaybackUrl(streamer.platform, streamer.roomId)
             }
             result.onSuccess { streamUrl = it; streamLoading = false; paused = false }
                 .onFailure { streamError = it.message ?: "播放地址获取失败"; streamLoading = false }
         }
     }
-    LaunchedEffect(s.key, showDanmaku, danmakuRetry, state.appInForeground) {
-        if (!showDanmaku) return@LaunchedEffect
+}
+
+/** Shared pure-logic effects for both player shells: stream URL loading,
+ * exoPlayer foreground/background lifecycle, danmaku connection, control
+ * auto-hide timing and the fullscreen system effect. Renders nothing. */
+@Composable
+private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val sysControls = remember(ctx) { SystemControls(ctx) }
+    val scope = rememberCoroutineScope()
+    val logic = remember(s.key) { PlayerLogic(state, s, scope, ctx, sysControls) }
+    logic.inPip = state.inPiP || (ctx as? android.app.Activity)?.isInPictureInPictureMode == true
+    LaunchedEffect(s.key) { state.layoutSeg = state.defaultRatio; state.dmArea = state.defaultDmArea }
+    LaunchedEffect(logic.controlsVisible, logic.controlsTick) {
+        if (logic.controlsVisible) {
+            kotlinx.coroutines.delay(5000)
+            logic.controlsVisible = false
+        }
+    }
+    // Entering fullscreen shows the controls and restarts the auto-hide
+    // countdown; leaving it restores the always-visible portrait chrome.
+    LaunchedEffect(state.playerFullscreen) {
+        logic.controlsVisible = true
+        logic.pokeControls()
+    }
+    androidx.compose.runtime.LaunchedEffect(s.key) { DebugLog.append(ctx, "PLAYER enter ${s.key} ${s.name}") }
+    LaunchedEffect(s.key, state.useRealStream) {
+        if (!state.useRealStream) {
+            logic.streamLoading = false
+            logic.streamError = null
+            logic.streamUrl = null
+            return@LaunchedEffect
+        }
+        logic.streamLoading = true
+        logic.streamError = null
+        val options = state.api.fetchPlaybackOptions(s.platform, s.roomId)
+        logic.playbackOptions = options
+        logic.selectedLine = options?.defaultLineId
+        logic.selectedQuality = options?.defaultQualityId
+        val result = if (logic.selectedLine != null || logic.selectedQuality != null) {
+            state.api.resolvePlaybackWith(s.platform, s.roomId, logic.selectedQuality, logic.selectedLine)
+        } else {
+            state.api.resolvePlaybackUrl(s.platform, s.roomId)
+        }
+        result.onSuccess { logic.streamUrl = it; logic.streamLoading = false }
+            .onFailure { logic.streamError = it.message ?: "播放地址获取失败"; logic.streamLoading = false }
+    }
+    LaunchedEffect(s.key, logic.showDanmaku, logic.danmakuRetry, state.appInForeground) {
+        if (!logic.showDanmaku) return@LaunchedEffect
         // Same trigger conditions as the upstream player: only while foreground and live.
         if (!state.appInForeground || !s.isLive) return@LaunchedEffect
-        danmakuError = null
-        danmakuConnected = false
-        danmakuPhase = null
+        logic.danmakuError = null
+        logic.danmakuConnected = false
+        logic.danmakuPhase = null
         try {
             state.api.danmakuEvents(s.platform, s.roomId).collect { ev ->
-                danmakuPhase = ev.phase.name
+                logic.danmakuPhase = ev.phase.name
                 // A failure carried by a Reconnecting event is for the session that just ended;
                 // once the new session is Ready (or messages arrive) it is no longer an error.
                 if (ev.phase == dtv.mobile.repo.DanmakuPhase.Ready) {
-                    danmakuError = null
+                    logic.danmakuError = null
                 } else if (ev.failure != null && ev.phase == dtv.mobile.repo.DanmakuPhase.Degraded) {
                     // The supervisor reconnects on its own; only surface a failure
                     // once it has degraded (repeated startup failures), not on
                     // every transient reconnect.
-                    danmakuError = "弹幕连接失败：${danmakuFailureText(ev.failure)}"
+                    logic.danmakuError = "弹幕连接失败：${danmakuFailureText(ev.failure)}"
                 }
                 val line = ev.message?.content
                 if (!line.isNullOrBlank()) {
-                    danmakuError = null
-                    if (!danmakuConnected) {
-                        danmakuConnected = true
+                    logic.danmakuError = null
+                    if (!logic.danmakuConnected) {
+                        logic.danmakuConnected = true
                         DebugLog.append(ctx, "danmaku connected ${s.key}")
                     }
                     if (!state.isBlockedDanmaku(line)) {
-                        liveDanmaku.add(line)
-                        while (liveDanmaku.size > 60) liveDanmaku.removeAt(0)
+                        logic.liveDanmaku.add(line)
+                        while (logic.liveDanmaku.size > 60) logic.liveDanmaku.removeAt(0)
                         val user = ev.message?.user?.trim().orEmpty()
-                        liveDanmakuList.add(user to line)
-                        while (liveDanmakuList.size > 200) liveDanmakuList.removeAt(0)
+                        logic.liveDanmakuList.add(user to line)
+                        while (logic.liveDanmakuList.size > 200) logic.liveDanmakuList.removeAt(0)
                     }
                 }
             }
         } catch (t: Throwable) {
             if (t is kotlinx.coroutines.CancellationException) throw t
-            danmakuError = t.message ?: t.javaClass.simpleName
+            logic.danmakuError = t.message ?: t.javaClass.simpleName
             DebugLog.append(ctx, "danmaku error ${s.key}: ${t.stackTraceToString()}")
         }
     }
     androidx.compose.runtime.DisposableEffect(s.key) {
         onDispose { PlaybackBridge.player = null }
     }
-    LaunchedEffect(state.appInForeground, state.allowBackground, exoPlayer != null, s.key) {
-        val p = exoPlayer ?: return@LaunchedEffect
+    LaunchedEffect(state.appInForeground, state.allowBackground, logic.exoPlayer != null, s.key) {
+        val p = logic.exoPlayer ?: return@LaunchedEffect
         // Start the media foreground service as soon as playback is ready (while still in the
         // foreground, to satisfy Android 12+ background-FGS rules) so the MediaSession is
         // registered and HyperOS can render it on the Super Island / media notification.
@@ -317,41 +351,50 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
         }
         if (!state.appInForeground && !state.allowBackground) {
             p.pause()
-            paused = true
-            autoPaused = true
-        } else if (state.appInForeground && autoPaused) {
+            logic.paused = true
+            logic.autoPaused = true
+        } else if (state.appInForeground && logic.autoPaused) {
             p.play()
-            paused = false
-            autoPaused = false
+            logic.paused = false
+            logic.autoPaused = false
         }
     }
     // Landscape streams rotate to landscape in fullscreen; portrait streams stay portrait.
-    val landscapeVideo = (videoAspect ?: (16f / 9f)) >= 1f
+    val landscapeVideo = (logic.videoAspect ?: (16f / 9f)) >= 1f
     dtv.mobile.ui.system.FullscreenEffect(
         enabled = state.playerFullscreen,
         landscapeVideo = landscapeVideo,
     )
+    return logic
+}
+
+/** Complete Miuix player shell: own video stage, glass top capsule / title
+ * pill, side control columns, loading/error arrangement, gesture HUD and
+ * settings sheet. Renders no Material component, colour or type spec. */
+@Composable
+private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, onExit: () -> Unit) {
+    val landscapeVideo = (logic.videoAspect ?: (16f / 9f)) >= 1f
     // Brightness (left) / volume (right) drags live on the video surface only, so scrolling
     // the danmaku list below a landscape stream never triggers them (split layout).
-    val videoGestures: Modifier = if (inPip) Modifier else Modifier.pointerInput(s.key) {
+    val videoGestures: Modifier = if (logic.inPip) Modifier else Modifier.pointerInput(s.key) {
         detectDragGestures(
             onDrag = { change, amount ->
                 change.consume()
-                if (!controlsVisible) controlsVisible = true
-                pokeControls()
+                if (!logic.controlsVisible) logic.controlsVisible = true
+                logic.pokeControls()
                 // only vertical drags do anything now (left half brightness, right half volume);
                 // horizontal seek gestures were removed
                 if (kotlin.math.abs(amount.y) < kotlin.math.abs(amount.x)) return@detectDragGestures
                 if (change.position.x < size.width / 2f) {
-                    val next = (sysControls.currentBrightness() - amount.y / size.height * 1.2f)
-                    sysControls.setBrightness(next)
-                    hudLevelShow(0, sysControls.currentBrightness())
+                    val next = (logic.sysControls.currentBrightness() - amount.y / size.height * 1.2f)
+                    logic.sysControls.setBrightness(next)
+                    logic.hudLevelShow(0, logic.sysControls.currentBrightness())
                 } else {
-                    val next = (sysControls.currentVolume() - amount.y / size.height * 1.2f)
-                    sysControls.setVolume(next)
-                    if (muted) muted = false
-                    exoPlayer?.volume = 1f
-                    hudLevelShow(1, sysControls.currentVolume())
+                    val next = (logic.sysControls.currentVolume() - amount.y / size.height * 1.2f)
+                    logic.sysControls.setVolume(next)
+                    if (logic.muted) logic.muted = false
+                    logic.exoPlayer?.volume = 1f
+                    logic.hudLevelShow(1, logic.sysControls.currentVolume())
                 }
             },
         )
@@ -375,15 +418,57 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
         )
     }
+    @Composable
+    fun MiuixLeftControls() {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            // Column.spacedBy also adds a 10dp gap after the spacer, so 30dp + gap makes
+            // the left column the same total height as the right one (150dp); centred,
+            // mute then lines up with refresh and play/pause with fullscreen.
+            if (logic.videoAspect != null && logic.videoAspect!! >= 1f) Spacer(Modifier.height(30.dp))
+            MiuixPlayerFab(
+                miuixSym(if (logic.muted) "volume_off" else "volume_up"),
+                if (logic.muted) "取消静音" else "静音",
+                tint = if (logic.muted) Color(0xFFFF2D55) else Color.White, backdrop = videoBackdrop,
+            ) {
+                logic.pokeControls()
+                logic.muted = !logic.muted
+                val p = logic.exoPlayer
+                if (p != null) p.volume = if (logic.muted) 0f else 1f
+            }
+            MiuixPlayerFab(
+                miuixSym(if (logic.paused) "play" else "pause"),
+                if (logic.paused) "播放" else "暂停",
+                tint = Color.Unspecified, backdrop = videoBackdrop,
+            ) {
+                logic.pokeControls()
+                logic.paused = !logic.paused
+                val p = logic.exoPlayer
+                if (p != null) { if (logic.paused) p.pause() else p.play() }
+            }
+        }
+    }
+    @Composable
+    fun MiuixRightControls() {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            MiuixPlayerFab(miuixSym("settings"), "设置", tint = Color.Unspecified, backdrop = videoBackdrop) { logic.pokeControls(); logic.showSheet = true }
+            MiuixPlayerFab(miuixSym("refresh"), "刷新", tint = Color.Unspecified, backdrop = videoBackdrop) { logic.pokeControls(); logic.refreshStream() }
+            if (logic.videoAspect != null && logic.videoAspect!! >= 1f) {
+                MiuixPlayerFab(miuixSym("fullscreen"), "全屏", tint = Color.Unspecified, backdrop = videoBackdrop) {
+                    logic.pokeControls()
+                    state.playerFullscreen = !state.playerFullscreen
+                }
+            }
+        }
+    }
     Box(Modifier.fillMaxSize()) {
     Box(
-        modifier = Modifier.fillMaxSize().background(if (miuixStyle) Color.Black else cs.surface).miuixLayerBackdrop(playerBackdrop),
+        modifier = Modifier.fillMaxSize().background(Color.Black).miuixLayerBackdrop(playerBackdrop),
     ) {
         // 16:9 or 4:3 or full aspect surface
         val aspect = when (state.layoutSeg) { "16:9" -> 16f / 9f; "4:3" -> 4f / 3f; else -> null }
         // Landscape streams watched in portrait: video pinned to the top at 16:9 and the
         // danmaku shown as a list underneath instead of scrolling over the video.
-        val splitLayout = !inPip && !state.playerFullscreen && landscapeVideo && aspect == null
+        val splitLayout = !logic.inPip && !state.playerFullscreen && landscapeVideo && aspect == null
         // keep the picture clear of the status bar, the avatar/name bar and the title pill
         val splitTop = androidx.compose.foundation.layout.WindowInsets.statusBars
             .asPaddingValues().calculateTopPadding() + 100.dp
@@ -392,97 +477,6 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             aspect != null -> Modifier.fillMaxWidth().aspectRatio(aspect).align(Alignment.Center)
             else -> Modifier.fillMaxSize()
         }
-        @Composable
-        fun PlayerLeftControls() {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                // Column.spacedBy also adds a 10dp gap after the spacer, so 30dp + gap makes
-                // the left column the same total height as the right one (150dp); centred,
-                // mute then lines up with refresh and play/pause with fullscreen.
-                if (videoAspect != null && videoAspect!! >= 1f) Spacer(Modifier.height(30.dp))
-                PlayerFab(
-                    miuixOr(if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, miuixSym(if (muted) "volume_off" else "volume_up")),
-                    if (muted) "取消静音" else "静音",
-                    tint = if (muted) Color(0xFFFF2D55) else Color.White, backdrop = videoBackdrop,
-                ) {
-                    pokeControls()
-                    muted = !muted
-                    val p = exoPlayer
-                    if (p != null) p.volume = if (muted) 0f else 1f
-                }
-                PlayerFab(
-                    miuixOr(if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause, miuixSym(if (paused) "play" else "pause")),
-                    if (paused) "播放" else "暂停",
-                    backdrop = videoBackdrop,
-                ) {
-                    pokeControls()
-                    paused = !paused
-                    val p = exoPlayer
-                    if (p != null) { if (paused) p.pause() else p.play() }
-                }
-            }
-        }
-        @Composable
-        fun PlayerRightControls() {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                PlayerFab(miuixOr(Icons.Filled.Settings, miuixSym("settings")), "设置", backdrop = videoBackdrop) { pokeControls(); showSheet = true }
-                PlayerFab(miuixOr(Icons.Filled.Refresh, miuixSym("refresh")), "刷新", backdrop = videoBackdrop) { pokeControls(); refreshStream() }
-                if (videoAspect != null && videoAspect!! >= 1f) {
-                    PlayerFab(miuixOr(if (state.playerFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen, miuixSym("fullscreen")), "全屏", backdrop = videoBackdrop) {
-                        pokeControls()
-                        state.playerFullscreen = !state.playerFullscreen
-                    }
-                }
-            }
-        }
-        // Material media controls: one bottom control bar instead of the Miuix side columns.
-        // Play/pause is the emphasised primary button in the middle; mute/refresh/settings/
-        // fullscreen are tonal buttons. Same actions as PlayerLeft/RightControls.
-        @Composable
-        fun MaterialBottomControls() {
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = cs.surfaceContainer,
-                shadowElevation = 6.dp,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    PlayerFab(
-                        if (muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
-                        if (muted) "取消静音" else "静音",
-                        tint = if (muted) Color(0xFFFF2D55) else Color.Unspecified,
-                    ) {
-                        pokeControls()
-                        muted = !muted
-                        val p = exoPlayer
-                        if (p != null) p.volume = if (muted) 0f else 1f
-                    }
-                    PlayerFab(Icons.Filled.Refresh, "刷新") { pokeControls(); refreshStream() }
-                    PlayerFab(
-                        if (paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
-                        if (paused) "播放" else "暂停",
-                        emphasis = true,
-                    ) {
-                        pokeControls()
-                        paused = !paused
-                        val p = exoPlayer
-                        if (p != null) { if (paused) p.pause() else p.play() }
-                    }
-                    PlayerFab(Icons.Filled.Settings, "设置") { pokeControls(); showSheet = true }
-                    if (videoAspect != null && videoAspect!! >= 1f) {
-                        PlayerFab(
-                            if (state.playerFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
-                            "全屏",
-                        ) {
-                            pokeControls()
-                            state.playerFullscreen = !state.playerFullscreen
-                        }
-                    }
-                }
-            }
-        }
         Box(Modifier.fillMaxSize().miuixLayerBackdrop(videoBackdrop)) {
         Box(
             modifier = videoModifier
@@ -490,101 +484,101 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 .pointerInput(s.key) {
                     detectTapGestures(
                         onTap = {
-                            controlsVisible = !controlsVisible
-                            pokeControls()
+                            logic.controlsVisible = !logic.controlsVisible
+                            logic.pokeControls()
                         },
                         onDoubleTap = {
-                            pokeControls()
-                            paused = !paused
-                            val p = exoPlayer
-                            if (p != null) { if (paused) p.pause() else p.play() }
+                            logic.pokeControls()
+                            logic.paused = !logic.paused
+                            val p = logic.exoPlayer
+                            if (p != null) { if (logic.paused) p.pause() else p.play() }
                         },
                     )
                 },
         ) {
-            val currentUrl = streamUrl
+            val currentUrl = logic.streamUrl
             if (currentUrl != null) {
                 dtv.mobile.ui.player.StreamPlayer(
                     url = currentUrl,
                     fullscreen = state.playerFullscreen,
                     liveMode = true,
                     zoomToFill = false,
-                    onVideoAspectRatioChanged = { videoAspect = it },
+                    onVideoAspectRatioChanged = { logic.videoAspect = it },
                     onError = { msg ->
-                        if (msg.startsWith("__retry_http__:") && !httpRetried) {
+                        if (msg.startsWith("__retry_http__:") && !logic.httpRetried) {
                             // Play the http variant instead of displaying the
                             // marker+URL as an error over a black picture.
-                            httpRetried = true
-                            streamError = null
-                            streamLoading = false
-                            streamUrl = msg.removePrefix("__retry_http__:")
+                            logic.httpRetried = true
+                            logic.streamError = null
+                            logic.streamLoading = false
+                            logic.streamUrl = msg.removePrefix("__retry_http__:")
                         } else {
-                            streamError = sanitizeStreamError(msg)
+                            logic.streamError = logic.sanitizeStreamError(msg)
                         }
                     },
                     modifier = Modifier.fillMaxSize(),
-                    onControllerReady = { exoPlayer = it; PlaybackBridge.player = it },
+                    onControllerReady = { logic.exoPlayer = it; PlaybackBridge.player = it },
                 )
             } else {
                 RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0x99000000)))))
             }
-            if (!inPip) {
+            if (!logic.inPip) {
             if (!state.useRealStream) {
-                Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = if (miuixStyle) 12.dp else 112.dp)) {
-                    PText("已关闭真实直播流（演示模式）", color = Color.White.copy(alpha = 0.7f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall)
+                Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 12.dp)) {
+                    top.yukonga.miuix.kmp.basic.Text("已关闭真实直播流（演示模式）", color = Color.White.copy(alpha = 0.7f), style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2)
                 }
-            } else if (streamLoading) {
+            } else if (logic.streamLoading) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    PText("加载播放地址中…", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodyMedium)
+                    top.yukonga.miuix.kmp.basic.Text("加载播放地址中…", color = Color.White, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1)
                 }
-            } else if (streamError != null && streamUrl == null) {
+            } else if (logic.streamError != null && logic.streamUrl == null) {
                 Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-                    PText("播放失败", color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline2, materialStyle = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    PText(sanitizeStreamError(streamError), color = Color.White.copy(alpha = 0.75f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    top.yukonga.miuix.kmp.basic.Text("播放失败", color = Color.White, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold)
+                    top.yukonga.miuix.kmp.basic.Text(logic.sanitizeStreamError(logic.streamError), color = Color.White.copy(alpha = 0.75f), style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                     Spacer(Modifier.height(8.dp))
-                    PTextButton("重试") {
-                        streamLoading = true; streamError = null; streamUrl = null
-                        scope.launch {
+                    top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = {
+                        logic.streamLoading = true; logic.streamError = null; logic.streamUrl = null
+                        logic.scope.launch {
                             val r = state.api.resolvePlaybackUrl(s.platform, s.roomId)
-                            r.onSuccess { streamUrl = it; streamLoading = false }
-                                .onFailure { streamError = it.message ?: "播放地址获取失败"; streamLoading = false }
+                            r.onSuccess { logic.streamUrl = it; logic.streamLoading = false }
+                                .onFailure { logic.streamError = it.message ?: "播放地址获取失败"; logic.streamLoading = false }
                         }
-                    }
+                    })
                 }
-            } else if (streamError != null && streamUrl != null) {
+            } else if (logic.streamError != null && logic.streamUrl != null) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     // Error over a playing picture: generic text + retry, never
                     // the raw stream address.
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PText(sanitizeStreamError(streamError), color = Color.White, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, materialStyle = MaterialTheme.typography.bodySmall)
-                        PTextButton("重试") { httpRetried = false; refreshStream() }
+                        top.yukonga.miuix.kmp.basic.Text(logic.sanitizeStreamError(logic.streamError), color = Color.White, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1)
+                        top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { logic.httpRetried = false; logic.refreshStream() })
                     }
                 }
             }
             }
-            if (!inPip && s.isLive && showDanmaku && !splitLayout) {
+            if (!logic.inPip && s.isLive && logic.showDanmaku && !splitLayout) {
                 if (!state.useRealStream) {
                     // explicit demo mode: simulated danmaku
                     SimulatedDanmaku(state, s, Modifier.fillMaxSize())
-                } else if (liveDanmaku.isNotEmpty()) {
-                    LiveDanmakuOverlay(liveDanmaku, state, Modifier.fillMaxSize())
+                } else if (logic.liveDanmaku.isNotEmpty()) {
+                    LiveDanmakuOverlay(logic.liveDanmaku, state, Modifier.fillMaxSize())
                 } else {
-                    val phase = danmakuPhase
+                    val phase = logic.danmakuPhase
                     val msg = when {
-                        danmakuError != null -> danmakuError!!
+                        logic.danmakuError != null -> logic.danmakuError!!
                         phase == "Reconnecting" -> "弹幕重连中…"
                         phase == "Degraded" -> "弹幕已降级，可能收不到消息"
                         else -> "弹幕连接中…"
                     }
                     Row(
-                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = if (miuixStyle) 56.dp else 112.dp),
+                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 56.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        PText(msg, color = Color.White.copy(alpha = 0.7f), miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall)
-                        if (danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
-                            PTextButton("重试") { danmakuRetry += 1 }
+                        top.yukonga.miuix.kmp.basic.Text(msg, color = Color.White.copy(alpha = 0.7f), style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2)
+                        if (logic.danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
+                            top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { logic.danmakuRetry += 1 })
                         }
                     }
                 }
@@ -598,208 +592,533 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
             Box(
                 Modifier.align(Alignment.TopStart).fillMaxWidth().padding(top = splitTop).height(splitVideoHeight),
             ) {
-                if (controlsVisible) {
-                    if (miuixStyle) {
-                        Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { PlayerLeftControls() }
-                        Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { PlayerRightControls() }
-                    } else {
-                        Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { MaterialBottomControls() }
-                    }
+                if (logic.controlsVisible) {
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { MiuixLeftControls() }
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { MiuixRightControls() }
                 }
             }
             Box(
                 Modifier.align(Alignment.TopStart).fillMaxSize().padding(top = splitTop + splitVideoHeight),
             ) {
                 DanmakuListPanel(
-                    lines = liveDanmakuList,
+                    lines = logic.liveDanmakuList,
                     state = state,
-                    showDanmaku = showDanmaku,
-                    phase = danmakuPhase,
-                    error = danmakuError,
+                    showDanmaku = logic.showDanmaku,
+                    phase = logic.danmakuPhase,
+                    error = logic.danmakuError,
                     useRealStream = state.useRealStream,
-                    onRetry = { danmakuRetry += 1 },
+                    onRetry = { logic.danmakuRetry += 1 },
                 )
             }
         }
-        // Top chrome (back / name / heart, title pill) follows the same
-        // visibility in both styles: landscape fullscreen syncs with the
-        // tap/countdown controlsVisible, portrait always shows it. Only
-        // the rendering differs (Miuix glass capsule / Material row).
-        val topChromeVisible = !state.playerFullscreen || !landscapeVideo || controlsVisible
-        if (state.playerFullscreen && !inPip && topChromeVisible) {
-            PScrim(
+        // Top chrome (back / name / heart, title pill): landscape fullscreen
+        // syncs with the tap/countdown controlsVisible, portrait always shows it.
+        val topChromeVisible = !state.playerFullscreen || !landscapeVideo || logic.controlsVisible
+        if (state.playerFullscreen && !logic.inPip && topChromeVisible) {
+            top.yukonga.miuix.kmp.glass.GlassCard(
                 modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
-                corner = 999.dp, // pill
-            ) { PText("全屏播放中", color = if (miuixStyle) Color.White else cs.onSurface, miuixStyle = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, materialStyle = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+                cornerRadius = 999.dp, // pill
+                insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                colors = top.yukonga.miuix.kmp.glass.GlassCardDefaults.colors(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    contentColor = Color.White,
+                ),
+            ) { top.yukonga.miuix.kmp.basic.Text("全屏播放中", color = Color.White, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
         }
-        if (!inPip && topChromeVisible) {
-        if (!miuixStyle) {
-            // Material top scrim so the title row stays readable over the picture
-            Box(
-                Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))),
-            )
-        }
-        // top controls: Miuix glass capsule / Material title row
+        if (!logic.inPip && topChromeVisible) {
+        // top controls: glass capsule
         Row(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (miuixStyle) {
-                top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onExit, backdrop = videoBackdrop) {
-                    Icon(miuixSym("back"), contentDescription = "返回", tint = Color.White, modifier = Modifier.size(24.dp))
-                }
-            } else {
-                // FilledTonal defaults: secondaryContainer / onSecondaryContainer, 24dp icon
-                FilledTonalIconButton(onClick = onExit) {
-                    Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
-                }
+            top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onExit, backdrop = videoBackdrop) {
+                MiuixIcon(miuixSym("back"), contentDescription = "返回", tint = Color.White, modifier = Modifier.size(24.dp))
             }
-            val hostText = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer else cs.onSurface
-            val hostSub = if (miuixStyle) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary else cs.onSurfaceVariant
+            val hostText = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer
+            val hostSub = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary
             val followedNow = state.isFollowed(s)
             val heartScale = remember { androidx.compose.animation.core.Animatable(1f) }
             var heartNonce by remember { mutableStateOf(0) }
+            val heartPopSpec = top.yukonga.miuix.kmp.glass.GlassMotion.scaleIn<Float>()
             LaunchedEffect(heartNonce) {
                 if (heartNonce > 0) {
                     heartScale.snapTo(0.6f)
-                    heartScale.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.45f, stiffness = 500f))
+                    heartScale.animateTo(1f, heartPopSpec)
                 }
             }
-            val heartIcon = if (miuixStyle) {
-                miuixSym(if (followedNow) "fav_fill" else "fav")
-            } else if (followedNow) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder
-            val heartTint = if (followedNow) Color(0xFFFF2D55) else if (miuixStyle) hostText else cs.onSurfaceVariant
-            if (miuixStyle) {
-                // Adaptive-width capsule (never stretched across the screen, in
-                // either orientation): avatar + name/status + follow heart at
-                // the capsule's right edge with standard inside margins. No
-                // separate heart button outside the capsule.
-                top.yukonga.miuix.kmp.basic.Card(
-                    modifier = Modifier.height(44.dp)
-                        .widthIn(max = 320.dp),
-                    cornerRadius = 22.dp,
-                    insideMargin = androidx.compose.foundation.layout.PaddingValues(start = 6.dp, end = 6.dp),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxHeight(),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        RemoteImage(s.avatar, s.key, s.name, Modifier.size(32.dp).clip(CircleShape))
-                        Column(Modifier.weight(1f, fill = false)) {
-                            top.yukonga.miuix.kmp.basic.Text(s.name, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2, color = hostText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            top.yukonga.miuix.kmp.basic.Text(if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = hostSub, maxLines = 1)
-                        }
-                        Box(
-                            modifier = Modifier.size(36.dp).clip(CircleShape).clickable {
-                                heartNonce += 1
-                                state.toggleFollow(s)
-                                pokeControls()
-                            },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Icon(
-                                heartIcon,
-                                contentDescription = if (followedNow) "取消关注" else "关注",
-                                tint = heartTint,
-                                modifier = Modifier.size(22.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
-                            )
-                        }
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-            } else {
-                // Adaptive width (never stretched across the screen): avatar +
-                // name/status, then the follow heart right beside the name
-                // with the row's standard 8dp spacing — not pushed to the
-                // screen's far right edge. Long names ellipsize at the cap.
+            val heartIcon = miuixSym(if (followedNow) "fav_fill" else "fav")
+            val heartTint = if (followedNow) Color(0xFFFF2D55) else hostText
+            // Adaptive-width capsule (never stretched across the screen, in
+            // either orientation): avatar + name/status + follow heart at
+            // the capsule's right edge with standard inside margins. No
+            // separate heart button outside the capsule.
+            top.yukonga.miuix.kmp.glass.GlassCard(
+                modifier = Modifier.height(44.dp)
+                    .widthIn(max = 320.dp),
+                cornerRadius = 22.dp,
+                insideMargin = androidx.compose.foundation.layout.PaddingValues(start = 6.dp, end = 6.dp),
+            ) {
                 Row(
-                    modifier = Modifier.widthIn(max = 320.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.fillMaxHeight(),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
+                    RemoteImage(s.avatar, s.key, s.name, Modifier.size(32.dp).clip(CircleShape))
                     Column(Modifier.weight(1f, fill = false)) {
-                        Text(
-                            s.name,
-                            style = MaterialTheme.typography.titleMedium,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = Color.White.copy(alpha = 0.75f),
-                            maxLines = 1,
+                        top.yukonga.miuix.kmp.basic.Text(s.name, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2, color = hostText, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        top.yukonga.miuix.kmp.basic.Text(if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = hostSub, maxLines = 1)
+                    }
+                    Box(
+                        modifier = Modifier.size(36.dp).clip(CircleShape).clickable {
+                            heartNonce += 1
+                            state.toggleFollow(s)
+                            logic.pokeControls()
+                        },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        MiuixIcon(
+                            heartIcon,
+                            contentDescription = if (followedNow) "取消关注" else "关注",
+                            tint = heartTint,
+                            modifier = Modifier.size(22.dp).graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
                         )
                     }
                 }
-                // FilledTonal defaults (secondaryContainer); only the followed red is overridden
-                FilledTonalIconButton(
-                    onClick = { heartNonce += 1; state.toggleFollow(s); pokeControls() },
-                    colors = if (followedNow) IconButtonDefaults.filledTonalIconButtonColors(contentColor = heartTint)
-                        else IconButtonDefaults.filledTonalIconButtonColors(),
-                ) {
-                    Icon(
-                        heartIcon,
-                        contentDescription = "关注",
-                        tint = heartTint,
-                        modifier = Modifier.graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
-                    )
-                }
             }
+            Spacer(Modifier.weight(1f))
         }
-        // title pills
+        // title pill
         Row(
             modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            if (miuixStyle) {
-                top.yukonga.miuix.kmp.basic.Card(
-                    cornerRadius = 999.dp,
-                    insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                ) {
-                    top.yukonga.miuix.kmp.basic.Text(s.title, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-            } else {
-                Surface(
-                    shape = MaterialTheme.shapes.medium,
-                    color = cs.surfaceContainerHigh,
-                ) {
-                    Text(
-                        s.title,
-                        style = MaterialTheme.typography.titleSmall,
-                        color = cs.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    )
-                }
+            top.yukonga.miuix.kmp.glass.GlassCard(
+                cornerRadius = 999.dp,
+                insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+            ) {
+                top.yukonga.miuix.kmp.basic.Text(s.title, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
-        if (!splitLayout && controlsVisible) {
-            if (miuixStyle) {
-                Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { PlayerLeftControls() }
-                Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { PlayerRightControls() }
-            } else {
-                Box(
-                    Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
-                ) { MaterialBottomControls() }
-            }
+        if (!splitLayout && logic.controlsVisible) {
+            Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { MiuixLeftControls() }
+            Box(Modifier.align(Alignment.CenterEnd).padding(end = 12.dp)) { MiuixRightControls() }
         }
         // gesture indicator: brightness / volume, centred on the picture (system style)
-        val level = hudLevel
-        if (level != null && !inPip) {
+        val level = logic.hudLevel
+        if (level != null && !logic.inPip) {
             val cfg = androidx.compose.ui.platform.LocalConfiguration.current
             val surfaceModifier = if (splitLayout) {
                 Modifier.align(Alignment.TopStart).padding(top = splitTop).fillMaxWidth()
                     .height(cfg.screenWidthDp.dp * 9f / 16f)
             } else Modifier.align(Alignment.Center).fillMaxWidth().height(120.dp)
             Box(surfaceModifier, contentAlignment = Alignment.Center) {
-                PScrim(corner = 16.dp) {
+                top.yukonga.miuix.kmp.glass.GlassCard(
+                    cornerRadius = 16.dp,
+                    insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
+                    colors = top.yukonga.miuix.kmp.glass.GlassCardDefaults.colors(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        MiuixIcon(
+                            imageVector = when {
+                                logic.hudKind == 0 -> miuixSym("brightness")
+                                level <= 0f -> miuixSym("volume_off")
+                                else -> miuixSym("volume_up")
+                            },
+                            contentDescription = if (logic.hudKind == 0) "亮度" else "音量",
+                            tint = Color.White,
+                            modifier = Modifier.size(36.dp),
+                        )
+                        // 140dp is the HUD width; track/height/colours are the component's defaults
+                        top.yukonga.miuix.kmp.basic.LinearProgressIndicator(
+                            progress = { level },
+                            modifier = Modifier.width(140.dp),
+                        )
+                    }
+                }
+            }
+        }
+        }
+    }
+        if (logic.showSheet && !logic.inPip) {
+            top.yukonga.miuix.kmp.glass.GlassBottomSheet(
+                show = true,
+                onDismissRequest = { logic.showSheet = false },
+                backdrop = playerBackdrop,
+                // Title/handle rendered by ExpandableSheetContent so the
+                // 横条 can drag up to expand (the sheet's own handle
+                // only dismisses).
+                dragHandleColor = Color.Transparent,
+            ) {
+              ExpandableSheetContent(onDismiss = { logic.showSheet = false }, title = "播放设置") {
+                MiuixPlayerSettings(
+                    state, { logic.showSheet = false }, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
+                    backdrop = playerBackdrop,
+                    showDanmaku = logic.showDanmaku,
+                    onShowDanmakuChange = { on ->
+                        logic.showDanmaku = on
+                        state.danmakuOn = on
+                        state.persist()
+                    },
+                )
+              }
+            }
+        }
+    }
+}
+
+/** Complete Material player shell: own video stage, top title row over a
+ * scrim, bottom floating-toolbar controls, loading/error arrangement,
+ * gesture HUD and settings sheet. No Miuix component and no glass sampling
+ * layer is created or attached here. */
+@Composable
+private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, onExit: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val landscapeVideo = (logic.videoAspect ?: (16f / 9f)) >= 1f
+    // Brightness (left) / volume (right) drags live on the video surface only, so scrolling
+    // the danmaku list below a landscape stream never triggers them (split layout).
+    val videoGestures: Modifier = if (logic.inPip) Modifier else Modifier.pointerInput(s.key) {
+        detectDragGestures(
+            onDrag = { change, amount ->
+                change.consume()
+                if (!logic.controlsVisible) logic.controlsVisible = true
+                logic.pokeControls()
+                // only vertical drags do anything now (left half brightness, right half volume);
+                // horizontal seek gestures were removed
+                if (kotlin.math.abs(amount.y) < kotlin.math.abs(amount.x)) return@detectDragGestures
+                if (change.position.x < size.width / 2f) {
+                    val next = (logic.sysControls.currentBrightness() - amount.y / size.height * 1.2f)
+                    logic.sysControls.setBrightness(next)
+                    logic.hudLevelShow(0, logic.sysControls.currentBrightness())
+                } else {
+                    val next = (logic.sysControls.currentVolume() - amount.y / size.height * 1.2f)
+                    logic.sysControls.setVolume(next)
+                    if (logic.muted) logic.muted = false
+                    logic.exoPlayer?.volume = 1f
+                    logic.hudLevelShow(1, logic.sysControls.currentVolume())
+                }
+            },
+        )
+    }
+    // Media controls: one bottom control bar. Play/pause is the emphasised
+    // primary button in the middle; mute/refresh/settings/fullscreen are
+    // tonal buttons.
+    @Composable
+    fun MaterialBottomControls() {
+        // Expressive floating toolbar at component defaults (container
+        // colour/shape/elevation/padding); play/pause is the emphasised
+        // primary button in the middle.
+        HorizontalFloatingToolbar(expanded = true) {
+            MaterialPlayerFab(
+                if (logic.muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp,
+                if (logic.muted) "取消静音" else "静音",
+                tint = if (logic.muted) Color(0xFFFF2D55) else Color.Unspecified,
+                emphasis = false,
+            ) {
+                logic.pokeControls()
+                logic.muted = !logic.muted
+                val p = logic.exoPlayer
+                if (p != null) p.volume = if (logic.muted) 0f else 1f
+            }
+            MaterialPlayerFab(Icons.Filled.Refresh, "刷新", tint = Color.Unspecified, emphasis = false) { logic.pokeControls(); logic.refreshStream() }
+            MaterialPlayerFab(
+                if (logic.paused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                if (logic.paused) "播放" else "暂停",
+                tint = Color.Unspecified,
+                emphasis = true,
+            ) {
+                logic.pokeControls()
+                logic.paused = !logic.paused
+                val p = logic.exoPlayer
+                if (p != null) { if (logic.paused) p.pause() else p.play() }
+            }
+            MaterialPlayerFab(Icons.Filled.Settings, "设置", tint = Color.Unspecified, emphasis = false) { logic.pokeControls(); logic.showSheet = true }
+            if (logic.videoAspect != null && logic.videoAspect!! >= 1f) {
+                MaterialPlayerFab(
+                    if (state.playerFullscreen) Icons.Filled.FullscreenExit else Icons.Filled.Fullscreen,
+                    "全屏",
+                    tint = Color.Unspecified,
+                    emphasis = false,
+                ) {
+                    logic.pokeControls()
+                    state.playerFullscreen = !state.playerFullscreen
+                }
+            }
+        }
+    }
+    Box(Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier.fillMaxSize().background(cs.surface),
+    ) {
+        // 16:9 or 4:3 or full aspect surface
+        val aspect = when (state.layoutSeg) { "16:9" -> 16f / 9f; "4:3" -> 4f / 3f; else -> null }
+        // Landscape streams watched in portrait: video pinned to the top at 16:9 and the
+        // danmaku shown as a list underneath instead of scrolling over the video.
+        val splitLayout = !logic.inPip && !state.playerFullscreen && landscapeVideo && aspect == null
+        // keep the picture clear of the status bar, the avatar/name bar and the title pill
+        val splitTop = androidx.compose.foundation.layout.WindowInsets.statusBars
+            .asPaddingValues().calculateTopPadding() + 100.dp
+        val videoModifier = when {
+            splitLayout -> Modifier.fillMaxWidth().padding(top = splitTop).aspectRatio(16f / 9f).align(Alignment.TopCenter)
+            aspect != null -> Modifier.fillMaxWidth().aspectRatio(aspect).align(Alignment.Center)
+            else -> Modifier.fillMaxSize()
+        }
+        Box(
+            modifier = videoModifier
+                .then(videoGestures)
+                .pointerInput(s.key) {
+                    detectTapGestures(
+                        onTap = {
+                            logic.controlsVisible = !logic.controlsVisible
+                            logic.pokeControls()
+                        },
+                        onDoubleTap = {
+                            logic.pokeControls()
+                            logic.paused = !logic.paused
+                            val p = logic.exoPlayer
+                            if (p != null) { if (logic.paused) p.pause() else p.play() }
+                        },
+                    )
+                },
+        ) {
+            val currentUrl = logic.streamUrl
+            if (currentUrl != null) {
+                dtv.mobile.ui.player.StreamPlayer(
+                    url = currentUrl,
+                    fullscreen = state.playerFullscreen,
+                    liveMode = true,
+                    zoomToFill = false,
+                    onVideoAspectRatioChanged = { logic.videoAspect = it },
+                    onError = { msg ->
+                        if (msg.startsWith("__retry_http__:") && !logic.httpRetried) {
+                            // Play the http variant instead of displaying the
+                            // marker+URL as an error over a black picture.
+                            logic.httpRetried = true
+                            logic.streamError = null
+                            logic.streamLoading = false
+                            logic.streamUrl = msg.removePrefix("__retry_http__:")
+                        } else {
+                            logic.streamError = logic.sanitizeStreamError(msg)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                    onControllerReady = { logic.exoPlayer = it; PlaybackBridge.player = it },
+                )
+            } else {
+                RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0x22000000), Color(0x99000000)))))
+            }
+            if (!logic.inPip) {
+            if (!state.useRealStream) {
+                Box(Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 112.dp)) {
+                    Text("已关闭真实直播流（演示模式）", color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                }
+            } else if (logic.streamLoading) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("加载播放地址中…", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+                }
+            } else if (logic.streamError != null && logic.streamUrl == null) {
+                Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("播放失败", color = Color.White, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(logic.sanitizeStreamError(logic.streamError), color = Color.White.copy(alpha = 0.75f), style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        logic.streamLoading = true; logic.streamError = null; logic.streamUrl = null
+                        logic.scope.launch {
+                            val r = state.api.resolvePlaybackUrl(s.platform, s.roomId)
+                            r.onSuccess { logic.streamUrl = it; logic.streamLoading = false }
+                                .onFailure { logic.streamError = it.message ?: "播放地址获取失败"; logic.streamLoading = false }
+                        }
+                    }) { Text("重试") }
+                }
+            } else if (logic.streamError != null && logic.streamUrl != null) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    // Error over a playing picture: generic text + retry, never
+                    // the raw stream address.
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(logic.sanitizeStreamError(logic.streamError), color = Color.White, style = MaterialTheme.typography.bodySmall)
+                        TextButton(onClick = { logic.httpRetried = false; logic.refreshStream() }) { Text("重试") }
+                    }
+                }
+            }
+            }
+            if (!logic.inPip && s.isLive && logic.showDanmaku && !splitLayout) {
+                if (!state.useRealStream) {
+                    // explicit demo mode: simulated danmaku
+                    SimulatedDanmaku(state, s, Modifier.fillMaxSize())
+                } else if (logic.liveDanmaku.isNotEmpty()) {
+                    LiveDanmakuOverlay(logic.liveDanmaku, state, Modifier.fillMaxSize())
+                } else {
+                    val phase = logic.danmakuPhase
+                    val msg = when {
+                        logic.danmakuError != null -> logic.danmakuError!!
+                        phase == "Reconnecting" -> "弹幕重连中…"
+                        phase == "Degraded" -> "弹幕已降级，可能收不到消息"
+                        else -> "弹幕连接中…"
+                    }
+                    Row(
+                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 112.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(msg, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+                        if (logic.danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
+                            TextButton(onClick = { logic.danmakuRetry += 1 }) { Text("重试") }
+                        }
+                    }
+                }
+            }
+        }
+        if (splitLayout) {
+            val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+            val splitVideoHeight = cfg.screenWidthDp.dp * 9f / 16f
+            // controls stay on the picture (it is tall enough), not over the danmaku list below
+            Box(
+                Modifier.align(Alignment.TopStart).fillMaxWidth().padding(top = splitTop).height(splitVideoHeight),
+            ) {
+                if (logic.controlsVisible) {
+                    Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 12.dp)) { MaterialBottomControls() }
+                }
+            }
+            Box(
+                Modifier.align(Alignment.TopStart).fillMaxSize().padding(top = splitTop + splitVideoHeight),
+            ) {
+                DanmakuListPanel(
+                    lines = logic.liveDanmakuList,
+                    state = state,
+                    showDanmaku = logic.showDanmaku,
+                    phase = logic.danmakuPhase,
+                    error = logic.danmakuError,
+                    useRealStream = state.useRealStream,
+                    onRetry = { logic.danmakuRetry += 1 },
+                )
+            }
+        }
+        // Top chrome (back / name / heart, title pill): landscape fullscreen
+        // syncs with the tap/countdown controlsVisible, portrait always shows it.
+        val topChromeVisible = !state.playerFullscreen || !landscapeVideo || logic.controlsVisible
+        if (state.playerFullscreen && !logic.inPip && topChromeVisible) {
+            Surface(
+                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
+                shape = RoundedCornerShape(999.dp), // pill
+                color = cs.surfaceContainerHigh,
+                shadowElevation = 6.dp,
+            ) { Text("全屏播放中", color = cs.onSurface, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
+        }
+        if (!logic.inPip && topChromeVisible) {
+        // top scrim so the title row stays readable over the picture
+        Box(
+            Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
+                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent))),
+        )
+        // top controls: title row
+        Row(
+            modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            // FilledTonal defaults: secondaryContainer / onSecondaryContainer, 24dp icon
+            FilledTonalIconButton(onClick = onExit) {
+                Icon(Icons.Filled.ArrowBack, contentDescription = "返回")
+            }
+            val followedNow = state.isFollowed(s)
+            val heartScale = remember { androidx.compose.animation.core.Animatable(1f) }
+            var heartNonce by remember { mutableStateOf(0) }
+            val heartPopSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+            LaunchedEffect(heartNonce) {
+                if (heartNonce > 0) {
+                    heartScale.snapTo(0.6f)
+                    heartScale.animateTo(1f, heartPopSpec)
+                }
+            }
+            val heartIcon = if (followedNow) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder
+            val heartTint = if (followedNow) Color(0xFFFF2D55) else cs.onSurfaceVariant
+            // Adaptive width (never stretched across the screen): avatar +
+            // name/status, then the follow heart right beside the name
+            // with the row's standard 8dp spacing — not pushed to the
+            // screen's far right edge. Long names ellipsize at the cap.
+            Row(
+                modifier = Modifier.widthIn(max = 320.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
+                Column(Modifier.weight(1f, fill = false)) {
+                    Text(
+                        s.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        if (s.isLive) "直播中 · ${formatViewerText(s.viewer)}" else "未开播",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color.White.copy(alpha = 0.75f),
+                        maxLines = 1,
+                    )
+                }
+            }
+            // FilledTonal defaults (secondaryContainer); only the followed red is overridden
+            FilledTonalIconButton(
+                onClick = { heartNonce += 1; state.toggleFollow(s); logic.pokeControls() },
+                colors = if (followedNow) IconButtonDefaults.filledTonalIconButtonColors(contentColor = heartTint)
+                    else IconButtonDefaults.filledTonalIconButtonColors(),
+            ) {
+                Icon(
+                    heartIcon,
+                    contentDescription = "关注",
+                    tint = heartTint,
+                    modifier = Modifier.graphicsLayer { scaleX = heartScale.value; scaleY = heartScale.value },
+                )
+            }
+        }
+        // title pill
+        Row(
+            modifier = Modifier.align(Alignment.TopStart).statusBarsPadding().padding(top = 64.dp, start = 16.dp, end = 16.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Surface(
+                shape = MaterialTheme.shapes.medium,
+                color = cs.surfaceContainerHigh,
+            ) {
+                Text(
+                    s.title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = cs.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                )
+            }
+        }
+        if (!splitLayout && logic.controlsVisible) {
+            Box(
+                Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 16.dp),
+            ) { MaterialBottomControls() }
+        }
+        // gesture indicator: brightness / volume, centred on the picture (system style)
+        val level = logic.hudLevel
+        if (level != null && !logic.inPip) {
+            val cfg = androidx.compose.ui.platform.LocalConfiguration.current
+            val surfaceModifier = if (splitLayout) {
+                Modifier.align(Alignment.TopStart).padding(top = splitTop).fillMaxWidth()
+                    .height(cfg.screenWidthDp.dp * 9f / 16f)
+            } else Modifier.align(Alignment.Center).fillMaxWidth().height(120.dp)
+            Box(surfaceModifier, contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = cs.surfaceContainerHigh,
+                    shadowElevation = 6.dp,
+                ) {
                     Column(
                         modifier = Modifier.padding(horizontal = 24.dp, vertical = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -807,146 +1126,133 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     ) {
                         Icon(
                             imageVector = when {
-                                hudKind == 0 -> miuixOr(Icons.Filled.BrightnessMedium, miuixSym("brightness"))
-                                level <= 0f -> miuixOr(Icons.Filled.VolumeOff, miuixSym("volume_off"))
-                                else -> miuixOr(Icons.Filled.VolumeUp, miuixSym("volume_up"))
+                                logic.hudKind == 0 -> Icons.Filled.BrightnessMedium
+                                level <= 0f -> Icons.Filled.VolumeOff
+                                else -> Icons.Filled.VolumeUp
                             },
-                            contentDescription = if (hudKind == 0) "亮度" else "音量",
-                            tint = if (miuixStyle) Color.White else cs.onSurface,
+                            contentDescription = if (logic.hudKind == 0) "亮度" else "音量",
+                            tint = cs.onSurface,
                             modifier = Modifier.size(36.dp),
                         )
-                        // 140dp is the HUD width; track/height/colours are each component's defaults
-                        if (miuixStyle) {
-                            top.yukonga.miuix.kmp.basic.LinearProgressIndicator(
-                                progress = { level },
-                                modifier = Modifier.width(140.dp),
-                            )
-                        } else {
-                            MaterialLinearProgressIndicator(
-                                progress = { level },
-                                modifier = Modifier.width(140.dp),
-                            )
-                        }
+                        // 140dp is the HUD width; track/height/colours are the component's defaults
+                        MaterialLinearProgressIndicator(
+                            progress = { level },
+                            modifier = Modifier.width(140.dp),
+                        )
                     }
                 }
             }
         }
+        }
     }
-    }
-        if (showSheet && !inPip) {
-            if (miuixStyle) {
-                top.yukonga.miuix.kmp.glass.GlassBottomSheet(
-                    show = true,
-                    onDismissRequest = { showSheet = false },
-                    backdrop = playerBackdrop,
-                    // Title/handle rendered by ExpandableSheetContent so the
-                    // 横条 can drag up to expand (the sheet's own handle
-                    // only dismisses).
-                    dragHandleColor = Color.Transparent,
-                ) {
-                  ExpandableSheetContent(onDismiss = { showSheet = false }, title = "播放设置") {
-                    MiuixPlayerSettings(
-                        state, { showSheet = false }, playbackOptions, selectedLine, selectedQuality, ::reloadWith,
-                        backdrop = playerBackdrop,
-                        showDanmaku = showDanmaku,
-                        onShowDanmakuChange = { on ->
-                            showDanmaku = on
-                            state.danmakuOn = on
-                            state.persist()
-                        },
-                    )
-                  }
-                }
-            } else {
-                val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-                MaterialSheetDismissOnCollapse(playerSheetState) { showSheet = false }
-                val playerSheetScope = rememberCoroutineScope()
-                // Pulling the settings content up expands the half sheet
-                // first; without this the scrollable column eats the drag
-                // and the sheet never leaves PartiallyExpanded.
-                val playerExpandConnection = remember(playerSheetState) {
-                    object : NestedScrollConnection {
-                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                            if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                            // Trigger expansion once, then let the native sheet drag /
-                            // content scroll follow the finger: consuming every delta
-                            // and re-launching expand() made the sheet chase an
-                            // animation instead of the finger (not 规范 behaviour).
-                            if (playerSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
-                                playerSheetScope.launch { playerSheetState.expand() }
-                            }
-                            return Offset.Zero
+        if (logic.showSheet && !logic.inPip) {
+            val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+            MaterialSheetDismissOnCollapse(playerSheetState) { logic.showSheet = false }
+            val playerSheetScope = rememberCoroutineScope()
+            // Pulling the settings content up expands the half sheet
+            // first; without this the scrollable column eats the drag
+            // and the sheet never leaves PartiallyExpanded.
+            val playerExpandConnection = remember(playerSheetState) {
+                object : NestedScrollConnection {
+                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                        if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                        // Trigger expansion once, then let the native sheet drag /
+                        // content scroll follow the finger: consuming every delta
+                        // and re-launching expand() made the sheet chase an
+                        // animation instead of the finger (not 规范 behaviour).
+                        if (playerSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
+                            playerSheetScope.launch { playerSheetState.expand() }
                         }
+                        return Offset.Zero
                     }
                 }
-                ModalBottomSheet(
-                    onDismissRequest = { showSheet = false },
-                    sheetState = playerSheetState,
-                    modifier = Modifier.nestedScroll(playerExpandConnection),
-                ) {
-                    Text(
-                        "播放设置",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = cs.onSurface,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                    )
-                    MaterialPlayerSettings(
-                        state, playbackOptions, selectedLine, selectedQuality, ::reloadWith,
-                        showDanmaku = showDanmaku,
-                        onShowDanmakuChange = { on ->
-                            showDanmaku = on
-                            state.danmakuOn = on
-                            state.persist()
-                        },
-                    )
-                }
+            }
+            ModalBottomSheet(
+                onDismissRequest = { logic.showSheet = false },
+                sheetState = playerSheetState,
+                modifier = Modifier.nestedScroll(playerExpandConnection),
+            ) {
+                Text(
+                    "播放设置",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = cs.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                )
+                MaterialPlayerSettings(
+                    state, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
+                    showDanmaku = logic.showDanmaku,
+                    onShowDanmakuChange = { on ->
+                        logic.showDanmaku = on
+                        state.danmakuOn = on
+                        state.persist()
+                    },
+                )
             }
         }
     }
 }
 
+/** Player control button dispatcher (signature kept for existing callers);
+ * each style has its own implementation, icon renderer and pop motion. */
 @Composable
 fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.Unspecified, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null, emphasis: Boolean = false, onClick: () -> Unit) {
-    // icon swaps (mute/unmute, play/pause) pop with a spring instead of hard-cutting
+    if (LocalMiuixStyle.current) {
+        MiuixPlayerFab(icon, label, tint, backdrop, onClick)
+    } else {
+        MaterialPlayerFab(icon, label, tint, emphasis, onClick)
+    }
+}
+
+/** Miuix player button: GlassIconButton over the video backdrop, Miuix Icon,
+ * GlassMotion scale-in pop when the icon swaps (mute/play). */
+@Composable
+private fun MiuixPlayerFab(icon: ImageVector, label: String, tint: Color, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?, onClick: () -> Unit) {
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(icon) {
         pop.snapTo(0.7f)
-        pop.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.5f, stiffness = 600f))
+        pop.animateTo(1f, top.yukonga.miuix.kmp.glass.GlassMotion.scaleIn())
     }
-    if (LocalMiuixStyle.current) {
-        top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onClick, backdrop = backdrop) {
+    top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onClick, backdrop = backdrop) {
+        MiuixIcon(
+            icon, contentDescription = label,
+            tint = if (tint == Color.Unspecified) Color.White else tint,
+            modifier = Modifier.size(24.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+        )
+    }
+}
+
+/** Material player button: Filled (emphasis) / FilledTonal at component
+ * defaults, expressive MotionScheme spatial pop on icon swap. Only the
+ * muted red overrides the content colour. */
+@Composable
+private fun MaterialPlayerFab(icon: ImageVector, label: String, tint: Color, emphasis: Boolean, onClick: () -> Unit) {
+    val pop = remember { androidx.compose.animation.core.Animatable(1f) }
+    val popSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(icon) {
+        pop.snapTo(0.7f)
+        pop.animateTo(1f, popSpec)
+    }
+    if (emphasis) {
+        FilledIconButton(
+            onClick = onClick,
+            modifier = Modifier.size(56.dp),
+        ) {
             Icon(
                 icon, contentDescription = label,
-                tint = if (tint == Color.Unspecified) Color.White else tint,
-                modifier = Modifier.size(24.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
             )
         }
     } else {
-        // Material media buttons at component defaults: Filled = primary/onPrimary,
-        // FilledTonal = secondaryContainer/onSecondaryContainer. Only the muted red
-        // overrides the content colour. Emphasis keeps the expressive 56dp/28dp size.
-        if (emphasis) {
-            FilledIconButton(
-                onClick = onClick,
-                modifier = Modifier.size(56.dp),
-            ) {
-                Icon(
-                    icon, contentDescription = label,
-                    modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-                )
-            }
-        } else {
-            FilledTonalIconButton(
-                onClick = onClick,
-                colors = if (tint == Color.Unspecified) IconButtonDefaults.filledTonalIconButtonColors()
-                    else IconButtonDefaults.filledTonalIconButtonColors(contentColor = tint),
-            ) {
-                Icon(
-                    icon, contentDescription = label,
-                    tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint,
-                    modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value },
-                )
-            }
+        FilledTonalIconButton(
+            onClick = onClick,
+            colors = if (tint == Color.Unspecified) IconButtonDefaults.filledTonalIconButtonColors()
+                else IconButtonDefaults.filledTonalIconButtonColors(contentColor = tint),
+        ) {
+            Icon(
+                icon, contentDescription = label,
+                tint = if (tint == Color.Unspecified) androidx.compose.material3.LocalContentColor.current else tint,
+                modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+            )
         }
     }
 }
@@ -968,7 +1274,7 @@ private fun MiuixPlayerSettings(
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
     val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-    var newKw by remember { mutableStateOf("") }
+    val newKwState = androidx.compose.foundation.text.input.rememberTextFieldState()
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -1014,14 +1320,13 @@ private fun MiuixPlayerSettings(
             )
         }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕屏蔽关键词")
-        top.yukonga.miuix.kmp.basic.TextField(
-            value = newKw,
-            onValueChange = { newKw = it },
+        top.yukonga.miuix.kmp.glass.GlassTextField(
+            state = newKwState,
             label = "输入关键词",
             modifier = Modifier.fillMaxWidth(),
             trailingIcon = {
-                if (newKw.isNotBlank()) {
-                    top.yukonga.miuix.kmp.basic.TextButton(text = "添加", onClick = { state.addBlockKeyword(newKw); newKw = "" })
+                if (newKwState.text.isNotBlank()) {
+                    top.yukonga.miuix.kmp.basic.TextButton(text = "添加", onClick = { state.addBlockKeyword(newKwState.text.toString()); newKwState.setTextAndPlaceCursorAtEnd("") })
                 }
             },
         )
@@ -1035,7 +1340,7 @@ private fun MiuixPlayerSettings(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             top.yukonga.miuix.kmp.basic.Text(kw, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
-                            Icon(miuixSym("close"), contentDescription = "删除关键词", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
+                            MiuixIcon(miuixSym("close"), contentDescription = "删除关键词", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }
@@ -1197,11 +1502,12 @@ private fun MaterialPlayerSettings(
         if (state.danmuBlockKeywords.isNotEmpty()) {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(state.danmuBlockKeywords) { kw ->
-                    AssistChip(
+                    InputChip(
+                        selected = false,
                         onClick = { state.removeBlockKeyword(kw) },
                         label = { Text(kw) },
                         trailingIcon = {
-                            Icon(Icons.Filled.Close, contentDescription = "删除关键词", modifier = Modifier.size(AssistChipDefaults.IconSize))
+                            Icon(Icons.Filled.Close, contentDescription = "删除关键词", modifier = Modifier.size(InputChipDefaults.IconSize))
                         },
                     )
                 }
@@ -1226,58 +1532,39 @@ private fun MaterialPlayerSettings(
     }
 }
 
-/** KernelSU ExpressiveTabRow form (pill ripple, titleSmall, surfaceContainer track)
- * on a scrollable row, so long quality/line labels keep their natural width instead
- * of truncating in an equal-width PrimaryTabRow. */
+/** Material single-choice option group: SegmentedButton for short option
+ * sets, FilterChip row for many/long labels (quality/line names must not
+ * truncate in equal-width segments). No Tab component is used for options. */
 @Composable
 private fun MaterialExpressiveTabRow(tabs: List<String>, selected: Int, onSelect: (Int) -> Unit) {
     if (tabs.isEmpty()) return
     val safe = selected.coerceIn(0, tabs.lastIndex)
-    PrimaryScrollableTabRow(
-        selectedTabIndex = safe,
-        containerColor = MaterialTheme.colorScheme.surfaceContainer,
-        divider = {},
-        edgePadding = 0.dp,
-    ) {
-        tabs.forEachIndexed { idx, label ->
-            val isSel = idx == safe
-            val interactionSource = remember { MutableInteractionSource() }
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .selectable(
-                        selected = isSel,
-                        interactionSource = interactionSource,
-                        indication = null,
-                        role = Role.Tab,
-                        onClick = { onSelect(idx) },
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .padding(vertical = 8.dp)
-                        .clip(CircleShape)
-                        .indication(interactionSource, ripple()),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = label,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                        color = if (isSel) androidx.compose.material3.LocalContentColor.current
-                            else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
+    if (tabs.size <= 4 && tabs.all { it.length <= 6 }) {
+        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+            tabs.forEachIndexed { idx, label ->
+                SegmentedButton(
+                    selected = idx == safe,
+                    onClick = { onSelect(idx) },
+                    shape = SegmentedButtonDefaults.itemShape(index = idx, count = tabs.size),
+                    label = { Text(label, maxLines = 1, softWrap = false) },
+                )
+            }
+        }
+    } else {
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            itemsIndexed(tabs) { idx, label ->
+                FilterChip(
+                    selected = idx == safe,
+                    onClick = { onSelect(idx) },
+                    label = { Text(label, maxLines = 1, softWrap = false) },
+                )
             }
         }
     }
 }
 
-/** Danmaku list shown under the video for landscape streams watched in portrait. */
-@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+/** Danmaku list dispatcher (signature kept); each style has its own panel
+ * implementation below (container, type scale, colours, retry button). */
 @Composable
 fun DanmakuListPanel(
     lines: List<Pair<String, String>>,
@@ -1288,72 +1575,81 @@ fun DanmakuListPanel(
     useRealStream: Boolean,
     onRetry: () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
-    val mx = LocalMiuixStyle.current
-    val mc = if (mx) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme else null
+    if (LocalMiuixStyle.current) {
+        MiuixDanmakuListPanel(lines, state, showDanmaku, phase, error, useRealStream, onRetry)
+    } else {
+        MaterialDanmakuListPanel(lines, state, showDanmaku, phase, error, useRealStream, onRetry)
+    }
+}
+
+private fun danmakuStatusText(showDanmaku: Boolean, useRealStream: Boolean, phase: String?, error: String?): String? = when {
+    !showDanmaku -> "已关闭"
+    !useRealStream -> "演示模式"
+    error != null -> error
+    phase == "Reconnecting" -> "重连中…"
+    phase == "Degraded" -> "已降级"
+    else -> null
+}
+
+private fun danmakuEmptyHint(showDanmaku: Boolean, useRealStream: Boolean, phase: String?): String = when {
+    !showDanmaku -> "弹幕已关闭"
+    !useRealStream -> "演示模式下没有真实弹幕"
+    phase == "Degraded" -> "弹幕连接异常，正在自动重试"
+    else -> "弹幕连接中…"
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MiuixDanmakuListPanel(
+    lines: List<Pair<String, String>>,
+    state: AppState,
+    showDanmaku: Boolean,
+    phase: String?,
+    error: String?,
+    useRealStream: Boolean,
+    onRetry: () -> Unit,
+) {
+    val mc = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
+    val visible = if (state.danmuBlockKeywords.isEmpty()) lines else lines.filter { !state.isBlockedDanmaku(it.second) }
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = if (mx) 12.dp else 16.dp, vertical = if (mx) 8.dp else 12.dp),
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            if (mx) {
-                top.yukonga.miuix.kmp.basic.Text(
-                    "弹幕", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
-                    fontWeight = FontWeight.SemiBold, color = mc!!.onBackground,
-                )
-            } else Text("弹幕", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+            top.yukonga.miuix.kmp.basic.Text(
+                "弹幕", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
+                fontWeight = FontWeight.SemiBold, color = mc.onBackground,
+            )
             Spacer(Modifier.width(8.dp))
-            val count = if (state.danmuBlockKeywords.isEmpty()) lines.size else lines.count { !state.isBlockedDanmaku(it.second) }
-            if (mx) {
-                top.yukonga.miuix.kmp.basic.Text(
-                    "$count 条", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
-                    color = mc!!.onSurfaceVariantSummary, modifier = Modifier.weight(1f),
-                )
-            } else Text("$count 条", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
-            val status = when {
-                !showDanmaku -> "已关闭"
-                !useRealStream -> "演示模式"
-                error != null -> error
-                phase == "Reconnecting" -> "重连中…"
-                phase == "Degraded" -> "已降级"
-                else -> null
-            }
+            top.yukonga.miuix.kmp.basic.Text(
+                "${visible.size} 条", style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                color = mc.onSurfaceVariantSummary, modifier = Modifier.weight(1f),
+            )
+            val status = danmakuStatusText(showDanmaku, useRealStream, phase, error)
             if (status != null) {
-                if (mx) {
-                    top.yukonga.miuix.kmp.basic.Text(status, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = mc!!.onSurfaceVariantSummary)
-                    if (showDanmaku && (error != null || phase == "Reconnecting" || phase == "Degraded")) {
-                        top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = onRetry)
-                    }
-                } else {
-                    Text(status, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
-                    if (showDanmaku && (error != null || phase == "Reconnecting" || phase == "Degraded")) {
-                        TextButton(onClick = onRetry) { Text("重试") }
-                    }
+                top.yukonga.miuix.kmp.basic.Text(status, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, color = mc.onSurfaceVariantSummary)
+                if (showDanmaku && (error != null || phase == "Reconnecting" || phase == "Degraded")) {
+                    top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = onRetry)
                 }
             }
         }
-        val visible = if (state.danmuBlockKeywords.isEmpty()) lines else lines.filter { !state.isBlockedDanmaku(it.second) }
         if (visible.isEmpty()) {
-            val hint = when {
-                !showDanmaku -> "弹幕已关闭"
-                !useRealStream -> "演示模式下没有真实弹幕"
-                phase == "Degraded" -> "弹幕连接异常，正在自动重试"
-                else -> "弹幕连接中…"
-            }
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                if (mx) top.yukonga.miuix.kmp.basic.Text(hint, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = mc!!.onSurfaceVariantSummary)
-                else Text(hint, style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+                top.yukonga.miuix.kmp.basic.Text(
+                    danmakuEmptyHint(showDanmaku, useRealStream, phase),
+                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                    color = mc.onSurfaceVariantSummary,
+                )
             }
-        } else if (mx) {
-            // B scheme: faint fill only, no card border/box
-            // B scheme faint fill at the Miuix Card corner radius
+        } else {
+            // Faint fill only, no card border/box, at the Miuix Card corner radius.
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f)
                     .clip(RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius))
-                    .background(mc!!.surfaceContainer.copy(alpha = 0.45f))
+                    .background(mc.surfaceContainer.copy(alpha = 0.45f))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
             ) {
-                androidx.compose.foundation.lazy.LazyColumn(
+                LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     reverseLayout = true,
@@ -1368,7 +1664,7 @@ fun DanmakuListPanel(
                             if (user.isNotBlank()) {
                                 top.yukonga.miuix.kmp.basic.Text(
                                     user,
-                                    color = mc!!.primary.copy(alpha = alpha),
+                                    color = mc.primary.copy(alpha = alpha),
                                     style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp),
                                     fontWeight = FontWeight.Medium,
                                     maxLines = 1,
@@ -1377,65 +1673,105 @@ fun DanmakuListPanel(
                             }
                             top.yukonga.miuix.kmp.basic.Text(
                                 content,
-                                color = mc!!.onSurface.copy(alpha = 0.9f * alpha),
+                                color = mc.onSurface.copy(alpha = 0.9f * alpha),
                                 style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = state.dmSize.sp),
                             )
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun MaterialDanmakuListPanel(
+    lines: List<Pair<String, String>>,
+    state: AppState,
+    showDanmaku: Boolean,
+    phase: String?,
+    error: String?,
+    useRealStream: Boolean,
+    onRetry: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val visible = if (state.danmuBlockKeywords.isEmpty()) lines else lines.filter { !state.isBlockedDanmaku(it.second) }
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("弹幕", style = MaterialTheme.typography.titleMedium, color = cs.onSurface)
+            Spacer(Modifier.width(8.dp))
+            Text("${visible.size} 条", style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant, modifier = Modifier.weight(1f))
+            val status = danmakuStatusText(showDanmaku, useRealStream, phase, error)
+            if (status != null) {
+                Text(status, style = MaterialTheme.typography.labelMedium, color = cs.onSurfaceVariant)
+                if (showDanmaku && (error != null || phase == "Reconnecting" || phase == "Degraded")) {
+                    TextButton(onClick = onRetry) { Text("重试") }
+                }
+            }
+        }
+        if (visible.isEmpty()) {
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                Text(
+                    danmakuEmptyHint(showDanmaku, useRealStream, phase),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = cs.onSurfaceVariant,
+                )
+            }
         } else {
-            // B scheme: faint fill only, no card border/box
-            // Material B scheme: surfaceContainerLow fill, large corner, no border
+            // surfaceContainerLow fill, extraLarge corner, no border.
             Box(
                 modifier = Modifier.fillMaxWidth().weight(1f)
                     .clip(MaterialTheme.shapes.extraLarge)
                     .background(cs.surfaceContainerLow),
             ) {
-            androidx.compose.foundation.lazy.LazyColumn(
-                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                reverseLayout = true,
-            ) {
-                // upstream style: "user  content"; anonymous senders show only the content
-                items(visible.takeLast(120)) { (user, content) ->
-                    val alpha = state.dmOpacity
-                    androidx.compose.foundation.layout.FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        if (user.isNotBlank()) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    reverseLayout = true,
+                ) {
+                    items(visible.takeLast(120)) { (user, content) ->
+                        val alpha = state.dmOpacity
+                        androidx.compose.foundation.layout.FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            if (user.isNotBlank()) {
+                                Text(
+                                    user,
+                                    color = cs.primary.copy(alpha = alpha),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp),
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
                             Text(
-                                user,
-                                color = cs.primary.copy(alpha = alpha),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = (state.dmSize - 2f).coerceAtLeast(11f).sp),
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                                content,
+                                color = cs.onSurface.copy(alpha = 0.9f * alpha),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
                             )
                         }
-                        Text(
-                            content,
-                            color = cs.onSurface.copy(alpha = 0.9f * alpha),
-                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
-                        )
                     }
                 }
-            }
             }
         }
     }
 }
 
+/** Pure danmaku scroll progress (no visuals): shared by both style overlays.
+ * Inactive (no lines) stops the frame loop so glass sampling can idle. */
 @Composable
-fun SimulatedDanmaku(state: AppState, s: Streamer, modifier: Modifier) {
-    val msgs = listOf("今晚状态不错","来了来了","主播好厉害","这波操作可以","666","稳住能赢","冲鸭","关注了","几点下播呀")
-    val count = 12
+private fun rememberDanmakuProgress(active: Boolean): androidx.compose.runtime.State<Float> {
     val progress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    LaunchedEffect(s.key) {
+    LaunchedEffect(active) {
+        if (!active) return@LaunchedEffect
         var last = 0L
         while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
+            withFrameNanos { now ->
                 if (last != 0L) {
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
                     progress.value = (progress.value + dt * 0.22f) % 1f
@@ -1444,65 +1780,40 @@ fun SimulatedDanmaku(state: AppState, s: Streamer, modifier: Modifier) {
             }
         }
     }
-    val area = (state.dmArea.coerceIn(1, 4)) / 4f
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
-        val w = maxWidth
-        val h = maxHeight
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        val wPx = with(density) { w.toPx() }
-        val items = remember { List(count) { i -> Triple(i, ((i * 37) % 100) / 100f, 0.75f + (i % 5) * 0.08f) } }
-        items.forEach { (i, lane, speed) ->
-            val top = h * (0.04f + lane * 0.90f * area)
-            Box(
-                Modifier
-                    .offset(y = top)
-                    .graphicsLayer {
-                        // read progress in the draw/layer phase only: no recomposition per frame
-                        val xf = 1.05f - ((progress.value * speed + i * 0.13f) % 1f) * 1.25f
-                        translationX = wPx * xf
-                    },
-            ) {
-                PText(
-                    msgs[i % msgs.size],
-                    color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
-                    fontSize = state.dmSize.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), RoundedCornerShape(4.dp)).padding(horizontal = 3.dp),
-                )
-            }
-        }
+    return progress
+}
+
+@Composable
+fun SimulatedDanmaku(state: AppState, s: Streamer, modifier: Modifier) {
+    val msgs = listOf("今晚状态不错", "来了来了", "主播好厉害", "这波操作可以", "666", "稳住能赢", "冲鸭", "关注了", "几点下播呀")
+    if (LocalMiuixStyle.current) {
+        MiuixDanmakuOverlay(msgs, state, modifier, simulated = true)
+    } else {
+        MaterialDanmakuOverlay(msgs, state, modifier, simulated = true)
     }
 }
 
 @Composable
 fun LiveDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier) {
-    val progress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
-    // No lines -> no frame loop: withFrameNanos forever kept the frame
-    // clock (and glass blur sampling) running at full rate indefinitely.
-    LaunchedEffect(lines.isEmpty()) {
-        if (lines.isEmpty()) return@LaunchedEffect
-        var last = 0L
-        while (true) {
-            androidx.compose.runtime.withFrameNanos { now ->
-                if (last != 0L) {
-                    val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    progress.value = (progress.value + dt * 0.22f) % 1f
-                }
-                last = now
-            }
-        }
+    if (LocalMiuixStyle.current) {
+        MiuixDanmakuOverlay(lines, state, modifier, simulated = false)
+    } else {
+        MaterialDanmakuOverlay(lines, state, modifier, simulated = false)
     }
+}
+
+/** Miuix danmaku overlay: white text over video (functional), Miuix text
+ * style and squircle-backed pill container. */
+@Composable
+private fun MiuixDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier, simulated: Boolean) {
+    val progress = rememberDanmakuProgress(lines.isNotEmpty())
     val area = (state.dmArea.coerceIn(1, 4)) / 4f
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
-        val w = maxWidth
-        val h = maxHeight
-        val density = androidx.compose.ui.platform.LocalDensity.current
-        val wPx = with(density) { w.toPx() }
-        val visible = remember(lines) { lines.takeLast(14) }
+        val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
+        val visible = if (simulated) List(12) { lines[it % lines.size] } else lines.takeLast(14)
         visible.forEachIndexed { i, line ->
             val lane = ((i * 37) % 100) / 100f
-            val top = h * (0.04f + lane * 0.90f * area)
+            val top = maxHeight * (0.04f + lane * 0.90f * area)
             val speed = 0.75f + (i % 5) * 0.08f
             Box(
                 Modifier
@@ -1512,13 +1823,51 @@ fun LiveDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier)
                         translationX = wPx * xf
                     },
             ) {
-                PText(
+                top.yukonga.miuix.kmp.basic.Text(
                     line,
                     color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
-                    fontSize = state.dmSize.sp,
+                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = state.dmSize.sp),
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
-                    modifier = Modifier.background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), RoundedCornerShape(4.dp)).padding(horizontal = 3.dp),
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius / 4))
+                        .padding(horizontal = 3.dp),
+                )
+            }
+        }
+    }
+}
+
+/** Material danmaku overlay: white text over video (functional), Material
+ * typography and shapes.extraSmall container. */
+@Composable
+private fun MaterialDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier, simulated: Boolean) {
+    val progress = rememberDanmakuProgress(lines.isNotEmpty())
+    val area = (state.dmArea.coerceIn(1, 4)) / 4f
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
+        val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
+        val visible = if (simulated) List(12) { lines[it % lines.size] } else lines.takeLast(14)
+        visible.forEachIndexed { i, line ->
+            val lane = ((i * 37) % 100) / 100f
+            val top = maxHeight * (0.04f + lane * 0.90f * area)
+            val speed = 0.75f + (i % 5) * 0.08f
+            Box(
+                Modifier
+                    .offset(y = top)
+                    .graphicsLayer {
+                        val xf = 1.05f - ((progress.value * speed + i * 0.13f) % 1f) * 1.25f
+                        translationX = wPx * xf
+                    },
+            ) {
+                Text(
+                    line,
+                    color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), MaterialTheme.shapes.extraSmall)
+                        .padding(horizontal = 3.dp),
                 )
             }
         }
@@ -1537,11 +1886,6 @@ private fun danmakuFailureText(f: dtv.mobile.repo.DanmakuFailure): String = when
     dtv.mobile.repo.DanmakuFailure.Unknown -> "未知错误"
 }
 
-/** Miuix symbol icons for the player controls when the Miuix style is active. */
-@Composable
-internal fun miuixOr(standard: androidx.compose.ui.graphics.vector.ImageVector, miuix: androidx.compose.ui.graphics.vector.ImageVector): androidx.compose.ui.graphics.vector.ImageVector =
-    if (LocalMiuixStyle.current) miuix else standard
-
 internal fun miuixSym(name: String): androidx.compose.ui.graphics.vector.ImageVector = when (name) {
     "volume_up" -> MiuixIcons.Symbol.MxVolumeUp.toImageVector()
     "volume_off" -> MiuixIcons.Symbol.MxVolumeOff.toImageVector()
@@ -1556,73 +1900,4 @@ internal fun miuixSym(name: String): androidx.compose.ui.graphics.vector.ImageVe
     "brightness" -> MiuixIcons.Symbol.MxDisplayBrightness.toImageVector()
     "close" -> MiuixIcons.Symbol.MxClose.toImageVector()
     else -> MiuixIcons.Symbol.MxSettings.toImageVector()
-}
-
-/** Player overlay text dispatch: Miuix textStyles in the Miuix style, Material
- * typography in the Material style; the two never share a visual spec. [fontSize]
- * is only for the user-configured danmaku size. */
-@Composable
-private fun PText(
-    text: String,
-    modifier: Modifier = Modifier,
-    color: Color = Color.Unspecified,
-    miuixStyle: TextStyle? = null,
-    materialStyle: TextStyle? = null,
-    fontSize: androidx.compose.ui.unit.TextUnit = androidx.compose.ui.unit.TextUnit.Unspecified,
-    fontWeight: FontWeight? = null,
-    textAlign: androidx.compose.ui.text.style.TextAlign? = null,
-    maxLines: Int = Int.MAX_VALUE,
-) {
-    if (LocalMiuixStyle.current) {
-        val base = miuixStyle ?: top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2
-        top.yukonga.miuix.kmp.basic.Text(
-            text = text, modifier = modifier,
-            color = if (color == Color.Unspecified) top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface else color,
-            style = if (fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) base else base.copy(fontSize = fontSize),
-            fontWeight = fontWeight, textAlign = textAlign, maxLines = maxLines,
-        )
-    } else {
-        val base = materialStyle ?: MaterialTheme.typography.bodyMedium
-        Text(
-            text, modifier = modifier, color = color,
-            style = if (fontSize == androidx.compose.ui.unit.TextUnit.Unspecified) base else base.copy(fontSize = fontSize),
-            fontWeight = fontWeight, textAlign = textAlign, maxLines = maxLines,
-        )
-    }
-}
-
-/** Miuix Card (dark scrim colour) replacing Material Surface in the Miuix player overlays. */
-@Composable
-private fun PScrim(
-    modifier: Modifier = Modifier,
-    corner: androidx.compose.ui.unit.Dp = 16.dp,
-    content: @Composable () -> Unit,
-) {
-    if (LocalMiuixStyle.current) {
-        top.yukonga.miuix.kmp.basic.Card(
-            modifier = modifier,
-            cornerRadius = corner,
-            insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
-            colors = top.yukonga.miuix.kmp.basic.CardDefaults.defaultColors(
-                color = Color.Black.copy(alpha = 0.55f),
-                contentColor = Color.White,
-            ),
-        ) { content() }
-    } else {
-        Surface(
-            modifier = modifier,
-            shape = RoundedCornerShape(corner),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            shadowElevation = 6.dp,
-        ) { content() }
-    }
-}
-
-@Composable
-private fun PTextButton(text: String, onClick: () -> Unit) {
-    if (LocalMiuixStyle.current) {
-        top.yukonga.miuix.kmp.basic.TextButton(text = text, onClick = onClick)
-    } else {
-        TextButton(onClick = onClick) { Text(text) }
-    }
 }

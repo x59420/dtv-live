@@ -35,7 +35,6 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.border
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.rememberScrollState
@@ -99,10 +98,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.isSpecified
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -284,10 +281,8 @@ private fun CategoryTabs(
 private fun AnimatedCheck(selected: Boolean) {
     val progress by androidx.compose.animation.core.animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = androidx.compose.animation.core.spring(
-            dampingRatio = 0.55f,
-            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
-        ),
+        // Glass popup spec spring (folmeSpring via GlassMotion), no hand-tuned spring.
+        animationSpec = GlassMotion.popupEnter(),
         label = "checkDraw",
     )
     Icon(
@@ -386,29 +381,39 @@ private fun MiuixTextToolbarHost(content: @Composable () -> Unit) {
                 properties = PopupProperties(focusable = false),
             ) {
                 val c = miuixColors()
+                // Glass popup form (GlassPopupDefaults): 24dp corner,
+                // 8dp vertical content padding, 44dp minimum item height.
                 Row(
                     modifier = Modifier
-                        .shadow(8.dp, RoundedCornerShape(999.dp))
-                        .squircleClip(999.dp)
+                        .shadow(8.dp, RoundedCornerShape(GlassPopupDefaults.CornerRadius))
+                        .squircleClip(GlassPopupDefaults.CornerRadius)
                         .background(c.surfaceVariant)
-                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        .padding(
+                            horizontal = GlassPopupDefaults.ItemPressInset,
+                            vertical = GlassPopupDefaults.ContentPaddingVertical,
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     @Composable
                     fun Item(label: String, action: (() -> Unit)?, keepOpen: Boolean = false) {
                         if (action == null) return
-                        Text(
-                            label,
-                            style = MiuixTheme.textStyles.body2,
-                            color = c.onSurface,
+                        Box(
                             modifier = Modifier
-                                .squircleClip(999.dp)
-                                .clickable {
+                                .heightIn(min = GlassPopupDefaults.ItemMinHeight)
+                                .squircleClip(GlassPopupDefaults.ItemPressRadius)
+                                .clickable(role = Role.Button) {
                                     action()
                                     if (!keepOpen) toolbar.hide()
                                 }
-                                .padding(horizontal = 14.dp, vertical = 8.dp),
-                        )
+                                .padding(horizontal = 14.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                label,
+                                style = MiuixTheme.textStyles.body2,
+                                color = c.onSurface,
+                            )
+                        }
                     }
                     Item("剪切", toolbar.onCut)
                     Item("复制", toolbar.onCopy)
@@ -882,7 +887,7 @@ private fun MiuixAppContent(state: AppState) {
                                       onDismiss = { state.showCateSheet = false },
                                       title = "${group.name} · 全部分类",
                                   ) {
-                                    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                                         itemsIndexed(group.cates) { idx, c ->
                                             val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                                             BasicComponent(
@@ -918,9 +923,9 @@ private fun MiuixAppContent(state: AppState) {
                             ) {
                               ExpandableSheetContent(onDismiss = { state.showPicker = false }) {
                                 val followed = state.rooms.filter { it.key in state.followed }
-                                LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+                                LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
                                     if (followed.isEmpty()) {
-                                        item { Text("还没有关注的主播", color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(16.dp)) }
+                                        item { Text("还没有关注的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(12.dp)) }
                                     }
                                     items(followed, key = { it.key }) { s ->
                                         val on = s.key in pendingPins
@@ -983,7 +988,7 @@ private fun MiuixAppContent(state: AppState) {
                                 allPlatformsSymbolIcon(),
                                 contentDescription = "全部平台",
                                 tint = if (liquid) miuixColors().primary else miuixColors().onBackground,
-                                modifier = Modifier.size(if (liquid) 24.dp else GlassNavigationBarDefaults.IconSize * 0.9f),
+                                modifier = Modifier.size(if (liquid) 24.dp else GlassNavigationBarDefaults.IconSize),
                             )
                         },
                     ) {
@@ -1115,7 +1120,9 @@ private fun MiuixDock(
     }
     // default Miuix dock: KernelSU's GlassNavigationBar (glass capsule that floats at the bottom)
     val icons = dockSymbolIcons()
-    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp), contentAlignment = Alignment.Center) {
+    // No outer bottom padding: GlassNavigationBar applies its own floating
+    // bottom margin (defaultWindowInsetsPadding); adding 8dp double-counted it.
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         GlassNavigationBar(
             items = tabs.mapIndexed { i, tab ->
                 GlassNavigationItem(icon = icons[i], label = tab.label, contentDescription = tab.label)
@@ -1142,7 +1149,7 @@ private fun MiuixDock(
                         imageVector = allPlatformsSymbolIcon(),
                         contentDescription = "全部平台",
                         tint = miuixColors().onBackground,
-                        modifier = Modifier.size(GlassNavigationBarDefaults.IconSize * 0.9f)
+                        modifier = Modifier.size(GlassNavigationBarDefaults.IconSize)
                             .glassPopupAnchorContent(platformAnchor),
                     )
                 }
@@ -1165,7 +1172,7 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
       ExpandableSheetContent(onDismiss = onDismiss) {
         Column(
             Modifier.fillMaxWidth().imePadding()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
+                .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         ) {
             GlassTextField(
                 state = filterField,
@@ -1179,7 +1186,7 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
                 },
             )
             platforms.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
                     row.forEach { p ->
                         val current = state.platform == p && state.screen == Screen.PLATFORM
                         Card(
@@ -1194,10 +1201,10 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
                             Row(
                                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
                             ) {
                                 Column {
-                                    Text(p.title, color = if (current) miuixColors().primary else miuixColors().onSurface, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold)
+                                    Text(p.title, color = if (current) miuixColors().primary else miuixColors().onSurface, style = MiuixTheme.textStyles.body1)
                                     val liveCount = state.rooms.count { it.platform == p && it.isLive }
                                     Text("直播中 $liveCount 个", color = miuixColors().onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
                                 }
@@ -1239,7 +1246,7 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
                         top.yukonga.miuix.kmp.basic.Badge()
                     }
                     if (s.viewer.isNotBlank() && s.viewer != "—") {
-                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, maxLines = 1)
                     }
                 }
             }
@@ -1247,12 +1254,12 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
                 modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(s.title, color = c.onBackground, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.title, color = c.onSurface, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RemoteImage(s.avatar, s.key, s.name, Modifier.size(18.dp).clip(CircleShape))
                     Text(s.name, color = c.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (showPlatform) {
-                        Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                        Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1270,17 +1277,8 @@ fun MiuixListRow(
     modifier: Modifier = Modifier,
 ) {
     val c = miuixColors()
-    // Recent/search rows are much smaller than home/platform cover cards, so
-    // the viewer count and platform name shrink with the card (font and line
-    // height together, otherwise the glyphs keep the cover-card size).
-    // footnote2 leaves fontSize/lineHeight Unspecified in miuix, and
-    // arithmetic on an Unspecified TextUnit throws (crash on entering
-    // Recent). Scale only the values that are actually specified.
-    val footnote2 = MiuixTheme.textStyles.footnote2
-    val smallMetaStyle = footnote2.copy(
-        fontSize = if (footnote2.fontSize.isSpecified) footnote2.fontSize * 0.75f else footnote2.fontSize,
-        lineHeight = if (footnote2.lineHeight.isSpecified) footnote2.lineHeight * 0.75f else footnote2.lineHeight,
-    )
+    // Popularity capsule uses footnote2 at its spec size (no extra scaling
+    // below the smallest type step).
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
@@ -1303,12 +1301,12 @@ fun MiuixListRow(
                 ) {
                     if (s.isLive) top.yukonga.miuix.kmp.basic.Badge()
                     if (s.isLive && s.viewer.isNotBlank() && s.viewer != "—") {
-                        Text(formatViewerText(s.viewer), color = Color.White, style = smallMetaStyle, fontWeight = FontWeight.Medium, maxLines = 1)
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, maxLines = 1)
                     }
                 }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(s.title, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(s.title, style = MiuixTheme.textStyles.body1, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         if (s.isLive) s.name else "${s.name} · 未开播",
@@ -1319,7 +1317,7 @@ fun MiuixListRow(
                         modifier = Modifier.weight(1f),
                     )
                     if (showPlatform) {
-                        Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                        Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.body2, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1353,7 +1351,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
     if (followedRooms.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(24.dp)) {
-                Text("还没有关注的主播", style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.SemiBold, color = miuixColors().onBackground)
+                Text("还没有关注的主播", style = MiuixTheme.textStyles.headline1, color = miuixColors().onBackground)
                 Text("去斗鱼、虎牙、抖音或 B站逛逛，点 ♡ 关注喜欢的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
@@ -1382,8 +1380,8 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                 top = innerPadding.calculateTopPadding() + 6.dp,
                 bottom = innerPadding.calculateBottomPadding() + 16.dp,
             ),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
             overscrollEffect = null,
         ) {
             item(span = { GridItemSpan(2) }) {
@@ -1391,7 +1389,6 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     tabs = listOf("全部") + Platform.entries.map { it.title },
                     selectedIndex = state.homeFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
                     onSelect = { idx -> state.homeFilter = if (idx == 0) null else Platform.entries[idx - 1] },
-                    modifier = Modifier.padding(bottom = 10.dp),
                 )
             }
             item(span = { GridItemSpan(2) }) {
@@ -1424,11 +1421,14 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
 private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen: (Streamer) -> Unit) {
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var dragX by remember { mutableFloatStateOf(0f) }
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), modifier = Modifier.fillMaxWidth()) {
+    // Slot pitch in px from dp (60dp column + 12dp spacing); a hard-coded px
+    // step would change sensitivity with screen density.
+    val slotPx = with(LocalDensity.current) { 72.dp.toPx() }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
         itemsIndexed(pinnedRooms, key = { _, it -> it.key }) { itemIndex, st ->
             val dragging = draggingKey == st.key
             val dragIdx = state.pinned.indexOf(draggingKey)
-            val slot = if (draggingKey != null) (dragX / 74f).toInt() else 0
+            val slot = if (draggingKey != null) (dragX / slotPx).toInt() else 0
             val targetIdx = if (dragIdx >= 0) (dragIdx + slot).coerceIn(0, (pinnedRooms.size - 1).coerceAtLeast(0)) else -1
             val neighborShift = if (!dragging && dragIdx in 0 until pinnedRooms.size) {
                 when {
@@ -1437,7 +1437,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
                     else -> 0f
                 }
             } else 0f
-            val shiftPx by androidx.compose.animation.core.animateFloatAsState(neighborShift * 74f, label = "pinShift")
+            val shiftPx by androidx.compose.animation.core.animateFloatAsState(neighborShift * slotPx, animationSpec = GlassMotion.default(), label = "pinShift")
             Column(
                 modifier = Modifier.width(60.dp)
                     .offset { IntOffset(if (dragging) dragX.toInt() else shiftPx.toInt(), 0) }
@@ -1446,7 +1446,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
                             onDragStart = { draggingKey = st.key; dragX = 0f },
                             onDrag = { change: androidx.compose.ui.input.pointer.PointerInputChange, amount: androidx.compose.ui.geometry.Offset -> change.consume(); dragX += amount.x },
                             onDragEnd = {
-                                val shift = (dragX / 74f).toInt()
+                                val shift = (dragX / slotPx).toInt()
                                 val idx = state.pinned.indexOf(st.key)
                                 if (idx >= 0 && shift != 0) {
                                     val list = state.pinned.toMutableList()
@@ -1469,7 +1469,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
                             .clip(CircleShape)
                             .background(miuixColors().surfaceVariant)
                             .padding(2.5.dp)
-                            .clickable { onOpen(st) },
+                            .clickable(role = Role.Button) { onOpen(st) },
                         contentAlignment = Alignment.Center,
                     ) {
                         RemoteImage(st.avatar, st.key, st.name, Modifier.fillMaxSize().clip(CircleShape))
@@ -1480,7 +1480,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
                         )
                     }
                 }
-                Text(st.name, style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurface.copy(alpha = 0.82f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(st.name, style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
         item {
@@ -1496,6 +1496,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
                             imageVector = MiuixIcons.Symbol.Add.toImageVector(),
                             contentDescription = "添加置顶",
                             tint = miuixColors().onSurfaceVariantSummary,
+                            modifier = Modifier.size(24.dp),
                         )
                     }
                 }
@@ -1521,7 +1522,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
     val sel = state.catSel[platform] ?: CatSel()
     val group = groups.getOrElse(sel.group) { groups.firstOrNull() } ?: run {
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
-            Text(if (state.remoteLoading) "加载分类中…" else state.remoteError ?: "暂无分类数据", color = miuixColors().onSurfaceVariantSummary)
+            Text(if (state.remoteLoading) "加载分类中…" else state.remoteError ?: "暂无分类数据", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
         }
         return
     }
@@ -1638,8 +1639,8 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                     top = innerPadding.calculateTopPadding() + 6.dp,
                     bottom = innerPadding.calculateBottomPadding() + 16.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
                 overscrollEffect = null,
             ) {
                 item(span = { GridItemSpan(2) }) {
@@ -1647,7 +1648,6 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                         tabs = groups.map { it.name },
                         selectedIndex = groupIdx(sel.group, groups),
                         onSelect = { idx -> state.catSel = state.catSel + (platform to CatSel(idx, 0, null)) },
-                        modifier = Modifier.padding(bottom = 6.dp),
                     )
                 }
                 item(span = { GridItemSpan(2) }) {
@@ -1755,7 +1755,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
     if (all.isEmpty()) {
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("还没有最近播放", style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.SemiBold)
+                Text("还没有最近播放", style = MiuixTheme.textStyles.headline1)
                 Text("进入任意直播间后，会记录在这里，方便下次接着看", color = miuixColors().onSurfaceVariantSummary, style = MiuixTheme.textStyles.body2)
             }
         }
@@ -1774,7 +1774,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             top = innerPadding.calculateTopPadding() + 6.dp,
             bottom = innerPadding.calculateBottomPadding() + 16.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         overscrollEffect = null,
     ) {
         item {
@@ -1792,6 +1792,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                         contentDescription = if (state.recentFilter == null) "清空最近播放" else "清空${state.recentFilter?.title ?: ""}最近播放",
                         tint = miuixColors().onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
@@ -1818,7 +1819,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = { confirmClearRecent = false },
-                ) { Text("取消", style = MiuixTheme.textStyles.button, color = miuixColors().onSurface) }
+                ) { Text("取消", style = MiuixTheme.textStyles.button) }
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -1830,8 +1831,8 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         state.persist()
                         confirmClearRecent = false
                     },
-                    role = GlassDialogButtonRole.Primary,
-                ) { Text("清空", style = MiuixTheme.textStyles.button, color = miuixColors().onPrimary) }
+                    role = GlassDialogButtonRole.Destructive,
+                ) { Text("清空", style = MiuixTheme.textStyles.button) }
             }
         }
     }
@@ -1893,7 +1894,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             top = innerPadding.calculateTopPadding() + 6.dp,
             bottom = innerPadding.calculateBottomPadding() + 16.dp,
         ),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         overscrollEffect = null,
     ) {
         item {
@@ -1940,6 +1941,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                                 imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                                 contentDescription = "清空搜索历史",
                                 tint = miuixColors().onSurfaceVariantSummary,
+                                modifier = Modifier.size(24.dp),
                             )
                         }
                     }
@@ -1957,7 +1959,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(h, style = MiuixTheme.textStyles.body2, color = miuixColors().onSurface, maxLines = 1, softWrap = false)
                                     Box(
-                                        modifier = Modifier.size(28.dp).clip(CircleShape).clickable {
+                                        modifier = Modifier.size(28.dp).clip(CircleShape).clickable(role = Role.Button) {
                                             pendingDeleteSearchHistory = h
                                         },
                                         contentAlignment = Alignment.Center,
@@ -1981,8 +1983,8 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        Text("搜索主播或直播间", style = MiuixTheme.textStyles.headline1, fontWeight = FontWeight.SemiBold)
-                        Text("支持斗鱼、虎牙、抖音、B站", color = miuixColors().onSurfaceVariantSummary)
+                        Text("搜索主播或直播间", style = MiuixTheme.textStyles.headline1)
+                        Text("支持斗鱼、虎牙、抖音、B站", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
                     }
                 }
             }
@@ -1990,13 +1992,13 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             if (searching && results.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
-                        Text("搜索中…", color = miuixColors().onSurfaceVariantSummary)
+                        Text("搜索中…", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
                     }
                 }
             } else if (results.isEmpty()) {
                 item {
                     Box(Modifier.fillMaxWidth().padding(top = 80.dp), contentAlignment = Alignment.Center) {
-                        Text("没有找到相关直播间", color = miuixColors().onSurfaceVariantSummary)
+                        Text("没有找到相关直播间", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
                     }
                 }
             } else {
@@ -2022,15 +2024,15 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = { confirmClearSearchHistory = false },
-                ) { Text("取消", style = MiuixTheme.textStyles.button, color = miuixColors().onSurface) }
+                ) { Text("取消", style = MiuixTheme.textStyles.button) }
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = {
                         state.clearSearchHistory()
                         confirmClearSearchHistory = false
                     },
-                    role = GlassDialogButtonRole.Primary,
-                ) { Text("清空", style = MiuixTheme.textStyles.button, color = miuixColors().onPrimary) }
+                    role = GlassDialogButtonRole.Destructive,
+                ) { Text("清空", style = MiuixTheme.textStyles.button) }
             }
         }
     }
@@ -2046,7 +2048,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = { pendingDeleteSearchHistory = null },
-                ) { Text("取消", style = MiuixTheme.textStyles.button, color = miuixColors().onSurface) }
+                ) { Text("取消", style = MiuixTheme.textStyles.button) }
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = {
@@ -2054,8 +2056,8 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         state.persist()
                         pendingDeleteSearchHistory = null
                     },
-                    role = GlassDialogButtonRole.Primary,
-                ) { Text("删除", style = MiuixTheme.textStyles.button, color = miuixColors().onPrimary) }
+                    role = GlassDialogButtonRole.Destructive,
+                ) { Text("删除", style = MiuixTheme.textStyles.button) }
             }
         }
     }
@@ -2189,12 +2191,12 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = { confirmClear = false },
-                ) { Text("取消", style = MiuixTheme.textStyles.button, color = miuixColors().onSurface) }
+                ) { Text("取消", style = MiuixTheme.textStyles.button) }
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = { state.clearImageCache(); confirmClear = false },
-                    role = GlassDialogButtonRole.Primary,
-                ) { Text("清理", style = MiuixTheme.textStyles.button, color = miuixColors().onPrimary) }
+                    role = GlassDialogButtonRole.Destructive,
+                ) { Text("清理", style = MiuixTheme.textStyles.button) }
             }
         }
     }
@@ -2437,6 +2439,7 @@ fun MiuixThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBehav
                     Text(
                         text = "%",
                         modifier = Modifier.padding(horizontal = 16.dp),
+                        style = MiuixTheme.textStyles.body1,
                         color = miuixColors().onSurfaceVariantActions,
                     )
                 },
@@ -2503,7 +2506,6 @@ private fun ThemeModePreview(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             color = if (selected) accent else miuixColors().onSurfaceSecondary,
             style = MiuixTheme.textStyles.body2,
-            fontWeight = FontWeight.Medium,
             textAlign = TextAlign.Center,
         )
     }

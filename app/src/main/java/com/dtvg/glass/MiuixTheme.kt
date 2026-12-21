@@ -4,7 +4,6 @@ import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -17,7 +16,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -118,37 +116,6 @@ fun dtvPreviewColors(state: AppState, dark: Boolean): Colors? {
     } else {
         colors
     }
-}
-
-/** Typography shared by both interface styles (unchanged from the Miuix-only build). */
-private fun dtvTypography() = Typography(
-    titleLarge = TextStyle(fontSize = 28.sp, lineHeight = 34.sp, fontWeight = FontWeight.Bold),
-    titleMedium = TextStyle(fontSize = 20.sp, lineHeight = 25.sp, fontWeight = FontWeight.SemiBold),
-    titleSmall = TextStyle(fontSize = 15.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold),
-    bodyLarge = TextStyle(fontSize = 17.sp, lineHeight = 22.sp),
-    bodyMedium = TextStyle(fontSize = 15.sp, lineHeight = 20.sp),
-    bodySmall = TextStyle(fontSize = 13.sp, lineHeight = 18.sp),
-    labelLarge = TextStyle(fontSize = 13.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold),
-    labelMedium = TextStyle(fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium),
-    labelSmall = TextStyle(fontSize = 11.sp, lineHeight = 13.sp, fontWeight = FontWeight.Medium),
-)
-
-/** Material components inside the Miuix interface share the miuix palette (surface background). */
-private fun miuixBridgeColorScheme(colors: Colors): ColorScheme {
-    val isDark = colors.background.luminance() < 0.5f
-    return if (isDark) darkColorScheme(
-        primary = colors.primary, onPrimary = colors.onPrimary,
-        background = colors.surface, onBackground = colors.onBackground,
-        surface = colors.surface, onSurface = colors.onSurface,
-        surfaceVariant = colors.surfaceVariant, onSurfaceVariant = colors.onSurfaceVariantSummary,
-        outline = colors.outline, error = colors.error, onError = colors.onError,
-    ) else lightColorScheme(
-        primary = colors.primary, onPrimary = colors.onPrimary,
-        background = colors.surface, onBackground = colors.onBackground,
-        surface = colors.surface, onSurface = colors.onSurface,
-        surfaceVariant = colors.surfaceVariant, onSurfaceVariant = colors.onSurfaceVariantSummary,
-        outline = colors.outline, error = colors.error, onError = colors.onError,
-    )
 }
 
 /** KernelSU effectiveFor, materialkolor side: Cmf forces SPEC_2026, SPEC_2025 only for some styles. */
@@ -301,8 +268,7 @@ fun computeMaterialColorButtonPalette(
 
 /**
  * KernelSU Material typography (ui/theme/Type.kt): only bodyLarge is overridden,
- * every other style is the Material3 default. The old shared dtvTypography
- * (titleLarge 28sp etc.) made the whole Material interface read oversized.
+ * every other style is the Material3 default.
  */
 private fun ksuMaterialTypography() = Typography(
     bodyLarge = TextStyle(
@@ -369,31 +335,25 @@ fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
                     ) { content() }
                 }
             } else {
-                val m3 = remember(colors) { miuixBridgeColorScheme(colors) }
-                MaterialTheme(
-                    colorScheme = m3,
-                    typography = dtvTypography(),
-                ) {
-                    CompositionLocalProvider(
-                        LocalMiuixStyle provides true,
-                        LocalDensity provides density,
-                    ) { content() }
-                }
+                // KernelSU's Miuix theme wraps no MaterialTheme: Miuix colours
+                // and text styles come from MiuixTheme alone, no Material
+                // bridge scheme or shared custom type scale.
+                CompositionLocalProvider(
+                    LocalMiuixStyle provides true,
+                    LocalDensity provides density,
+                ) { content() }
             }
         }
     }
 }
 
 /**
- * Miuix player subtree: Miuix style flag on and the miuix-bridge Material scheme.
- * Only the Miuix interface wraps its player/mini player in this; the Material
- * interface renders its own Material player without it.
+ * Miuix player subtree: Miuix style flag on, nothing else. Only the Miuix
+ * interface wraps its player/mini player in this; the Material interface
+ * renders its own Material player without it. No MaterialTheme bridge:
+ * the Miuix player reads MiuixTheme colours/text styles (KernelSU form).
  */
 @Composable
 fun MiuixPlayerStyle(content: @Composable () -> Unit) {
-    val colors = MiuixTheme.colorScheme
-    val m3 = remember(colors) { miuixBridgeColorScheme(colors) }
-    MaterialTheme(colorScheme = m3, typography = dtvTypography()) {
-        CompositionLocalProvider(LocalMiuixStyle provides true) { content() }
-    }
+    CompositionLocalProvider(LocalMiuixStyle provides true) { content() }
 }

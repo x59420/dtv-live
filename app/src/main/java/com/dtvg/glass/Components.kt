@@ -24,7 +24,10 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
-import androidx.compose.material3.Icon
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.squircle.squircleClip
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.animation.core.tween
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -134,6 +137,21 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content
     // Set once the sheet reaches the expanded height; from then on a
     // pull-down closes the sheet instead of returning to half-open.
     var expandedOnce by remember { mutableStateOf(false) }
+    // Upstream DragHandleArea press animation (BottomSheetContentLayout):
+    // press scale 1 -> 1.15 and width 45 -> 55dp over 100ms, release back
+    // over 150ms. The half/expanded fractions below are the intentional
+    // drawer deviation (adaptive half sheet, pull up to expand, pull down
+    // to dismiss) and are not upstream BottomSheet geometry.
+    val handlePressScale = remember { Animatable(1f) }
+    val handlePressWidth = remember { Animatable(45f) }
+    fun animateHandlePressDown() {
+        scope.launch { handlePressScale.animateTo(1.15f, tween(durationMillis = 100)) }
+        scope.launch { handlePressWidth.animateTo(55f, tween(durationMillis = 100)) }
+    }
+    fun animateHandlePressRelease() {
+        scope.launch { handlePressScale.animateTo(1f, tween(durationMillis = 150)) }
+        scope.launch { handlePressWidth.animateTo(45f, tween(durationMillis = 150)) }
+    }
 
     fun snapFraction(value: Float) {
         fraction = value
@@ -185,8 +203,8 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content
     val dragModifier = Modifier.draggable(
         orientation = Orientation.Vertical,
         state = dragState,
-        onDragStarted = { interruptSettle() },
-        onDragStopped = { velocity -> onRelease(velocity) },
+        onDragStarted = { interruptSettle(); animateHandlePressDown() },
+        onDragStopped = { velocity -> animateHandlePressRelease(); onRelease(velocity) },
     )
     val expandConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
@@ -256,10 +274,21 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content
             .nestedScroll(expandConnection),
     ) {
         if (title != null) {
-            Column(Modifier.fillMaxWidth().then(dragModifier)) {
+            Column(
+                Modifier.fillMaxWidth()
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            animateHandlePressDown()
+                            tryAwaitRelease()
+                            animateHandlePressRelease()
+                        })
+                    }
+                    .then(dragModifier),
+            ) {
                 Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
                     Box(
-                        Modifier.size(width = 45.dp, height = 4.dp)
+                        Modifier.size(width = handlePressWidth.value.dp, height = 4.dp)
+                            .graphicsLayer { scaleY = handlePressScale.value }
                             .clip(RoundedCornerShape(2.dp))
                             .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.2f)),
                     )
@@ -319,16 +348,17 @@ fun SwipeToDeleteRow(
     val deletePx = revealPx + with(density) { 72.dp.toPx() }
     val offsetX = remember(streamer.key) { androidx.compose.animation.core.Animatable(0f) }
     val scope = androidx.compose.runtime.rememberCoroutineScope()
-    val rowRadius = 16.dp
+    // CardDefaults.CornerRadius; clip with the same squircle silhouette as the Card itself.
+    val rowRadius = top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius
     fun settle(target: Float) {
         scope.launch {
             offsetX.animateTo(
                 target,
-                androidx.compose.animation.core.spring(dampingRatio = 0.85f, stiffness = 500f),
+                folmeSpring(damping = 0.85f, response = 0.35f),
             )
         }
     }
-    Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(rowRadius))) {
+    Box(modifier = Modifier.fillMaxWidth().squircleClip(rowRadius)) {
         // Delete action layer underneath, anchored to the RIGHT edge: it is
         // uncovered as the card slides left.
         Box(
@@ -588,41 +618,77 @@ fun FloatingDock(
     }
 }
 
-/** Follow heart: red fill + spring bounce on toggle. Icon per interface style:
- * Miuix Symbol Favorites in the Miuix interface, Material Favorite in Material.
- * The followed red is a deliberate brand/functional colour (same in both
- * styles, like the player heart), not a theme colour; the unfollowed tint and
- * icon do follow the active style. */
+/**
+ * Follow heart dispatcher: keeps the existing public signature for callers in
+ * MiuixUi/MaterialUi, but the two styles have separate implementations below
+ * (own size, icon, tint and motion spec; nothing shared but the signature).
+ */
 @Composable
 fun FollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier = Modifier, iconSize: androidx.compose.ui.unit.Dp = 24.dp) {
+    if (LocalMiuixStyle.current) {
+        MiuixFollowHeart(followed, onToggle, modifier, iconSize)
+    } else {
+        MaterialFollowHeart(followed, onToggle, modifier, iconSize)
+    }
+}
+
+/** Miuix follow heart: Miuix IconButton defaults (40dp min touch target),
+ * Symbol Favorites icon, GlassMotion scale-in spring for the toggle pop. */
+@Composable
+private fun MiuixFollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier, iconSize: androidx.compose.ui.unit.Dp) {
     var nonce by remember { mutableStateOf(0) }
-    val scale = remember { androidx.compose.animation.core.Animatable(1f) }
-    androidx.compose.runtime.LaunchedEffect(nonce) {
+    val scale = remember { Animatable(1f) }
+    LaunchedEffect(nonce) {
         if (nonce > 0) {
             scale.snapTo(0.6f)
-            scale.animateTo(1f, androidx.compose.animation.core.spring(
-                dampingRatio = 0.45f, stiffness = 500f,
-            ))
+            scale.animateTo(1f, top.yukonga.miuix.kmp.glass.GlassMotion.scaleIn())
         }
     }
-    val miuix = LocalMiuixStyle.current
     val tint by androidx.compose.animation.animateColorAsState(
-        if (followed) Color(0xFFFF2D55)
-        else if (miuix) MiuixTheme.colorScheme.onSurfaceVariantSummary
-        else MaterialTheme.colorScheme.onSurfaceVariant,
-        label = "heartTint",
+        if (followed) Color(0xFFFF2D55) else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        animationSpec = top.yukonga.miuix.kmp.glass.GlassMotion.default(),
+        label = "miuixHeartTint",
     )
-    Box(
-        modifier = modifier.size(40.dp).clip(CircleShape).clickable {
-            nonce += 1
-            onToggle()
-        },
-        contentAlignment = Alignment.Center,
+    top.yukonga.miuix.kmp.basic.IconButton(
+        onClick = { nonce += 1; onToggle() },
+        modifier = modifier,
     ) {
         Icon(
-            imageVector = if (miuix) {
-                (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector()
-            } else if (followed) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
+            imageVector = (if (followed) MiuixIcons.Symbol.FavoritesFill else MiuixIcons.Symbol.Favorites).toImageVector(),
+            contentDescription = if (followed) "取消关注" else "关注",
+            tint = tint,
+            modifier = Modifier.size(iconSize).graphicsLayer {
+                scaleX = scale.value
+                scaleY = scale.value
+            },
+        )
+    }
+}
+
+/** Material follow heart: 48dp touch target (Material minimum), Material
+ * Favorite icon, expressive MotionScheme spatial spec for the toggle pop. */
+@Composable
+private fun MaterialFollowHeart(followed: Boolean, onToggle: () -> Unit, modifier: Modifier, iconSize: androidx.compose.ui.unit.Dp) {
+    var nonce by remember { mutableStateOf(0) }
+    val scale = remember { Animatable(1f) }
+    val popSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    LaunchedEffect(nonce) {
+        if (nonce > 0) {
+            scale.snapTo(0.6f)
+            scale.animateTo(1f, popSpec)
+        }
+    }
+    val tint by androidx.compose.animation.animateColorAsState(
+        if (followed) Color(0xFFFF2D55) else MaterialTheme.colorScheme.onSurfaceVariant,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "materialHeartTint",
+    )
+    androidx.compose.material3.IconButton(
+        onClick = { nonce += 1; onToggle() },
+        modifier = modifier.size(48.dp),
+    ) {
+        androidx.compose.material3.Icon(
+            imageVector = if (followed) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
             contentDescription = if (followed) "取消关注" else "关注",
             tint = tint,
             modifier = Modifier.size(iconSize).graphicsLayer {
