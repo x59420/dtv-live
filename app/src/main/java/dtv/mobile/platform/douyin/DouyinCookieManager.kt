@@ -36,28 +36,40 @@ internal class DouyinCookieManager(
     fetchedAtMs = persistence.readFetchedAt()
   }
 
-  suspend fun getCookie(forceRefresh: Boolean = false): String = refreshMutex.withLock {
-    val generationAtEntry = refreshGeneration
-    val now = nowMs()
-    val cached = cachedCookie?.takeIf(::hasTtwid)
-    if (!forceRefresh && cached != null && now - fetchedAtMs in 0 until cacheTtlMs) {
-      return@withLock cached
+  suspend fun getCookie(forceRefresh: Boolean = false): String {
+    // Fast path, no mutex: a stored ttwid stays usable well past the TTL,
+    // and Set-Cookie updates keep it fresh. Previously every caller queued
+    // behind the mutex, so one forced WebView refresh (up to 10s) stalled
+    // all Douyin detail requests behind it, and an expired cache made the
+    // first request of a refresh wait for a WebView page load. If the
+    // stored cookie really is dead, the request fails and the caller's
+    // retry path force-refreshes.
+    if (!forceRefresh) {
+      cachedCookie?.takeIf(::hasTtwid)?.let { return it }
+      // Nothing stored yet: try the fallback cookie first instead of
+      // loading a WebView before the very first request.
+      return fallbackCookie
     }
-    // A concurrent caller may have refreshed while this caller waited for the mutex.
-    if (forceRefresh && cached != null && refreshGeneration != generationAtEntry) {
-      return@withLock cached
-    }
+    return refreshMutex.withLock {
+      val generationAtEntry = refreshGeneration
+      val now = nowMs()
+      val cached = cachedCookie?.takeIf(::hasTtwid)
+      // A concurrent caller may have refreshed while this caller waited for the mutex.
+      if (cached != null && refreshGeneration != generationAtEntry) {
+        return@withLock cached
+      }
 
-    val fresh = runSuspendCatching { fetcher() }.getOrNull()?.takeIf(::hasTtwid)
-    if (fresh != null) {
-      cachedCookie = fresh
-      fetchedAtMs = now
-      refreshGeneration++
-      persistence.write(fresh, now)
-      return@withLock fresh
-    }
+      val fresh = runSuspendCatching { fetcher() }.getOrNull()?.takeIf(::hasTtwid)
+      if (fresh != null) {
+        cachedCookie = fresh
+        fetchedAtMs = now
+        refreshGeneration++
+        persistence.write(fresh, now)
+        return@withLock fresh
+      }
 
-    cached ?: fallbackCookie
+      cached ?: fallbackCookie
+    }
   }
 
   fun updateFromSetCookie(setCookie: String?) {

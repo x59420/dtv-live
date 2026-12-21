@@ -1216,9 +1216,11 @@ private fun MiuixPlayerFab(icon: ImageVector, label: String, tint: Color, backdr
     }
 }
 
-/** Material player button: Filled (emphasis) / FilledTonal at component
- * defaults, expressive MotionScheme spatial pop on icon swap. Only the
- * muted red overrides the content colour. */
+/** Material player button: Filled (emphasis) / FilledTonal, both at the
+ * component-default size (40dp container, 24dp icon) so all five buttons
+ * share one centre line inside the 64dp floating toolbar; emphasis is
+ * colour only, never a hand-enlarged size. Expressive MotionScheme spatial
+ * pop on icon swap. Only the muted red overrides the content colour. */
 @Composable
 private fun MaterialPlayerFab(icon: ImageVector, label: String, tint: Color, emphasis: Boolean, onClick: () -> Unit) {
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -1228,13 +1230,10 @@ private fun MaterialPlayerFab(icon: ImageVector, label: String, tint: Color, emp
         pop.animateTo(1f, popSpec)
     }
     if (emphasis) {
-        FilledIconButton(
-            onClick = onClick,
-            modifier = Modifier.size(56.dp),
-        ) {
+        FilledIconButton(onClick = onClick) {
             Icon(
                 icon, contentDescription = label,
-                modifier = Modifier.size(28.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
+                modifier = Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value },
             )
         }
     } else {

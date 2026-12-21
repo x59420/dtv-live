@@ -6,10 +6,13 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
@@ -193,6 +196,12 @@ class AppState(context: Context) {
     private val snapshotRefreshMutex = Mutex()
     private val snapshotRefreshedAt = mutableMapOf<String, Long>()
     private var lastSnapshotRefreshCompletedAt = 0L
+    // Snapshot refresh runs in the background past the core wave (pinned +
+    // live cards); pull-to-refresh only awaits that core, so the indicator
+    // never waits for every followed/recent detail request to finish.
+    private val appScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
+    private var snapshotRefreshRunning = false
+    private var snapshotRefreshCore: Deferred<Unit>? = null
     private val categoryRefreshedAt = mutableMapOf<Platform, Long>()
     private val categoryRefreshing = mutableSetOf<Platform>()
     private val roomLoadsInFlight = mutableSetOf<String>()
@@ -252,7 +261,7 @@ class AppState(context: Context) {
         loadPersistedStreamerSnapshots()
         loadPersistedListCaches()
         ensureSnapshotPlaceholders()
-        prefetchStreamerImages(snapshotStreamersInDisplayOrder())
+        prefetchStreamerImages(snapshotPriorityOrder(snapshotStreamersInDisplayOrder()))
         CoroutineScope(Dispatchers.Main).launch {
             runCatching { refreshSnapshots(force = false) }
         }
@@ -397,7 +406,7 @@ class AppState(context: Context) {
      * limits concurrency, and the diskCacheKey matches RemoteImage so the
      * visible request reuses exactly this download.
      */
-    fun prefetchStreamerImages(streamers: List<Streamer>, limit: Int = 60) {
+    fun prefetchStreamerImages(streamers: List<Streamer>, limit: Int = 32) {
         if (streamers.isEmpty()) return
         runCatching {
             val loader = coil.Coil.imageLoader(localContext)
@@ -410,8 +419,8 @@ class AppState(context: Context) {
                     loader.enqueue(
                         coil.request.ImageRequest.Builder(localContext)
                             .data(cover)
-                            .diskCacheKey(cover)
-                            .size(720, 540)
+                            .diskCacheKey(imageDiskCacheKey(cover))
+                            .size(540, 405)
                             .build(),
                     )
                     queued++
@@ -422,8 +431,8 @@ class AppState(context: Context) {
                     loader.enqueue(
                         coil.request.ImageRequest.Builder(localContext)
                             .data(avatar)
-                            .diskCacheKey(avatar)
-                            .size(192, 192)
+                            .diskCacheKey(imageDiskCacheKey(avatar))
+                            .size(128, 128)
                             .build(),
                     )
                     queued++
@@ -435,51 +444,114 @@ class AppState(context: Context) {
     /** Pull-to-refresh entry point: always re-check followed + recent + pinned. */
     suspend fun refreshFollowed() = refreshSnapshots(force = true)
 
+    /**
+     * Home display priority: pinned first, then live, then the rest of the
+     * followed list, recent-only cards last. Refreshing in this order means
+     * the cards on screen update first even when the followed list is long.
+     */
+    private fun snapshotPriorityOrder(streamers: List<Streamer>): List<Streamer> {
+        val pinnedIndex = pinned.withIndex().associate { it.value to it.index }
+        return streamers.sortedWith(
+            compareBy<Streamer> { pinnedIndex[it.key] ?: Int.MAX_VALUE }
+                .thenByDescending { it.isLive }
+                .thenByDescending { it.key in followed },
+        )
+    }
+
     private suspend fun refreshSnapshots(force: Boolean) {
         val requestedAt = System.currentTimeMillis()
+        var coreToAwait: Deferred<Unit>? = null
         snapshotRefreshMutex.withLock {
-            ensureSnapshotPlaceholders()
-            // A pull that queued behind the startup refresh is already
-            // satisfied by it; do not run the whole list a second time.
-            val effectiveForce = force && requestedAt > lastSnapshotRefreshCompletedAt
-            val now = System.currentTimeMillis()
-            val ttlMs = 2 * 60 * 1000L
-            val targets = snapshotStreamersInDisplayOrder().filter { s ->
-                effectiveForce ||
-                    now - (snapshotRefreshedAt[s.key] ?: 0L) >= ttlMs ||
-                    s.name.isBlank() || s.name == s.roomId ||
-                    s.avatar.isNullOrBlank() || s.cover.isNullOrBlank()
-            }.distinctBy { it.key }
-            if (targets.isEmpty()) {
-                lastSnapshotRefreshCompletedAt = now
-                return
-            }
-            var changed = false
-            // Detail endpoints are per-streamer on all four platforms (no
-            // batch snapshot API), so run them in parallel with a small cap
-            // and apply each result as soon as it lands instead of waiting
-            // for the slowest streamer in the list.
-            val gate = Semaphore(4)
-            coroutineScope {
-                targets.map { s ->
-                    launch {
-                        gate.withPermit {
-                            try {
-                                val snapshot = runCatching { api.fetchFollowedSnapshot(s) }.getOrNull()
-                                if (snapshot != null) {
-                                    val merged = mergeStreamer(snapshot)
-                                    changed = true
-                                    prefetchStreamerImages(listOf(merged), limit = 2)
+            if (snapshotRefreshRunning) {
+                // A refresh is already in flight (startup or an earlier
+                // pull): join its core wave instead of queueing a second
+                // full pass behind it.
+                coreToAwait = snapshotRefreshCore
+            } else {
+                ensureSnapshotPlaceholders()
+                // A pull that arrived just after a completed refresh is
+                // already satisfied by it; do not run the list again.
+                val effectiveForce = force && requestedAt > lastSnapshotRefreshCompletedAt
+                val now = System.currentTimeMillis()
+                val ttlMs = 2 * 60 * 1000L
+                val targets = snapshotPriorityOrder(snapshotStreamersInDisplayOrder().filter { s ->
+                    effectiveForce ||
+                        now - (snapshotRefreshedAt[s.key] ?: 0L) >= ttlMs ||
+                        s.name.isBlank() || s.name == s.roomId ||
+                        s.avatar.isNullOrBlank() || s.cover.isNullOrBlank()
+                }.distinctBy { it.key })
+                if (targets.isEmpty()) {
+                    lastSnapshotRefreshCompletedAt = now
+                    return
+                }
+                // Core wave = pinned + live cards (at least one screenful,
+                // at most 16). Pull-to-refresh awaits only this wave, with
+                // a hard cap, and the rest backfills in the background.
+                val coreCount = targets.count { it.key in pinned || it.isLive }
+                    .coerceIn(minOf(8, targets.size), minOf(16, targets.size))
+                val core = CompletableDeferred<Unit>()
+                snapshotRefreshRunning = true
+                snapshotRefreshCore = core
+                coreToAwait = core
+                appScope.launch {
+                    var changed = false
+                    try {
+                        // Detail endpoints are per-streamer on all four
+                        // platforms (no batch snapshot API usable with only
+                        // a room id), so run them in parallel and apply each
+                        // result as soon as it lands. Eight in flight across
+                        // four platforms stays gentle on each API; a single
+                        // slow streamer is capped at 8s instead of holding a
+                        // permit for the HTTP client's full 15s timeout.
+                        val gate = Semaphore(8)
+                        val jobs = targets.map { s ->
+                            launch {
+                                gate.withPermit {
+                                    try {
+                                        val snapshot = withTimeoutOrNull(8_000L) {
+                                            runCatching { api.fetchFollowedSnapshot(s) }.getOrNull()
+                                        }
+                                        if (snapshot != null) {
+                                            val oldCover = rooms.firstOrNull { it.key == s.key }?.cover
+                                            val oldAvatar = rooms.firstOrNull { it.key == s.key }?.avatar
+                                            val merged = mergeStreamer(snapshot)
+                                            changed = true
+                                            // Only prefetch images that actually
+                                            // changed; re-queueing unchanged
+                                            // covers steals bandwidth from the
+                                            // detail requests still in flight.
+                                            if (merged.cover != oldCover || merged.avatar != oldAvatar) {
+                                                prefetchStreamerImages(listOf(merged), limit = 2)
+                                            }
+                                        }
+                                    } finally {
+                                        snapshotRefreshedAt[s.key] = System.currentTimeMillis()
+                                    }
                                 }
-                            } finally {
-                                snapshotRefreshedAt[s.key] = System.currentTimeMillis()
                             }
                         }
+                        launch {
+                            jobs.take(coreCount).forEach { it.join() }
+                            core.complete(Unit)
+                        }
+                        jobs.forEach { it.join() }
+                        lastSnapshotRefreshCompletedAt = System.currentTimeMillis()
+                        if (changed) persist()
+                    } finally {
+                        core.complete(Unit)
+                        snapshotRefreshMutex.withLock {
+                            snapshotRefreshRunning = false
+                            snapshotRefreshCore = null
+                        }
                     }
-                }.forEach { it.join() }
+                }
             }
-            lastSnapshotRefreshCompletedAt = System.currentTimeMillis()
-            if (changed) persist()
+        }
+        // The indicator ends when the core wave lands, or after 3s at the
+        // latest; remaining cards keep updating behind it. The startup
+        // refresh (force = false) never blocks its caller at all.
+        if (force) {
+            withTimeoutOrNull(3_000L) { coreToAwait?.await() }
         }
     }
 

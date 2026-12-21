@@ -280,7 +280,11 @@ class AndroidDtvRepository(
       videoLoop = videoLoop?.toLong(),
       isLoop = isLoop?.toLong(),
     )
-    val isLive = liveStatus ?: runSuspendCatching { douyuStreamResolver.isLive(roomId) }.getOrNull()
+    // No second request when the status fields are absent: the resolver's
+    // isLive() re-fetches this same betard payload and parses the same
+    // fields, so it could only repeat the answer more slowly. Null keeps
+    // the card's previous live state.
+    val isLive = liveStatus
 
     val online = (
       roomObj["iol"].stringValueOrNull()
@@ -323,10 +327,12 @@ class AndroidDtvRepository(
     val cover = normalizeHttpUrl(liveData?.get("screenshot").stringValueOrNull() ?: liveData?.get("sScreenshot").stringValueOrNull())
 
     val liveStatus = data["liveStatus"].stringValueOrNull()?.trim()?.uppercase()
+    // Unknown status keeps the previous state instead of falling back to
+    // downloading and scraping the full room HTML page per streamer.
     val isLive = when (liveStatus) {
       "ON" -> true
       "OFF" -> false
-      else -> runSuspendCatching { huyaStreamResolver.isLive(roomId) }.getOrNull()
+      else -> null
     }
 
     val totalCount = liveData?.get("totalCount")?.jsonPrimitive?.longOrNull?.toString()

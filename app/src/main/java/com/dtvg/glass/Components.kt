@@ -9,12 +9,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
@@ -34,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -48,8 +49,7 @@ import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
 import com.kyant.backdrop.effects.vibrancy
-import com.kyant.backdrop.highlight.Highlight
-import com.kyant.backdrop.shadow.Shadow
+import com.kyant.shapes.Capsule
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.Delete
@@ -62,9 +62,9 @@ import top.yukonga.miuix.kmp.icon.symbol.RecentTasks
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPopupAnchor
-import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.anim.folmeSpring
@@ -119,16 +119,22 @@ fun SwipeToDeleteRow(
         }
     }
     Box(modifier = Modifier.fillMaxWidth().squircleClip(rowRadius)) {
-        // Delete action layer underneath, anchored to the RIGHT edge: it is
-        // uncovered as the card slides left.
-        Box(
-            modifier = Modifier.matchParentSize().background(MiuixTheme.colorScheme.error),
-            contentAlignment = Alignment.CenterEnd,
-        ) {
+        // Delete action underneath, anchored to the RIGHT edge: it is
+        // uncovered as the card slides left. It is its own button with the
+        // same squircle silhouette and corner radius as the card on ALL
+        // four corners (not a full-row red layer whose left corners were
+        // cut straight by the sliding card), same height as the card.
+        Box(modifier = Modifier.matchParentSize()) {
+            Box(
+                modifier = Modifier.align(Alignment.CenterEnd)
+                    .width(92.dp).fillMaxHeight()
+                    .squircleClip(rowRadius)
+                    .background(MiuixTheme.colorScheme.error)
+                    .clickable(onClick = onDelete),
+                contentAlignment = Alignment.Center,
+            ) {
             if (offsetX.value < -4f) {
                 Column(
-                    modifier = Modifier.size(width = 92.dp, height = 64.dp)
-                        .clickable(onClick = onDelete),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
                 ) {
@@ -146,6 +152,7 @@ fun SwipeToDeleteRow(
                     )
                 }
             }
+            }
         }
         Box(
             modifier = Modifier.fillMaxWidth()
@@ -153,7 +160,12 @@ fun SwipeToDeleteRow(
                 // outside-in, so a background placed before the offset is
                 // drawn at the unshifted bounds and stays behind covering
                 // the delete action while only the row content slides.
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                // Display offset is clamped at 0: the card can only move
+                // LEFT, so neither a rightward drag nor the close spring
+                // overshooting past 0 can shift it right and expose
+                // anything on the left.
+                .offset { IntOffset(minOf(0f, offsetX.value).roundToInt(), 0) }
+                .squircleClip(rowRadius)
                 .background(MiuixTheme.colorScheme.surface)
                 .pointerInput(streamer.key) {
                     detectHorizontalDragGestures(
@@ -161,8 +173,10 @@ fun SwipeToDeleteRow(
                         onHorizontalDrag = { change, dragAmount ->
                             change.consume()
                             val next = offsetX.value + dragAmount
+                            // Left only: rightward movement is clamped
+                            // strictly at 0, no rubber-band reveal.
                             val resisted = when {
-                                next > 0f -> next * 0.25f
+                                next > 0f -> 0f
                                 next < -deletePx -> -deletePx + (next + deletePx) * 0.22f
                                 else -> next
                             }
@@ -230,10 +244,13 @@ fun FloatingDock(
     selectedIndex: Int = -1,
     onNavigate: (Screen) -> Unit,
     onAllPlatforms: () -> Unit,
-    platformAnchor: GlassPopupAnchor,
+    onButtonBounds: (Rect) -> Unit = {},
+    buttonHidden: () -> Boolean = { false },
 ) {
-    val dark = MiuixTheme.colorScheme.background.luminance() < 0.5f
-    val light = !dark
+    // Same light/dark decision as LiquidBottomTabs (system theme), so the
+    // button glass cannot pick the opposite container colour from the dock
+    // when the app theme differs from the system theme.
+    val light = !isSystemInDarkTheme()
     // Miuix style only (the Material dock lives in MaterialUi.kt): tint from the
     // Miuix scheme, never MaterialTheme.
     val activeTint = MiuixTheme.colorScheme.primary
@@ -285,7 +302,10 @@ fun FloatingDock(
             if (pendingSync.value.first == target) pendingSync.value = -1 to 0L
         }
     }
-    val containerColor = if (light) Color(0xFFFAFAFA).copy(0.78f) else Color(0xFF121212).copy(0.78f)
+    // Identical to LiquidBottomTabs' container colour (0.4 alpha): the
+    // button previously used 0.78, which made it read far more solid
+    // than the dock capsule beside it.
+    val containerColor = if (light) Color(0xFFFAFAFA).copy(0.4f) else Color(0xFF121212).copy(0.4f)
 
     Box(
         modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
@@ -354,24 +374,35 @@ fun FloatingDock(
                 }
             }
             // Exactly level with the Liquid dock: the circle's diameter is
-            // the dock capsule's full 64dp height.
+            // the dock capsule's full 64dp height. No Miuix popup anchor:
+            // the Liquid all-platforms panel is a hand-written Kyant morph
+            // (LiquidPlatformMorphPanel) that grows from this button's
+            // window bounds with the dock's own backdrop, so the button
+            // only reports its bounds and hides while the morph surface
+            // (identical glass, identical rect at progress 0) replaces it.
             Box(
                 modifier = Modifier
                     .size(64.dp)
-                    .glassPopupAnchor(platformAnchor, cornerRadius = 32.dp, floating = true)
+                    .onGloballyPositioned { onButtonBounds(it.boundsInWindow()) }
+                    .graphicsLayer { alpha = if (buttonHidden()) 0f else 1f }
+                    // Same Kyant sampling and glass parameters as the
+                    // LiquidBottomTabs capsule: same backdrop instance,
+                    // vibrancy + blur 8dp + lens 24/24, no highlight and
+                    // no shadow (the capsule passes neither; backdrop
+                    // 2.0.2 defaults both to null). Only the shape is
+                    // the 64dp circle (Capsule at 64x64), matching the
+                    // capsule's continuous-corner family.
                     .drawBackdrop(
                         backdrop = backdrop,
-                        shape = { CircleShape },
-                        effects = { vibrancy(); blur(8.dp.toPx()); lens(32.dp.toPx(), 32.dp.toPx()) },
-                        highlight = { Highlight.Default },
-                        shadow = { Shadow(radius = 14.dp, alpha = if (dark) 0.8f else 0.5f) },
+                        shape = { Capsule() },
+                        effects = { vibrancy(); blur(8.dp.toPx()); lens(24.dp.toPx(), 24.dp.toPx()) },
                         onDrawSurface = { drawRect(containerColor) },
                     )
-                    .clip(CircleShape)
+                    .clip(Capsule())
                     .clickable { onAllPlatforms() },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(28.dp).glassPopupAnchorContent(platformAnchor))
+                Icon(allPlatformsSymbolIcon(), contentDescription = "全部平台", tint = activeTint, modifier = Modifier.size(28.dp))
             }
         }
     }

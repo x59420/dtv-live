@@ -14,6 +14,14 @@ import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 
+/**
+ * Stable disk-cache key for a cover/avatar URL. Several platforms append
+ * changing query parameters (timestamps, resize tokens) to the same image;
+ * keying on the full URL made every refresh miss the disk cache and
+ * re-download. The request itself still uses the full URL.
+ */
+internal fun imageDiskCacheKey(url: String): String = url.substringBefore('?')
+
 /** Remote cover/avatar with local gradient fallback (same fallback idea as upstream NetworkImage + gradient thumb). */
 @Composable
 fun RemoteImage(
@@ -55,7 +63,7 @@ fun RemoteImage(
             val request = remember(cleaned, context) {
                 ImageRequest.Builder(context)
                     .data(cleaned)
-                    .diskCacheKey(cleaned)
+                    .diskCacheKey(imageDiskCacheKey(cleaned))
                     .memoryCachePolicy(CachePolicy.ENABLED)
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .networkCachePolicy(CachePolicy.ENABLED)
