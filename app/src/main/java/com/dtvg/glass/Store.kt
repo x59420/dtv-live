@@ -462,8 +462,8 @@ class AppState(context: Context) {
     fun visibleRooms(platform: Platform, sel: (Platform) -> CatSel): List<Streamer> {
         val groups = DemoData.tree[platform] ?: return emptyList()
         val cs = sel(platform)
-        val group = groups.getOrElse(cs.group) { groups.first() }
-        val cate = group.cates.getOrElse(cs.cate) { group.cates.first() }
+        val group = groups.getOrNull(cs.group) ?: groups.firstOrNull() ?: return emptyList()
+        val cate = group.cates.getOrNull(cs.cate) ?: group.cates.firstOrNull() ?: return emptyList()
         val activeTag = if (cs.sub != null && cs.sub > 0) {
             cate.subs.getOrNull(cs.sub)?.takeIf { it != "全部" } ?: cate.name
         } else cate.name

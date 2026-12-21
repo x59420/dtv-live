@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
             crashHandlerInstalled = true
             val previous = Thread.getDefaultUncaughtExceptionHandler()
             Thread.setDefaultUncaughtExceptionHandler { t, e ->
-                runCatching { DebugLog.append(applicationContext, "CRASH ${java.util.Date()}\n${e.stackTraceToString()}") }
+                runCatching { DebugLog.appendSync(applicationContext, "CRASH ${java.util.Date()}\n${e.stackTraceToString()}") }
                 previous?.uncaughtException(t, e)
             }
         }

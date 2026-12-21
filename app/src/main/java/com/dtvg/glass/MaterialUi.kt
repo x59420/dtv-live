@@ -263,12 +263,18 @@ fun MaterialApp(state: AppState) {
     // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
     // composable there); one shared behavior carried the collapsed state across tabs,
     // so a page whose list was already at the top kept a collapsed large title.
-    val homeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val platformScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val recentScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val settingsScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val searchScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
-    val themeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(rememberTopAppBarState())
+    val homeScrollBehaviorState = rememberTopAppBarState()
+    val homeScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(homeScrollBehaviorState) }
+    val platformScrollBehaviorState = rememberTopAppBarState()
+    val platformScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(platformScrollBehaviorState) }
+    val recentScrollBehaviorState = rememberTopAppBarState()
+    val recentScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(recentScrollBehaviorState) }
+    val settingsScrollBehaviorState = rememberTopAppBarState()
+    val settingsScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(settingsScrollBehaviorState) }
+    val searchScrollBehaviorState = rememberTopAppBarState()
+    val searchScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(searchScrollBehaviorState) }
+    val themeScrollBehaviorState = rememberTopAppBarState()
+    val themeScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(themeScrollBehaviorState) }
     fun scrollBehaviorFor(screen: Screen): TopAppBarScrollBehavior = when (screen) {
         Screen.HOME -> homeScrollBehavior
         Screen.PLATFORM -> platformScrollBehavior
@@ -352,7 +358,7 @@ fun MaterialApp(state: AppState) {
         val intent = tapIntent ?: return@LaunchedEffect
         kotlinx.coroutines.delay(1200)
         if (tapIntent == intent && pagerState.settledPage != intent && !pagerDragged) {
-            pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec)
+            runCatching { pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec) }
         }
         // Always clear after the single retry: a stuck intent disabled the
         // snap guard and swipe write-back forever, so the pager could park
@@ -1475,7 +1481,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
         }
         return
     }
-    val cate = group.cates.getOrElse(sel.cate) { group.cates.first() }
+    val cate = group.cates.getOrNull(sel.cate) ?: group.cates.firstOrNull() ?: return
     LaunchedEffect(platform, sel.cate, state.remoteCategories.size) {
         if (platform == Platform.DOUYU && state.remoteCategories.isNotEmpty()) {
             state.loadDouyuSubs(cate.id)

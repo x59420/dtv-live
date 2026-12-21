@@ -319,16 +319,30 @@ fun MiuixApp(state: AppState) {
     // Box it enlarged the bottom bar, dragging the dock to mid-screen, and
     // its collapsed base landed offset from the button.
     var showPlatformPopup by remember { mutableStateOf(false) }
+    // Keep the morph menu composed through its shrink-back exit (removing it
+    // the moment show flips false cuts the close animation), then drop it
+    // from composition entirely once the exit spring has settled, so its
+    // full-page dismiss layer can never linger in the touch path and
+    // swallow page taps. Reopening during the exit cancels the removal.
+    var platformPopupComposed by remember { mutableStateOf(false) }
+    LaunchedEffect(showPlatformPopup) {
+        if (showPlatformPopup) {
+            platformPopupComposed = true
+        } else if (platformPopupComposed) {
+            kotlinx.coroutines.delay(600)
+            platformPopupComposed = false
+        }
+    }
     val platformAnchor = rememberGlassPopupAnchor()
     // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
     // composable there); one shared behavior carried the collapsed state across tabs,
     // so a page whose list was already at the top kept a collapsed large title.
-    val homeScrollBehavior = MiuixScrollBehavior()
-    val platformScrollBehavior = MiuixScrollBehavior()
-    val recentScrollBehavior = MiuixScrollBehavior()
-    val settingsScrollBehavior = MiuixScrollBehavior()
-    val searchScrollBehavior = MiuixScrollBehavior()
-    val themeScrollBehavior = MiuixScrollBehavior()
+    val homeScrollBehavior = remember { MiuixScrollBehavior() }
+    val platformScrollBehavior = remember { MiuixScrollBehavior() }
+    val recentScrollBehavior = remember { MiuixScrollBehavior() }
+    val settingsScrollBehavior = remember { MiuixScrollBehavior() }
+    val searchScrollBehavior = remember { MiuixScrollBehavior() }
+    val themeScrollBehavior = remember { MiuixScrollBehavior() }
     fun scrollBehaviorFor(screen: Screen): ScrollBehavior = when (screen) {
         Screen.HOME -> homeScrollBehavior
         Screen.PLATFORM -> platformScrollBehavior
@@ -413,7 +427,7 @@ fun MiuixApp(state: AppState) {
         val intent = tapIntent ?: return@LaunchedEffect
         kotlinx.coroutines.delay(1200)
         if (tapIntent == intent && pagerState.settledPage != intent && !pagerDragged) {
-            pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec)
+            runCatching { pagerState.animateScrollToPage(intent, animationSpec = PagerNavigationSpringSpec) }
         }
         // Always clear after the single retry: a stuck intent disabled the
         // snap guard and swipe write-back forever, so the pager could park
@@ -548,6 +562,18 @@ fun MiuixApp(state: AppState) {
     ) {
         androidx.activity.compose.BackHandler { handleBack() }
     }
+    // Backdrops hoisted to page level, one fixed pair per NavDisplay entry
+    // kind (Main tab page vs subpage). They must NOT be remembered inside
+    // the local Shell composable: Shell is recreated with every MiuixApp
+    // recomposition (any touch), and a fresh remember slot there allocated
+    // a new full-screen GraphicsLayer each time -- touching anything for a
+    // few seconds exhausted graphics memory and the process died. Fixed
+    // page-level instances keep the per-entry separation (预测性返回垫底
+    // 页玻璃只采垫底页) with zero reallocation.
+    val mainPageBackdrop = rememberLayerBackdrop(backgroundColor = surface)
+    val subPageBackdrop = rememberLayerBackdrop(backgroundColor = surface)
+    val mainKyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+    val subKyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
     if (state.screen == Screen.PLAYER) {
         // The player needs a Miuix Scaffold ancestor even though it has no bars:
         // GlassBottomSheet (播放设置) registers itself with the Scaffold's dialog
@@ -579,9 +605,9 @@ fun MiuixApp(state: AppState) {
             // Each NavDisplay entry records and samples its OWN backdrop:
             // the covered tab page's glass must sample the tab page, the
             // subpage's glass the subpage (see MiuixApp backdrop note).
-            val pageBackdrop = rememberLayerBackdrop(backgroundColor = surface)
-            val backdrop: LayerBackdrop? = if (state.miuixBlur) pageBackdrop else null
-            val kyantBackdrop = com.kyant.backdrop.backdrops.rememberLayerBackdrop()
+            val pageBackdrop = if (forced == null) mainPageBackdrop else subPageBackdrop
+            val backdrop: LayerBackdrop? = if (state.miuixBlur && state.dockPref != DockPref.FLOATING) pageBackdrop else null
+            val kyantBackdrop = if (forced == null) mainKyantBackdrop else subKyantBackdrop
             val shellScreen = forced ?: when {
                 state.screen in tabScreens -> state.screen
                 // Predictive back off: Main renders the subpage itself, no underlay.
@@ -654,7 +680,7 @@ fun MiuixApp(state: AppState) {
                             // frame (Kyant + Miuix) doubled GPU work and, with
                             // the glass tab rows, eventually froze input.
                             .then(if (state.dockPref == DockPref.FLOATING) Modifier.kyantLayerBackdrop(kyantBackdrop) else Modifier)
-                            .then(if (state.miuixBlur) Modifier.layerBackdrop(pageBackdrop) else Modifier)
+                            .then(if (state.miuixBlur && state.dockPref != DockPref.FLOATING) Modifier.layerBackdrop(pageBackdrop) else Modifier)
                             .background(surface),
                     ) {
                         // scaffold content insets: top bar height already includes status bar
@@ -804,11 +830,10 @@ fun MiuixApp(state: AppState) {
                 // Morph menu last in the full-page Box, pinned to the
                 // all-platforms button: it grows upward from the button
                 // (no room below at the screen bottom) while the dock
-                // itself never moves. Only composed while open: kept
-                // composed with show=false, its full-page scrim stayed
-                // in the touch path after the first open/close and
-                // swallowed every tap on the page (looked frozen).
-                if (forced == null && showPlatformPopup) {
+                // itself never moves. Composed from open until the
+                // shrink-back exit settles (platformPopupComposed), then
+                // removed so no dismiss layer stays in the touch path.
+                if (forced == null && platformPopupComposed) {
                     val liquid = state.dockPref == DockPref.FLOATING
                     GlassTransformPopup(
                         show = showPlatformPopup,
@@ -1004,7 +1029,7 @@ private fun MiuixDock(
             },
             selectedIndex = selected,
             onSelect = { idx -> tabs.getOrNull(idx)?.let { onNavigate(it.screen) } },
-            backdrop = if (state.miuixBlur) pageBackdrop else null,
+            backdrop = if (state.miuixBlur && state.dockPref != DockPref.FLOATING) pageBackdrop else null,
             // Fixed at the component's own default height. The all-platforms
             // circle is optically smaller than the bar height: a circle whose
             // diameter equals the bar height reads larger than the wide
@@ -1016,7 +1041,7 @@ private fun MiuixDock(
             trailingAction = {
                 GlassIconButton(
                     onClick = onAllPlatforms,
-                    backdrop = if (state.miuixBlur) pageBackdrop else null,
+                    backdrop = if (state.miuixBlur && state.dockPref != DockPref.FLOATING) pageBackdrop else null,
                     size = GlassNavigationBarDefaults.Height - 6.dp,
                     modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = (GlassNavigationBarDefaults.Height - 6.dp) / 2),
                 ) {
@@ -1411,7 +1436,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         }
         return
     }
-    val cate = group.cates.getOrElse(sel.cate) { group.cates.first() }
+    val cate = group.cates.getOrNull(sel.cate) ?: group.cates.firstOrNull() ?: return
     LaunchedEffect(platform, sel.cate, state.remoteCategories.size) {
         if (platform == Platform.DOUYU && state.remoteCategories.isNotEmpty()) {
             state.loadDouyuSubs(cate.id)
