@@ -321,20 +321,12 @@ fun MiuixApp(state: AppState) {
     // Box it enlarged the bottom bar, dragging the dock to mid-screen, and
     // its collapsed base landed offset from the button.
     var showPlatformPopup by remember { mutableStateOf(false) }
-    // Keep the morph menu composed through its shrink-back exit (removing it
-    // the moment show flips false cuts the close animation), then drop it
-    // from composition entirely once the exit spring has settled, so its
-    // full-page dismiss layer can never linger in the touch path and
-    // swallow page taps. Reopening during the exit cancels the removal.
-    var platformPopupComposed by remember { mutableStateOf(false) }
-    LaunchedEffect(showPlatformPopup) {
-        if (showPlatformPopup) {
-            platformPopupComposed = true
-        } else if (platformPopupComposed) {
-            kotlinx.coroutines.delay(600)
-            platformPopupComposed = false
-        }
-    }
+    // The morph menu stays composed with show=false (upstream wiring):
+    // GlassTransformPopup drives its transition from the show flag, so
+    // composing it only once show is already true starts the transition
+    // at its end state and the opening morph never plays. While closed
+    // it returns before drawing its surface, so no dismiss layer lingers
+    // in the touch path; closing keeps the shrink-back exit.
     val platformAnchor = rememberGlassPopupAnchor()
     // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
     // composable there); one shared behavior carried the collapsed state across tabs,
@@ -659,25 +651,25 @@ fun MiuixApp(state: AppState) {
                     },
                     bottomBar = {
                         if (shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
-                            if (state.dockPref == DockPref.FLOATING) {
-                                // Reserve the Liquid dock's height here; the
-                                // dock itself is drawn after the morph menu
-                                // below so opening the all-platforms menu
-                                // never hides it (same as the Miuix dock,
-                                // which stays visible under its menu).
-                                Box(Modifier.fillMaxWidth().navigationBarsPadding().height(76.dp))
-                            } else {
-                                MiuixDock(
-                                    state = state,
-                                    tabs = tabs,
-                                    selected = dockSelected,
-                                    onNavigate = onNavigate,
-                                    onAllPlatforms = { showPlatformPopup = true },
-                                    platformAnchor = platformAnchor,
-                                    pageBackdrop = pageBackdrop,
-                                    kyantBackdrop = kyantBackdrop,
-                                )
-                            }
+                            // Both docks live in the Scaffold bottom-bar slot:
+                            // the Scaffold popup host (GlassBottomSheet /
+                            // GlassDialog: B站登录、清理缓存、清空最近播放)
+                            // is placed after the bottom bar, so those sheets
+                            // render above the dock. Drawing the Liquid dock
+                            // outside/after the Scaffold put it above that
+                            // host and covered the sheets. The all-platforms
+                            // morph menu below is outside the Scaffold, so it
+                            // still grows over the dock without hiding it.
+                            MiuixDock(
+                                state = state,
+                                tabs = tabs,
+                                selected = dockSelected,
+                                onNavigate = onNavigate,
+                                onAllPlatforms = { showPlatformPopup = true },
+                                platformAnchor = platformAnchor,
+                                pageBackdrop = pageBackdrop,
+                                kyantBackdrop = kyantBackdrop,
+                            )
                         }
                     },
                 ) { innerPadding ->
@@ -752,9 +744,15 @@ fun MiuixApp(state: AppState) {
                                     show = true,
                                     onDismissRequest = { state.showCateSheet = false },
                                     backdrop = backdrop,
-                                    title = "${group.name} · 全部分类",
+                                    // Title/handle rendered by ExpandableSheetContent
+                                    // so the 横条 can drag up to expand (the sheet's
+                                    // own handle only dismisses).
+                                    dragHandleColor = Color.Transparent,
                                 ) {
-                                  ExpandableSheetContent(onDismiss = { state.showCateSheet = false }) {
+                                  ExpandableSheetContent(
+                                      onDismiss = { state.showCateSheet = false },
+                                      title = "${group.name} · 全部分类",
+                                  ) {
                                     LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                                         itemsIndexed(group.cates) { idx, c ->
                                             val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
@@ -838,10 +836,10 @@ fun MiuixApp(state: AppState) {
                 // Morph menu last in the full-page Box, pinned to the
                 // all-platforms button: it grows upward from the button
                 // (no room below at the screen bottom) while the dock
-                // itself never moves. Composed from open until the
-                // shrink-back exit settles (platformPopupComposed), then
-                // removed so no dismiss layer stays in the touch path.
-                if (forced == null && platformPopupComposed) {
+                // itself never moves. Always composed (show=false while
+                // closed) so the opening morph transition can run; the
+                // popup draws nothing and takes no touches while closed.
+                if (forced == null) {
                     val liquid = state.dockPref == DockPref.FLOATING
                     GlassTransformPopup(
                         show = showPlatformPopup,
@@ -867,48 +865,6 @@ fun MiuixApp(state: AppState) {
                                 onNavigate(Screen.PLATFORM)
                             })
                         }
-                    }
-                }
-                // Liquid dock above the morph menu: only the all-platforms
-                // button morphs into the menu; the tabs capsule stays
-                // visible while the menu is open, like the Miuix dock.
-                // While the menu is open, taps on the dock dismiss it
-                // (outside-tap behaviour) instead of switching tabs.
-                if (forced == null && shellScreen != Screen.SEARCH && shellScreen != Screen.THEME &&
-                    state.dockPref == DockPref.FLOATING
-                ) {
-                    Box(
-                        Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                            .then(
-                                if (showPlatformPopup) {
-                                    Modifier.pointerInput(showPlatformPopup) {
-                                        awaitPointerEventScope {
-                                            while (true) {
-                                                val event = awaitPointerEvent(
-                                                    androidx.compose.ui.input.pointer.PointerEventPass.Initial,
-                                                )
-                                                event.changes.forEach { it.consume() }
-                                                if (event.changes.any { !it.pressed }) {
-                                                    showPlatformPopup = false
-                                                }
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    Modifier
-                                },
-                            ),
-                    ) {
-                        MiuixDock(
-                            state = state,
-                            tabs = tabs,
-                            selected = dockSelected,
-                            onNavigate = onNavigate,
-                            onAllPlatforms = { showPlatformPopup = true },
-                            platformAnchor = platformAnchor,
-                            pageBackdrop = pageBackdrop,
-                            kyantBackdrop = kyantBackdrop,
-                        )
                     }
                 }
             }
@@ -1222,6 +1178,20 @@ fun MiuixListRow(
                         Text(formatViewerText(s.viewer), color = Color.White, style = smallMetaStyle, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
+                if (showPlatform) {
+                    // Platform name on the cover thumbnail itself
+                    // (bottom-right of the cover), not the row corner.
+                    // White like the viewer count: legible over the photo.
+                    Text(
+                        s.platform.title,
+                        color = Color.White,
+                        style = smallMetaStyle,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 4.dp),
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(s.title, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1234,19 +1204,6 @@ fun MiuixListRow(
                 )
             }
             FollowHeart(followed = followed, onToggle = onToggleFollow)
-        }
-        if (showPlatform) {
-            // Flush with the card's bottom-right corner (inside its radius),
-            // scaled down with the small card like the viewer count.
-            Text(
-                s.platform.title,
-                color = c.primary,
-                style = smallMetaStyle,
-                fontWeight = FontWeight.Medium,
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 3.dp),
-            )
         }
       }
     }
@@ -1395,7 +1352,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
                             .clickable { onOpen(st) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        CoverGradient(st.key, Modifier.fillMaxSize().clip(CircleShape))
+                        RemoteImage(st.avatar, st.key, st.name, Modifier.fillMaxSize().clip(CircleShape))
                     }
                     if (st.isLive) {
                         top.yukonga.miuix.kmp.basic.Badge(
@@ -1742,6 +1699,8 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
 fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
     var remoteResults by remember { mutableStateOf<List<Streamer>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var confirmClearSearchHistory by remember { mutableStateOf(false) }
+    var pendingDeleteSearchHistory by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(state.query, state.searchPlatform) {
         val q = state.query.trim()
@@ -1829,7 +1788,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { SmallTitle("搜索历史") }
-                        IconButton(onClick = { state.clearSearchHistory() }) {
+                        IconButton(onClick = { confirmClearSearchHistory = true }) {
                             Icon(
                                 imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
                                 contentDescription = "清空搜索历史",
@@ -1852,8 +1811,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                                     Text(h, style = MiuixTheme.textStyles.body2, color = miuixColors().onSurface, maxLines = 1, softWrap = false)
                                     Box(
                                         modifier = Modifier.size(28.dp).clip(CircleShape).clickable {
-                                            state.searchHistory.remove(h)
-                                            state.persist()
+                                            pendingDeleteSearchHistory = h
                                         },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -1902,6 +1860,55 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         onToggleFollow = { state.toggleFollow(s) },
                     )
                 }
+            }
+        }
+    }
+    if (confirmClearSearchHistory) {
+        MiuixGlassDialog(
+            backdrop = null,
+            show = true,
+            title = "清空搜索历史",
+            summary = "将清空全部搜索历史记录。",
+            onDismissRequest = { confirmClearSearchHistory = false },
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { confirmClearSearchHistory = false },
+                ) { Text("取消", style = MiuixTheme.textStyles.button, color = miuixColors().onSurface) }
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        state.clearSearchHistory()
+                        confirmClearSearchHistory = false
+                    },
+                    role = GlassDialogButtonRole.Primary,
+                ) { Text("清空", style = MiuixTheme.textStyles.button, color = miuixColors().onPrimary) }
+            }
+        }
+    }
+    pendingDeleteSearchHistory?.let { history ->
+        MiuixGlassDialog(
+            backdrop = null,
+            show = true,
+            title = "删除搜索历史",
+            summary = "将删除“$history”这条搜索历史记录。",
+            onDismissRequest = { pendingDeleteSearchHistory = null },
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { pendingDeleteSearchHistory = null },
+                ) { Text("取消", style = MiuixTheme.textStyles.button, color = miuixColors().onSurface) }
+                GlassDialogButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = {
+                        state.searchHistory.remove(history)
+                        state.persist()
+                        pendingDeleteSearchHistory = null
+                    },
+                    role = GlassDialogButtonRole.Primary,
+                ) { Text("删除", style = MiuixTheme.textStyles.button, color = miuixColors().onPrimary) }
             }
         }
     }

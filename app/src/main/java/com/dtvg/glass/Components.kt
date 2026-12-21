@@ -37,7 +37,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
@@ -87,14 +92,14 @@ private const val SYNC_SUPPRESS_TIMEOUT_MS = 800L
  * content fillMaxSize/fillMaxHeight -- that forces GlassBottomSheet to measure
  * a full-screen sheet and the cap never applies.
  *
- * No drag pill is drawn here: GlassBottomSheet already draws its own handle and
- * rc06 exposes no way to hide it (only `dragHandleColor`, and the sheet itself is
- * owned by callers), so a second pill only duplicated it. The strip below stays
- * as the invisible expand-drag area; the sheet's own handle remains the single
- * visible affordance.
+ * Sheets that pass [title] render their own handle + title here (callers null
+ * the sheet title and set its dragHandleColor transparent): GlassBottomSheet's
+ * own handle damps upward drags to zero, so only an owned header lets the
+ * visible 横条 drag up to expand. Without a title the invisible strip below
+ * stays as the expand-drag area and the sheet's handle remains visible.
  */
 @Composable
-fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content: @Composable () -> Unit) {
     val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
     val density = LocalDensity.current
     var fraction by remember { mutableFloatStateOf(0.5f) }
@@ -105,29 +110,92 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, content: @Composable () -> Uni
         label = "sheetFraction",
     )
     val shown = if (dragging) fraction else animated
-    Column(Modifier.fillMaxWidth().heightIn(max = (screenH * shown).dp)) {
-        Box(
-            Modifier.fillMaxWidth().height(40.dp)
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragging = true },
-                        onDragEnd = {
-                            dragging = false
-                            when {
-                                fraction < 0.34f -> onDismiss()
-                                fraction < 0.62f -> fraction = 0.5f
-                                else -> fraction = 0.86f
-                            }
-                        },
-                        onDragCancel = { dragging = false; fraction = if (fraction < 0.68f) 0.5f else 0.86f },
-                    ) { change, dragAmount ->
-                        change.consume()
-                        val delta = with(density) { dragAmount.toDp().value } / screenH
-                        fraction = (fraction - delta).coerceIn(0.2f, 0.86f)
-                    }
-                },
-        ) {
-            // Intentionally empty: see the KDoc above (no duplicate drag pill).
+    // Dragging the sheet's own handle can never expand it: GlassBottomSheet
+    // damps upward handle drags to zero (it only knows dismiss). Sheets that
+    // pass a title therefore render their own handle + title inside this
+    // content (callers null the sheet title and make its handle transparent)
+    // so the visible 横条 itself drags up to expand and down to collapse /
+    // dismiss. Content scroll does the same via nested scroll: pulling the
+    // list up expands the sheet first, pulling down past the list top
+    // collapses it back to half before the sheet's own dismiss takes over.
+    val dragModifier = Modifier.pointerInput(Unit) {
+        detectVerticalDragGestures(
+            onDragStart = { dragging = true },
+            onDragEnd = {
+                dragging = false
+                when {
+                    fraction < 0.34f -> onDismiss()
+                    fraction < 0.62f -> fraction = 0.5f
+                    else -> fraction = 0.86f
+                }
+            },
+            onDragCancel = { dragging = false; fraction = if (fraction < 0.68f) 0.5f else 0.86f },
+        ) { change, dragAmount ->
+            change.consume()
+            val delta = with(density) { dragAmount.toDp().value } / screenH
+            fraction = (fraction - delta).coerceIn(0.2f, 0.86f)
+        }
+    }
+    val expandConnection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (title == null || source != NestedScrollSource.UserInput) return Offset.Zero
+            val delta = available.y
+            if (delta >= 0f || fraction >= 0.86f) return Offset.Zero
+            val deltaFraction = with(density) { (-delta).toDp().value } / screenH
+            val next = (fraction + deltaFraction).coerceAtMost(0.86f)
+            val consumed = (next - fraction) * with(density) { screenH.dp.toPx() }
+            fraction = next
+            return Offset(0f, -consumed)
+        }
+
+        override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+            if (title == null || source != NestedScrollSource.UserInput) return Offset.Zero
+            val delta = available.y
+            if (delta <= 0f || fraction <= 0.5f) return Offset.Zero
+            val deltaFraction = with(density) { delta.toDp().value } / screenH
+            val next = (fraction - deltaFraction).coerceAtLeast(0.5f)
+            val used = (fraction - next) * with(density) { screenH.dp.toPx() }
+            fraction = next
+            return Offset(0f, used)
+        }
+
+        override suspend fun onPreFling(available: Velocity): Velocity {
+            if (title == null || fraction <= 0.5f || fraction >= 0.86f) return Velocity.Zero
+            fraction = if (available.y < 0f || fraction > 0.68f) 0.86f else 0.5f
+            return available
+        }
+    }
+    Column(
+        Modifier.fillMaxWidth()
+            // Title mode shifts up over the sheet's (transparent) handle area
+            // and grows the cap by the same 24dp so the bottom stays aligned.
+            .then(if (title != null) Modifier.offset(y = (-24).dp) else Modifier)
+            .heightIn(max = (screenH * shown).dp + if (title != null) 24.dp else 0.dp)
+            .nestedScroll(expandConnection),
+    ) {
+        if (title != null) {
+            Column(Modifier.fillMaxWidth().then(dragModifier)) {
+                Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.size(width = 45.dp, height = 4.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MiuixTheme.colorScheme.onSurfaceVariantSummary.copy(alpha = 0.2f)),
+                    )
+                }
+                Box(
+                    Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    top.yukonga.miuix.kmp.basic.Text(
+                        title,
+                        style = MiuixTheme.textStyles.title4,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        } else {
+            Box(Modifier.fillMaxWidth().height(40.dp).then(dragModifier))
         }
         // fill=false: short content keeps its natural height instead of
         // stretching to the cap; long content is capped and scrolls/pulls up.
@@ -151,11 +219,10 @@ fun CoverGradient(key: String, modifier: Modifier = Modifier) {
  * miuix-ui and miuix-glass sources: no such API), so this follows the closest
  *规范 shape instead: a spring-settled reveal (Animatable, like the foundation
  * anchored-draggable pattern) with the Miuix Symbol Delete icon + label on the
- * theme error colour. Swipe RIGHT to reveal the delete action on the left
- * (same direction the user performs and Material's StartToEnd uses), tap the
+ * theme error colour. Swipe LEFT to reveal the delete action on the right
+ * (same direction the user performs and Material's EndToStart uses), tap the
  * revealed action to delete, swipe far past the reveal to delete directly,
- * tap the open row to close it. Previously this only revealed on a left
- * swipe, so a right swipe just dragged the card right over empty space.
+ * tap the open row to close it.
  */
 @Composable
 fun SwipeToDeleteRow(
@@ -180,13 +247,13 @@ fun SwipeToDeleteRow(
         }
     }
     Box(modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(rowRadius))) {
-        // Delete action layer underneath, anchored to the LEFT edge: it is
-        // uncovered as the card slides right.
+        // Delete action layer underneath, anchored to the RIGHT edge: it is
+        // uncovered as the card slides left.
         Box(
             modifier = Modifier.matchParentSize().background(MiuixTheme.colorScheme.error),
-            contentAlignment = Alignment.CenterStart,
+            contentAlignment = Alignment.CenterEnd,
         ) {
-            if (offsetX.value > 4f) {
+            if (offsetX.value < -4f) {
                 Column(
                     modifier = Modifier.size(width = 92.dp, height = 64.dp)
                         .clickable(onClick = onDelete),
@@ -210,8 +277,12 @@ fun SwipeToDeleteRow(
         }
         Box(
             modifier = Modifier.fillMaxWidth()
-                .background(MiuixTheme.colorScheme.surface)
+                // offset must come BEFORE background: modifiers apply
+                // outside-in, so a background placed before the offset is
+                // drawn at the unshifted bounds and stays behind covering
+                // the delete action while only the row content slides.
                 .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .background(MiuixTheme.colorScheme.surface)
                 .pointerInput(streamer.key) {
                     detectHorizontalDragGestures(
                         onDragStart = { scope.launch { offsetX.stop() } },
@@ -219,21 +290,21 @@ fun SwipeToDeleteRow(
                             change.consume()
                             val next = offsetX.value + dragAmount
                             val resisted = when {
-                                next < 0f -> next * 0.25f
-                                next > deletePx -> deletePx + (next - deletePx) * 0.22f
+                                next > 0f -> next * 0.25f
+                                next < -deletePx -> -deletePx + (next + deletePx) * 0.22f
                                 else -> next
                             }
                             scope.launch { offsetX.snapTo(resisted) }
                         },
                         onDragEnd = {
                             when {
-                                offsetX.value > deletePx -> onDelete()
-                                offsetX.value > revealPx * 0.45f -> settle(revealPx)
+                                offsetX.value < -deletePx -> onDelete()
+                                offsetX.value < -revealPx * 0.45f -> settle(-revealPx)
                                 else -> settle(0f)
                             }
                         },
                         onDragCancel = {
-                            settle(if (offsetX.value > revealPx * 0.45f) revealPx else 0f)
+                            settle(if (offsetX.value < -revealPx * 0.45f) -revealPx else 0f)
                         },
                     )
                 },
@@ -242,7 +313,7 @@ fun SwipeToDeleteRow(
                 streamer, followed,
                 onOpen = {
                     // Tapping an open row closes it instead of opening the room.
-                    if (offsetX.value > 4f) settle(0f) else onOpen()
+                    if (offsetX.value < -4f) settle(0f) else onOpen()
                 },
                 onToggleFollow = onToggleFollow,
                 modifier = Modifier.padding(horizontal = 4.dp),

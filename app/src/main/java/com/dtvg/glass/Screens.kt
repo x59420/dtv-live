@@ -111,6 +111,10 @@ import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -834,9 +838,12 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     show = true,
                     onDismissRequest = { showSheet = false },
                     backdrop = playerBackdrop,
-                    title = "播放设置",
+                    // Title/handle rendered by ExpandableSheetContent so the
+                    // 横条 can drag up to expand (the sheet's own handle
+                    // only dismisses).
+                    dragHandleColor = Color.Transparent,
                 ) {
-                  ExpandableSheetContent(onDismiss = { showSheet = false }) {
+                  ExpandableSheetContent(onDismiss = { showSheet = false }, title = "播放设置") {
                     MiuixPlayerSettings(
                         state, { showSheet = false }, playbackOptions, selectedLine, selectedQuality, ::reloadWith,
                         backdrop = playerBackdrop,
@@ -850,9 +857,27 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                   }
                 }
             } else {
+                val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                val playerSheetScope = rememberCoroutineScope()
+                // Pulling the settings content up expands the half sheet
+                // first; without this the scrollable column eats the drag
+                // and the sheet never leaves PartiallyExpanded.
+                val playerExpandConnection = remember(playerSheetState) {
+                    object : NestedScrollConnection {
+                        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                            if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                            if (playerSheetState.currentValue != androidx.compose.material3.SheetValue.PartiallyExpanded) {
+                                return Offset.Zero
+                            }
+                            playerSheetScope.launch { playerSheetState.expand() }
+                            return available
+                        }
+                    }
+                }
                 ModalBottomSheet(
                     onDismissRequest = { showSheet = false },
-                    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+                    sheetState = playerSheetState,
+                    modifier = Modifier.nestedScroll(playerExpandConnection),
                 ) {
                     Text(
                         "播放设置",

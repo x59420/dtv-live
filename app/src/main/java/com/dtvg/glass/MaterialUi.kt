@@ -167,6 +167,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -529,7 +531,7 @@ fun MaterialApp(state: AppState) {
                             else -> {
                                 val interceptPagerGestures = state.pagerInterceptionMode == 1
                                 // Recent rows own horizontal drags (Material
-                                // SwipeToDismissBox right-swipe delete); the
+                                // SwipeToDismissBox left-swipe delete); the
                                 // pager must not steal them on that page.
                                 val onRecentPage = tabScreens.getOrNull(pagerState.settledPage) == Screen.RECENT
                                 val pagerFlingBehavior = PagerDefaults.flingBehavior(
@@ -880,14 +882,17 @@ private fun MaterialPlatformsSheet(state: AppState, onDismiss: () -> Unit) {
     val platforms = Platform.entries.filter { filter.isBlank() || it.title.contains(filter.trim(), ignoreCase = true) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        // Input sheet: fully expanded and ime-padded so its bottom sits on the
-        // keyboard instead of hiding behind it.
+        // Material spec: a short modal sheet hugs its content height and
+        // shows it all at once (skipPartiallyExpanded), it does not open
+        // full-screen. No fillMaxHeight on the content below, or the sheet
+        // is forced to full height regardless. imePadding keeps its bottom
+        // on the keyboard instead of hiding behind it.
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
-            Modifier.fillMaxWidth().fillMaxHeight().imePadding().navigationBarsPadding()
+            Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
             Text("全部平台", style = MaterialTheme.typography.titleLarge)
@@ -948,11 +953,29 @@ private fun MaterialCateSheet(state: AppState) {
     val groups = state.remoteCategories.ifEmpty { DemoData.tree[platform].orEmpty() }
     val sel = state.catSel[platform] ?: CatSel()
     val group = groups.getOrElse(sel.group) { groups.firstOrNull() } ?: return
+    val cateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    val cateSheetScope = rememberCoroutineScope()
+    // Pulling the category list up expands the half sheet first; without
+    // this the LazyColumn eats the drag and the sheet never leaves
+    // PartiallyExpanded.
+    val cateExpandConnection = remember(cateSheetState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                if (cateSheetState.currentValue != androidx.compose.material3.SheetValue.PartiallyExpanded) {
+                    return Offset.Zero
+                }
+                cateSheetScope.launch { cateSheetState.expand() }
+                return available
+            }
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = { state.showCateSheet = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        sheetState = cateSheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.nestedScroll(cateExpandConnection),
     ) {
         Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text("${group.name} · 全部分类", style = MaterialTheme.typography.titleLarge)
@@ -1121,6 +1144,19 @@ fun MaterialListRow(
                         Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f), maxLines = 1)
                     }
                 }
+                if (showPlatform) {
+                    // Platform name on the cover thumbnail itself
+                    // (bottom-right of the cover), not the row corner.
+                    // White like the viewer count: legible over the photo.
+                    Text(
+                        s.platform.title,
+                        color = Color.White,
+                        style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 4.dp),
+                    )
+                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(s.title, style = MaterialTheme.typography.titleMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -1137,29 +1173,17 @@ fun MaterialListRow(
             // CenterVertically), not pinned to the top.
             FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
-        if (showPlatform) {
-            // Platform name flush with the card's bottom-right corner
-            // (inside its radius), scaled down with the small card like
-            // the viewer count.
-            Text(
-                s.platform.title,
-                color = c.primary,
-                style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f),
-                maxLines = 1,
-                softWrap = false,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 8.dp, bottom = 6.dp),
-            )
-        }
       }
     }
 }
 
 /**
  * Recent list swipe-to-delete, Material form: the Material3
- * SwipeToDismissBox. Swiping the row right (StartToEnd) past the dismiss
- * threshold deletes the record; swiping left is disabled so it stays with
- * the pager. The revealed background is the error container with the
- * Material Delete icon + label at the start edge, clipped to the card shape.
+ * SwipeToDismissBox with its default positional threshold and motion.
+ * Only EndToStart (left swipe) is enabled; the record is removed after the
+ * box settles dismissed so the Material dismiss animation completes. The
+ * revealed background uses the error-container colour roles with the
+ * Material Delete icon + label at the end edge, clipped to the card shape.
  */
 @Composable
 private fun MaterialSwipeToDeleteRow(
@@ -1168,39 +1192,40 @@ private fun MaterialSwipeToDeleteRow(
     onOpen: () -> Unit,
     onToggleFollow: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    val dismissState = rememberSwipeToDismissBoxState(
-        positionalThreshold = { totalDistance -> totalDistance * 0.25f },
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.StartToEnd) onDelete()
-            true
-        },
-    )
+    val dismissState = rememberSwipeToDismissBoxState()
+    val currentOnDelete by rememberUpdatedState(onDelete)
+    LaunchedEffect(dismissState.currentValue) {
+        if (dismissState.currentValue == SwipeToDismissBoxValue.EndToStart) {
+            currentOnDelete()
+        }
+    }
     SwipeToDismissBox(
         state = dismissState,
-        modifier = Modifier.fillMaxWidth(),
-        enableDismissFromStartToEnd = true,
-        enableDismissFromEndToStart = false,
+        modifier = modifier.fillMaxWidth(),
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = true,
         backgroundContent = {
             Box(
                 modifier = Modifier.fillMaxSize()
                     .clip(MaterialTheme.shapes.large)
-                    .background(MaterialTheme.colorScheme.error),
-                contentAlignment = Alignment.CenterStart,
+                    .background(MaterialTheme.colorScheme.errorContainer),
+                contentAlignment = Alignment.CenterEnd,
             ) {
                 Row(
-                    modifier = Modifier.padding(start = 16.dp),
+                    modifier = Modifier.padding(end = 16.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Delete,
                         contentDescription = "删除",
-                        tint = MaterialTheme.colorScheme.onError,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
                     )
                     Text(
                         "删除",
-                        color = MaterialTheme.colorScheme.onError,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
                         style = MaterialTheme.typography.labelLarge,
                     )
                 }
@@ -1421,7 +1446,7 @@ private fun MaterialPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOp
                             .clickable { onOpen(st) },
                         contentAlignment = Alignment.Center,
                     ) {
-                        CoverGradient(st.key, Modifier.fillMaxSize().clip(CircleShape))
+                        RemoteImage(st.avatar, st.key, st.name, Modifier.fillMaxSize().clip(CircleShape))
                     }
                     if (st.isLive) {
                         Badge(
@@ -1728,6 +1753,7 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior:
                 onOpen = { onOpen(s) },
                 onToggleFollow = { state.toggleFollow(s) },
                 onDelete = { state.removeRecent(s) },
+                modifier = Modifier.animateItem(),
             )
         }
     }
@@ -1763,6 +1789,8 @@ fun MaterialRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior:
 fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: TopAppBarScrollBehavior, onOpen: (Streamer) -> Unit) {
     var remoteResults by remember { mutableStateOf<List<Streamer>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
+    var confirmClearSearchHistory by remember { mutableStateOf(false) }
+    var pendingDeleteSearchHistory by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(state.query, state.searchPlatform) {
         val q = state.query.trim()
         if (q.isEmpty()) {
@@ -1820,7 +1848,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
                 item {
                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.weight(1f)) { MaterialSectionTitle("搜索历史") }
-                        TextButton(onClick = { state.clearSearchHistory() }) { Text("清空") }
+                        TextButton(onClick = { confirmClearSearchHistory = true }) { Text("清空") }
                     }
                 }
                 item {
@@ -1843,8 +1871,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
                                     Box(
                                         modifier = Modifier.size(32.dp).clip(CircleShape)
                                             .clickable {
-                                                state.searchHistory.remove(h)
-                                                state.persist()
+                                                pendingDeleteSearchHistory = h
                                             },
                                         contentAlignment = Alignment.Center,
                                     ) {
@@ -1894,6 +1921,43 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
                 }
             }
         }
+    }
+    if (confirmClearSearchHistory) {
+        AlertDialog(
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            onDismissRequest = { confirmClearSearchHistory = false },
+            title = { Text("清空搜索历史") },
+            text = { Text("将清空全部搜索历史记录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.clearSearchHistory()
+                    confirmClearSearchHistory = false
+                }) { Text("清空") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearSearchHistory = false }) { Text("取消") }
+            },
+        )
+    }
+    pendingDeleteSearchHistory?.let { history ->
+        AlertDialog(
+            shape = MaterialTheme.shapes.extraLarge,
+            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+            onDismissRequest = { pendingDeleteSearchHistory = null },
+            title = { Text("删除搜索历史") },
+            text = { Text("将删除“$history”这条搜索历史记录。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.searchHistory.remove(history)
+                    state.persist()
+                    pendingDeleteSearchHistory = null
+                }) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteSearchHistory = null }) { Text("取消") }
+            },
+        )
     }
 }
 
@@ -2578,19 +2642,22 @@ private fun MaterialThemePreviewCard() {
                         ) {}
                     }
                 }
-                // Cover-card grid: two columns of one-piece cards, avatar/name
-                // line inside the same card surface, no cover/info layering.
+                // Cover-card grid: two columns of one-piece cards at the
+                // real home card ratio (4:3, same as MaterialCoverCard),
+                // avatar/name line inside the same card surface, no
+                // cover/info layering. Four rows fill the preview height
+                // the way the scrolling home grid fills the screen.
                 Column(
                     modifier = Modifier.weight(1f).padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    repeat(2) {
+                    repeat(4) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             repeat(2) {
                                 Surface(
                                     color = colorScheme.surfaceContainerHigh,
                                     shape = RoundedCornerShape(10.dp),
-                                    modifier = Modifier.weight(1f).aspectRatio(4f / 5f),
+                                    modifier = Modifier.weight(1f).aspectRatio(4f / 3f),
                                 ) {
                                     Box(modifier = Modifier.fillMaxSize()) {
                                         Row(
