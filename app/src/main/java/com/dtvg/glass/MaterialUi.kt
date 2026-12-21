@@ -264,17 +264,17 @@ fun MaterialApp(state: AppState) {
     // composable there); one shared behavior carried the collapsed state across tabs,
     // so a page whose list was already at the top kept a collapsed large title.
     val homeScrollBehaviorState = rememberTopAppBarState()
-    val homeScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(homeScrollBehaviorState) }
+    val homeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(homeScrollBehaviorState)
     val platformScrollBehaviorState = rememberTopAppBarState()
-    val platformScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(platformScrollBehaviorState) }
+    val platformScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(platformScrollBehaviorState)
     val recentScrollBehaviorState = rememberTopAppBarState()
-    val recentScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(recentScrollBehaviorState) }
+    val recentScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(recentScrollBehaviorState)
     val settingsScrollBehaviorState = rememberTopAppBarState()
-    val settingsScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(settingsScrollBehaviorState) }
+    val settingsScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(settingsScrollBehaviorState)
     val searchScrollBehaviorState = rememberTopAppBarState()
-    val searchScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(searchScrollBehaviorState) }
+    val searchScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(searchScrollBehaviorState)
     val themeScrollBehaviorState = rememberTopAppBarState()
-    val themeScrollBehavior = remember { TopAppBarDefaults.exitUntilCollapsedScrollBehavior(themeScrollBehaviorState) }
+    val themeScrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior(themeScrollBehaviorState)
     fun scrollBehaviorFor(screen: Screen): TopAppBarScrollBehavior = when (screen) {
         Screen.HOME -> homeScrollBehavior
         Screen.PLATFORM -> platformScrollBehavior
