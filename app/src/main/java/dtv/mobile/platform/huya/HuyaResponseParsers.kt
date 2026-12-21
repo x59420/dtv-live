@@ -48,7 +48,11 @@ internal object HuyaResponseParsers {
         title = room["live_intro"].jsonStringOrNull().orEmpty().ifBlank { "暂无标题" },
         viewerText = "",
         avatarUrl = normalizeHttpUrl(room["game_avatarUrl180"].jsonStringOrNull()),
-        coverUrl = null,
+        coverUrl = normalizeHttpUrl(
+          room["game_screenshot"].jsonStringOrNull()
+            ?: room["sScreenshot"].jsonStringOrNull()
+            ?: room["screenshot"].jsonStringOrNull(),
+        ),
         isLive = room["gameLiveOn"].jsonBooleanOrNull() ?: false,
       )
     }

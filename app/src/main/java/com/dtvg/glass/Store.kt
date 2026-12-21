@@ -6,7 +6,16 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import org.json.JSONArray
+import org.json.JSONObject
 
 enum class Screen { HOME, PLATFORM, RECENT, SETTINGS, SEARCH, PLAYER, THEME }
 
@@ -177,6 +186,27 @@ class AppState(context: Context) {
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
 
+    // Snapshot refresh bookkeeping: one refresh at a time, each streamer at
+    // most once per TTL unless the user pulls to refresh, and only a few
+    // detail requests in flight so a long followed list cannot stampede
+    // the four platform APIs (or starve image downloads).
+    private val snapshotRefreshMutex = Mutex()
+    private val snapshotRefreshedAt = mutableMapOf<String, Long>()
+    private var lastSnapshotRefreshCompletedAt = 0L
+    private val categoryRefreshedAt = mutableMapOf<Platform, Long>()
+    private val categoryRefreshing = mutableSetOf<Platform>()
+    private val roomLoadsInFlight = mutableSetOf<String>()
+    private var roomLoadGeneration = 0
+    private val searchCache = mutableMapOf<String, Pair<Long, List<Streamer>>>()
+    private val searchMutex = Mutex()
+    // Per-platform category / subs cache so switching platforms is instant
+    // instead of re-fetching on every switch. Declared here (before init)
+    // because persisted caches are restored during init.
+    private val categoryCache = mutableStateMapOf<Platform, List<CategoryGroup>>()
+    private val subsCache = mutableStateMapOf<String, List<Category>>()
+    // Per category key room cache: switching back shows the last list immediately.
+    val roomCache = mutableStateMapOf<String, List<Streamer>>()
+
     /** Old demo rows had roomIds like "douyu-3-123456"; real API room ids are numeric. */
     private fun isLegacyDemoKey(key: String): Boolean {
         val rid = key.substringAfter(":", "")
@@ -215,6 +245,17 @@ class AppState(context: Context) {
         danmuBlockKeywords.clear()
         danmuBlockKeywords.addAll(prefs.getString("danmu_block", "")!!.split("|").filter { it.isNotBlank() })
         useRealStream = prefs.getBoolean("use_real_stream", true)
+        // Cards first, network second: restore the last known streamer
+        // snapshots (name/title/platform/live state/avatar/cover) and the
+        // last platform lists before the first frame, then refresh them in
+        // the background. Nothing below blocks composition.
+        loadPersistedStreamerSnapshots()
+        loadPersistedListCaches()
+        ensureSnapshotPlaceholders()
+        prefetchStreamerImages(snapshotStreamersInDisplayOrder())
+        CoroutineScope(Dispatchers.Main).launch {
+            runCatching { refreshSnapshots(force = false) }
+        }
     }
 
 
@@ -248,27 +289,198 @@ class AppState(context: Context) {
             .putBoolean("danmaku_on", danmakuOn)
             .putString("danmu_block", danmuBlockKeywords.joinToString("|"))
             .putBoolean("use_real_stream", useRealStream)
+            .putString("streamer_snapshots", encodeStreamerSnapshots())
             .apply()
     }
 
-    suspend fun refreshFollowed() {
-        // ensure every followed key has a Streamer object so it can be refreshed/rendered
-        for (key in followed.toList()) {
-            if (rooms.none { it.key == key }) {
-                val pName = key.substringBefore(":")
-                val rid = key.substringAfter(":", "")
-                val pl = Platform.entries.firstOrNull { it.name == pName } ?: continue
-                if (rid.isNotBlank()) rooms.add(Streamer(pl, rid, rid, "", "", false, ""))
+    // ---- Streamer snapshot cache (home / recent / pinned) ----
+    // Followed/recent/pinned used to persist only keys, so after a restart
+    // every card waited for a per-streamer detail request (serially!) before
+    // its name/title/cover/avatar existed at all. Snapshots are now stored
+    // and restored before the first frame; the network only refreshes them.
+
+    private fun snapshotKeysInDisplayOrder(): List<String> =
+        (recent.toList() + pinned.toList() + followed.toList()).distinct()
+
+    private fun snapshotStreamersInDisplayOrder(): List<Streamer> =
+        snapshotKeysInDisplayOrder().mapNotNull { key -> rooms.firstOrNull { it.key == key } }
+
+    private fun streamerToJson(s: Streamer): JSONObject = JSONObject()
+        .put("platform", s.platform.name)
+        .put("roomId", s.roomId)
+        .put("name", s.name)
+        .put("title", s.title)
+        .put("viewer", s.viewer)
+        .put("isLive", s.isLive)
+        .put("tag", s.tag)
+        .put("avatar", s.avatar ?: JSONObject.NULL)
+        .put("cover", s.cover ?: JSONObject.NULL)
+
+    private fun streamerFromJson(obj: JSONObject): Streamer? {
+        val platform = Platform.entries.firstOrNull { it.name == obj.optString("platform") } ?: return null
+        val roomId = obj.optString("roomId").trim()
+        if (roomId.isBlank()) return null
+        return Streamer(
+            platform = platform,
+            roomId = roomId,
+            name = obj.optString("name").ifBlank { roomId },
+            title = obj.optString("title"),
+            viewer = obj.optString("viewer"),
+            isLive = obj.optBoolean("isLive", false),
+            tag = obj.optString("tag"),
+            avatar = obj.optString("avatar").takeIf { it.isNotBlank() && it != "null" },
+            cover = obj.optString("cover").takeIf { it.isNotBlank() && it != "null" },
+        )
+    }
+
+    private fun encodeStreamerSnapshots(): String {
+        val keep = snapshotKeysInDisplayOrder().toSet()
+        val array = JSONArray()
+        for (s in rooms) if (s.key in keep) array.put(streamerToJson(s))
+        return array.toString()
+    }
+
+    private fun loadPersistedStreamerSnapshots() {
+        val raw = prefs.getString("streamer_snapshots", null) ?: return
+        val keep = snapshotKeysInDisplayOrder().toSet()
+        runCatching {
+            val array = JSONArray(raw)
+            for (i in 0 until array.length()) {
+                val s = streamerFromJson(array.optJSONObject(i) ?: continue) ?: continue
+                if (s.key in keep && rooms.none { it.key == s.key }) rooms.add(s)
             }
         }
-        val current = rooms.filter { it.key in followed }
-        var changed = false
-        for (s in current) {
-            val snapshot = runCatching { api.fetchFollowedSnapshot(s) }.getOrNull() ?: continue
-            val idx = rooms.indexOfFirst { it.key == s.key }
-            if (idx >= 0 && rooms[idx] != snapshot) { rooms[idx] = snapshot; changed = true }
+    }
+
+    /** Every followed/recent/pinned key gets a card immediately, even before its first detail response. */
+    private fun ensureSnapshotPlaceholders() {
+        for (key in snapshotKeysInDisplayOrder()) {
+            if (rooms.any { it.key == key }) continue
+            val platform = Platform.entries.firstOrNull { it.name == key.substringBefore(":") } ?: continue
+            val rid = key.substringAfter(":", "")
+            if (rid.isNotBlank()) rooms.add(Streamer(platform, rid, rid, "", "", false, ""))
         }
-        if (changed) persist()
+    }
+
+    /**
+     * Merge a fresh list/search/detail result into the known pool without
+     * losing already-known card info when the fresh payload omits a field
+     * (several search/list payloads have no cover, for example). Returns the
+     * merged streamer so lists can display the completed card at once.
+     */
+    private fun mergeStreamer(fresh: Streamer): Streamer {
+        val idx = rooms.indexOfFirst { it.key == fresh.key }
+        if (idx < 0) {
+            rooms.add(fresh)
+            return fresh
+        }
+        val old = rooms[idx]
+        val merged = fresh.copy(
+            name = fresh.name.takeIf { it.isNotBlank() && it != fresh.roomId } ?: old.name,
+            title = fresh.title.ifBlank { old.title },
+            viewer = fresh.viewer.ifBlank { old.viewer },
+            tag = fresh.tag.ifBlank { old.tag },
+            avatar = fresh.avatar?.takeIf { it.isNotBlank() } ?: old.avatar,
+            cover = fresh.cover?.takeIf { it.isNotBlank() } ?: old.cover,
+        )
+        if (merged != old) rooms[idx] = merged
+        return merged
+    }
+
+    private fun cleanImageUrl(url: String?): String? =
+        url?.trim()?.takeIf { it.startsWith("http://") || it.startsWith("https://") || it.startsWith("//") }
+            ?.let { if (it.startsWith("//")) "https:$it" else it }
+
+    /**
+     * Warm Coil's disk/memory cache for card images before they scroll into
+     * view. Requests are deduplicated by URL and capped; Coil's own queue
+     * limits concurrency, and the diskCacheKey matches RemoteImage so the
+     * visible request reuses exactly this download.
+     */
+    fun prefetchStreamerImages(streamers: List<Streamer>, limit: Int = 60) {
+        if (streamers.isEmpty()) return
+        runCatching {
+            val loader = coil.Coil.imageLoader(localContext)
+            val seen = HashSet<String>()
+            var queued = 0
+            for (s in streamers) {
+                if (queued >= limit) break
+                val cover = cleanImageUrl(s.cover ?: s.avatar)
+                if (cover != null && seen.add("cover:$cover")) {
+                    loader.enqueue(
+                        coil.request.ImageRequest.Builder(localContext)
+                            .data(cover)
+                            .diskCacheKey(cover)
+                            .size(720, 540)
+                            .build(),
+                    )
+                    queued++
+                }
+                if (queued >= limit) break
+                val avatar = cleanImageUrl(s.avatar)
+                if (avatar != null && avatar != cover && seen.add("avatar:$avatar")) {
+                    loader.enqueue(
+                        coil.request.ImageRequest.Builder(localContext)
+                            .data(avatar)
+                            .diskCacheKey(avatar)
+                            .size(192, 192)
+                            .build(),
+                    )
+                    queued++
+                }
+            }
+        }
+    }
+
+    /** Pull-to-refresh entry point: always re-check followed + recent + pinned. */
+    suspend fun refreshFollowed() = refreshSnapshots(force = true)
+
+    private suspend fun refreshSnapshots(force: Boolean) {
+        val requestedAt = System.currentTimeMillis()
+        snapshotRefreshMutex.withLock {
+            ensureSnapshotPlaceholders()
+            // A pull that queued behind the startup refresh is already
+            // satisfied by it; do not run the whole list a second time.
+            val effectiveForce = force && requestedAt > lastSnapshotRefreshCompletedAt
+            val now = System.currentTimeMillis()
+            val ttlMs = 2 * 60 * 1000L
+            val targets = snapshotStreamersInDisplayOrder().filter { s ->
+                effectiveForce ||
+                    now - (snapshotRefreshedAt[s.key] ?: 0L) >= ttlMs ||
+                    s.name.isBlank() || s.name == s.roomId ||
+                    s.avatar.isNullOrBlank() || s.cover.isNullOrBlank()
+            }.distinctBy { it.key }
+            if (targets.isEmpty()) {
+                lastSnapshotRefreshCompletedAt = now
+                return
+            }
+            var changed = false
+            // Detail endpoints are per-streamer on all four platforms (no
+            // batch snapshot API), so run them in parallel with a small cap
+            // and apply each result as soon as it lands instead of waiting
+            // for the slowest streamer in the list.
+            val gate = Semaphore(4)
+            coroutineScope {
+                targets.map { s ->
+                    launch {
+                        gate.withPermit {
+                            try {
+                                val snapshot = runCatching { api.fetchFollowedSnapshot(s) }.getOrNull()
+                                if (snapshot != null) {
+                                    val merged = mergeStreamer(snapshot)
+                                    changed = true
+                                    prefetchStreamerImages(listOf(merged), limit = 2)
+                                }
+                            } finally {
+                                snapshotRefreshedAt[s.key] = System.currentTimeMillis()
+                            }
+                        }
+                    }
+                }.forEach { it.join() }
+            }
+            lastSnapshotRefreshCompletedAt = System.currentTimeMillis()
+            if (changed) persist()
+        }
     }
 
     /** Pending toast text; the Miuix shell consumes this as a Miuix Snackbar, others as Android Toast. */
@@ -301,8 +513,10 @@ class AppState(context: Context) {
             pinned.remove(s.key)
             toast("已取消关注")
         } else {
-            if (rooms.none { it.key == s.key }) rooms.add(s)
             followed.add(s.key)
+            // Keep the card snapshot we already have so home can show it
+            // immediately after a restart instead of re-fetching details.
+            mergeStreamer(s)
             toast("已关注")
         }
         persist()
@@ -313,8 +527,7 @@ class AppState(context: Context) {
     fun openPlayer(s: Streamer) {
         playerReturnScreen = if (screen == Screen.PLAYER) Screen.HOME else screen
         DebugLog.append(localContext, "openPlayer ${s.key} ${s.name}")
-        if (rooms.none { it.key == s.key }) rooms.add(s)
-        currentStreamer = s
+        currentStreamer = mergeStreamer(s)
         miniStreamer = null
         recent.remove(s.key)
         recent.add(0, s.key)
@@ -376,20 +589,122 @@ class AppState(context: Context) {
     }
 
     var cachedSubsCate by mutableStateOf<String?>(null)
-    // per-platform category / subs cache so switching platforms is instant instead of
-    // re-fetching (Douyu categories are a network call) on every switch
-    private val categoryCache = mutableStateMapOf<Platform, List<CategoryGroup>>()
-    private val subsCache = mutableStateMapOf<String, List<Category>>()
-    // per category key room cache: switching back shows the last list immediately
-    val roomCache = mutableStateMapOf<String, List<Streamer>>()
+
+    // ---- Persisted platform list caches ----
+    // Categories and first-page room lists survive restart so a platform
+    // page can show real cards (with cover/avatar URLs) immediately and
+    // refresh behind them, instead of waiting for category + list requests
+    // in series on every cold start.
+
+    private fun loadPersistedListCaches() {
+        runCatching {
+            val raw = prefs.getString("category_cache", null) ?: return@runCatching
+            val root = JSONObject(raw)
+            for (platform in Platform.entries) {
+                val groupsArray = root.optJSONArray(platform.name) ?: continue
+                val groups = mutableListOf<CategoryGroup>()
+                for (i in 0 until groupsArray.length()) {
+                    val g = groupsArray.optJSONObject(i) ?: continue
+                    val catesArray = g.optJSONArray("cates") ?: JSONArray()
+                    val cates = mutableListOf<Category>()
+                    for (j in 0 until catesArray.length()) {
+                        val c = catesArray.optJSONObject(j) ?: continue
+                        val subsArray = c.optJSONArray("subs") ?: JSONArray()
+                        val subs = (0 until subsArray.length()).map { subsArray.optString(it) }
+                        cates.add(Category(c.optString("name"), subs, c.optString("id", c.optString("name")), c.optString("extra")))
+                    }
+                    if (cates.isNotEmpty()) groups.add(CategoryGroup(g.optString("name"), cates, g.optString("id", g.optString("name"))))
+                }
+                if (groups.isNotEmpty()) categoryCache[platform] = groups
+            }
+        }
+        runCatching {
+            val raw = prefs.getString("room_list_cache", null) ?: return@runCatching
+            val root = JSONObject(raw)
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                val array = root.optJSONArray(key) ?: continue
+                val list = mutableListOf<Streamer>()
+                for (i in 0 until array.length()) {
+                    streamerFromJson(array.optJSONObject(i) ?: continue)?.let { list.add(it) }
+                }
+                if (list.isNotEmpty()) roomCache[key] = list
+            }
+            while (roomCache.size > 12) roomCache.remove(roomCache.keys.first())
+        }
+    }
+
+    private fun persistListCaches() {
+        runCatching {
+            val categoryRoot = JSONObject()
+            for ((platform, groups) in categoryCache) {
+                val groupsArray = JSONArray()
+                for (g in groups) {
+                    val catesArray = JSONArray()
+                    for (c in g.cates) {
+                        catesArray.put(
+                            JSONObject()
+                                .put("name", c.name)
+                                .put("subs", JSONArray(c.subs))
+                                .put("id", c.id)
+                                .put("extra", c.extra),
+                        )
+                    }
+                    groupsArray.put(JSONObject().put("name", g.name).put("id", g.id).put("cates", catesArray))
+                }
+                categoryRoot.put(platform.name, groupsArray)
+            }
+            val roomRoot = JSONObject()
+            for ((key, list) in roomCache) {
+                val array = JSONArray()
+                // First page only: enough to paint instantly on restart
+                // without turning SharedPreferences into a room database.
+                for (s in list.take(30)) array.put(streamerToJson(s))
+                roomRoot.put(key, array)
+            }
+            prefs.edit()
+                .putString("category_cache", categoryRoot.toString())
+                .putString("room_list_cache", roomRoot.toString())
+                .apply()
+        }
+    }
+
+    private fun scheduleCategoryRefresh(platform: Platform) {
+        val now = System.currentTimeMillis()
+        if (platform in categoryRefreshing) return
+        if (now - (categoryRefreshedAt[platform] ?: 0L) < 10 * 60 * 1000L) return
+        categoryRefreshing.add(platform)
+        CoroutineScope(Dispatchers.Main).launch {
+            try {
+                val groups = runCatching { api.fetchCategoryGroups(platform) }.getOrNull()
+                if (!groups.isNullOrEmpty()) {
+                    categoryCache[platform] = groups
+                    categoryRefreshedAt[platform] = System.currentTimeMillis()
+                    persistListCaches()
+                    if (cachedPlatform == platform) {
+                        remoteCategories.clear()
+                        remoteCategories.addAll(groups)
+                    }
+                }
+            } finally {
+                categoryRefreshing.remove(platform)
+            }
+        }
+    }
 
     suspend fun ensureCategories(platform: Platform) {
-        if (remoteCategories.isNotEmpty() && cachedPlatform == platform) return
+        if (remoteCategories.isNotEmpty() && cachedPlatform == platform) {
+            scheduleCategoryRefresh(platform)
+            return
+        }
         cachedPlatform = platform
         categoryCache[platform]?.let { cached ->
             if (cached.isNotEmpty()) {
+                // Show stored categories now, refresh behind them.
                 remoteCategories.clear(); remoteCategories.addAll(cached)
                 remoteLoading = false
+                scheduleCategoryRefresh(platform)
                 return
             }
         }
@@ -397,7 +712,11 @@ class AppState(context: Context) {
         remoteError = null
         try {
             val groups = api.fetchCategoryGroups(platform)
-            if (groups.isNotEmpty()) categoryCache[platform] = groups
+            if (groups.isNotEmpty()) {
+                categoryCache[platform] = groups
+                categoryRefreshedAt[platform] = System.currentTimeMillis()
+                persistListCaches()
+            }
             remoteCategories.clear()
             remoteCategories.addAll(groups)
         } catch (t: Throwable) {
@@ -409,29 +728,43 @@ class AppState(context: Context) {
 
     suspend fun loadCategoryRooms(platform: Platform, group: CategoryGroup, cate: Category, sub: Category?, reset: Boolean = true, offset: Int = 0, cacheKey: String? = null) {
         if (!reset && remoteLoading) return
-        // show the cached list right away when coming back to a category/platform, then refresh
-        if (reset && cacheKey != null) {
-            val cached = roomCache[cacheKey]
-            if (!cached.isNullOrEmpty()) {
-                remoteRooms.clear(); remoteRooms.addAll(cached)
-                for (r in cached) if (rooms.none { it.key == r.key }) rooms.add(r)
-            }
-        }
-        remoteLoading = true
-        remoteError = null
+        val requestKey = "${cacheKey ?: platform.name}|${group.id}|${cate.id}|${sub?.id}|$offset|$reset"
+        if (!roomLoadsInFlight.add(requestKey)) return
+        val generation = if (reset) ++roomLoadGeneration else roomLoadGeneration
         try {
-            val list = api.fetchRooms(platform, group, cate, sub, offset, 30)
-            if (reset) remoteRooms.clear()
+            // Show the cached list right away when coming back to a
+            // category/platform (or after restart), then refresh behind it.
+            var shownCached = false
+            if (reset && cacheKey != null) {
+                val cached = roomCache[cacheKey]
+                if (!cached.isNullOrEmpty()) {
+                    shownCached = true
+                    remoteRooms.clear(); remoteRooms.addAll(cached)
+                    for (r in cached) if (rooms.none { it.key == r.key }) rooms.add(r)
+                    prefetchStreamerImages(cached)
+                }
+            }
+            remoteLoading = true
+            remoteError = null
+            val rawList = api.fetchRooms(platform, group, cate, sub, offset, 30)
+            // A newer category selection superseded this request; its
+            // response must not overwrite the newer list.
+            if (generation != roomLoadGeneration) return
+            // Complete each card with already-known info (a list payload may
+            // omit cover/avatar) and update the shared pool in place.
+            val list = rawList.distinctBy { it.key }.map { mergeStreamer(it) }
+            if (reset) {
+                // Keep showing the cached page if the refresh came back
+                // empty (platform APIs swallow errors into empty lists).
+                if (list.isEmpty() && shownCached) return
+                remoteRooms.clear()
+            }
             val existing = remoteRooms.mapTo(HashSet()) { it.key }
             val fresh = list.filter { existing.add(it.key) }
             // End of list / duplicate page: stop instead of re-adding,
             // re-persisting and re-laying-out on every bottom hit.
             if (!reset && fresh.isEmpty()) return
             remoteRooms.addAll(fresh.take((300 - remoteRooms.size).coerceAtLeast(0)))
-            val known = rooms.mapTo(HashSet()) { it.key }
-            for (r in list) {
-                if (known.add(r.key)) rooms.add(r)
-            }
             // rooms/roomCache grew without bound while browsing categories;
             // every filter/none scan and recomposition got slower until
             // taps froze. Keep followed/pinned/recent, cap the rest.
@@ -439,21 +772,39 @@ class AppState(context: Context) {
                 val keep = followed + pinned + recent
                 rooms.removeAll { it.key !in keep && rooms.size > 600 }
             }
-            if (cacheKey != null) {
+            if (cacheKey != null && remoteRooms.isNotEmpty()) {
                 roomCache[cacheKey] = remoteRooms.toList()
                 while (roomCache.size > 12) roomCache.remove(roomCache.keys.first())
+                persistListCaches()
             }
+            prefetchStreamerImages(fresh)
             persist()
         } catch (t: Throwable) {
-            remoteError = t.message ?: "加载直播列表失败"
+            if (generation == roomLoadGeneration) remoteError = t.message ?: "加载直播列表失败"
         } finally {
-            remoteLoading = false
+            roomLoadsInFlight.remove(requestKey)
+            if (generation == roomLoadGeneration) remoteLoading = false
         }
     }
 
     suspend fun searchRemote(platform: Platform?, keyword: String): List<Streamer> {
-        val list = api.search(platform, keyword)
-        for (r in list) if (rooms.none { it.key == r.key }) rooms.add(r)
+        val cacheKey = "${platform?.name ?: "ALL"}|${keyword.trim().lowercase()}"
+        val now = System.currentTimeMillis()
+        searchMutex.withLock {
+            searchCache[cacheKey]?.let { (at, cached) ->
+                if (now - at < 2 * 60 * 1000L) return cached
+            }
+        }
+        // Api.search queries the four platforms in parallel; results are
+        // completed from the known pool and cached briefly so re-entering
+        // the same search does not repeat the whole fan-out.
+        val list = api.search(platform, keyword).distinctBy { it.key }.map { mergeStreamer(it) }
+        searchMutex.withLock {
+            searchCache[cacheKey] = System.currentTimeMillis() to list
+            while (searchCache.size > 20) searchCache.remove(searchCache.keys.first())
+        }
+        prefetchStreamerImages(list)
+        if (list.any { it.key in followed || it.key in recent || it.key in pinned }) persist()
         return list
     }
 

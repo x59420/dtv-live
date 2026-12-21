@@ -116,14 +116,27 @@ internal object DouyinResponseParser {
     httpStatus: Int,
     text: String,
     roomResult: DouyinRoomEnterResult? = null,
+    retryWhenNoStream: Boolean = true,
   ): Boolean {
     if (httpStatus !in 200..299) return true
     if (text.isBlank()) return true
     val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull() ?: return true
     val status = root["status_code"]?.jsonPrimitive?.intOrNull
     if (status != null && status != 0) return true
-    return roomResult != null &&
-      roomResult.streamUrls.hlsPullUrlMap.isEmpty() &&
-      roomResult.streamUrls.flvPullUrlMap.isEmpty()
+    if (roomResult == null) return false
+    val hasStream = roomResult.streamUrls.hlsPullUrlMap.isNotEmpty() ||
+      roomResult.streamUrls.flvPullUrlMap.isNotEmpty()
+    if (hasStream) return false
+    // No stream but the room/user info came back: the streamer is simply
+    // offline. Retrying (with a forced cookie refresh through a WebView)
+    // made every offline Douyin card wait for a second full round-trip.
+    // Only callers that actually need a playable stream opt into that retry;
+    // a response with no room info at all is still treated as a failure.
+    val hasRoomInfo = !roomResult.title.isNullOrBlank() ||
+      !roomResult.anchorName.isNullOrBlank() ||
+      !roomResult.avatarUrl.isNullOrBlank() ||
+      !roomResult.coverUrl.isNullOrBlank() ||
+      !roomResult.roomId.isNullOrBlank()
+    return retryWhenNoStream || !hasRoomInfo
   }
 }

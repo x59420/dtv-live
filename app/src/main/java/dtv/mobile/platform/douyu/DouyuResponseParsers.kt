@@ -60,7 +60,18 @@ internal object DouyuResponseParsers {
         title = title.ifBlank { "暂无标题" },
         viewerText = "",
         avatarUrl = normalizeHttpUrl(avatar),
-        coverUrl = null,
+        coverUrl = normalizeHttpUrl(
+          anchor["coverSrc"].jsonStringOrNull()
+            ?: anchor["room_pic"].jsonStringOrNull()
+            ?: anchor["roomPic"].jsonStringOrNull()
+            ?: anchor["room_src"].jsonStringOrNull()?.let { raw ->
+              when {
+                raw.startsWith("http://") || raw.startsWith("https://") || raw.startsWith("//") -> raw
+                raw.startsWith("/") -> "https://rpic.douyucdn.cn$raw"
+                else -> "https://rpic.douyucdn.cn/$raw"
+              }
+            },
+        ),
         isLive = resolveDouyuLiveStatus(isLive, videoLoop, isLoop) ?: true,
       )
     }

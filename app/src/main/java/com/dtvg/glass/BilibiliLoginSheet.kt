@@ -4,11 +4,14 @@ import android.annotation.SuppressLint
 import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
@@ -35,8 +38,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
@@ -44,6 +53,15 @@ import kotlinx.coroutines.delay
 private const val BILIBILI_LOGIN_URL = "https://passport.bilibili.com/login"
 private const val BILIBILI_COOKIE_PROBE_URL = "https://www.bilibili.com"
 private const val BILIBILI_COOKIE_PROBE_URL_2 = "https://passport.bilibili.com"
+
+// Fixed content heights per login method (same arithmetic in both styles,
+// each style animates between them with its own motion spec):
+// web = 20 status + 12 + 380 WebView + 12 + 40 actions = 464dp.
+// QR  = 8 + 220 code + 12 + 20 status + 12 + 40 error/retry + 8 = 320dp.
+// The QR error/retry row is reserved so generating, failing or expiring
+// never pushes the sheet height around inside one method.
+private const val LOGIN_WEB_HEIGHT_DP = 464f
+private const val LOGIN_QR_HEIGHT_DP = 320f
 
 private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
   val raw = cookieHeader?.lowercase().orEmpty()
@@ -56,11 +74,10 @@ private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
  * (Miuix: GlassBottomSheet + GlassSegmentedTabRow; Material: ModalBottomSheet +
  * PrimaryTabRow); only the login logic holders below are shared, never UI.
  *
- * Keyboard: window insets are applied exactly once, on the content column
- * inside each sheet (ime ∪ navigationBars), with the sheets' own insets
- * padding switched off. The sheet surface therefore extends behind the
- * keyboard and the content bottom hugs the keyboard top edge with no seam
- * and no double-counted IME padding.
+ * Keyboard: the Miuix sheet applies its own official IME insets and the
+ * content adds navigation-bar padding only; the Material sheet keeps its
+ * content-side ime ∪ navigationBars insets. Either way IME padding is
+ * applied exactly once, never double-counted.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
@@ -88,6 +105,8 @@ private fun MiuixBilibiliLoginSheet(
   state: AppState,
 ) {
   var tab by remember { mutableIntStateOf(0) }
+  var qrVisited by remember { mutableStateOf(false) }
+  val focusManager = LocalFocusManager.current
   // KernelSU GlassSegmentedTabRow usage: the page backdrop when there is one,
   // otherwise an empty LayerBackdrop with surfaceAlpha 0 so the track wears
   // its opaque resting colour instead of sampling nothing (the old basic
@@ -98,13 +117,10 @@ private fun MiuixBilibiliLoginSheet(
     onDismissRequest = onDismissRequest,
     backdrop = backdrop,
     title = "B站登录",
-    // Insets are applied on the content below, not by the sheet host.
-    defaultWindowInsetsPadding = false,
   ) {
-   ExpandableSheetContent(onDismissRequest) {
     Column(
       modifier = Modifier.fillMaxWidth()
-        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
+        .windowInsetsPadding(WindowInsets.navigationBars)
         // GlassBottomSheet insideMargin is 12dp; +12 here = 24dp sheet margin.
         .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 12.dp),
       verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -112,15 +128,39 @@ private fun MiuixBilibiliLoginSheet(
       top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
         tabs = listOf("网页登录", "扫码登录"),
         selectedIndex = tab,
-        onSelect = { tab = it },
+        onSelect = {
+          if (it != tab) focusManager.clearFocus()
+          if (it == 1) qrVisited = true
+          tab = it
+        },
         backdrop = tabBackdrop,
         surfaceAlpha = if (backdrop != null) 1f else 0f,
         modifier = Modifier.fillMaxWidth(),
       )
-      if (tab == 0) MiuixWebLoginBody(onDismissRequest, onCookieCaptured)
-      else MiuixQrLoginBody(state, onLoggedIn)
+      // Keep both visited bodies composed, each at its own fixed content
+      // height: web is tall, QR is short, neither is stretched to the
+      // other's height. The pane height animates with GlassMotion instead
+      // of jumping in one frame, and returning to a method neither reloads
+      // the WebView nor regenerates the QR code -- together those were the
+      // visible flash on every switch.
+      val paneHeightDp by animateFloatAsState(
+        targetValue = if (tab == 0) LOGIN_WEB_HEIGHT_DP else LOGIN_QR_HEIGHT_DP,
+        animationSpec = top.yukonga.miuix.kmp.glass.GlassMotion.default(),
+        label = "miuixLoginPaneHeight",
+      )
+      Box(
+        modifier = Modifier.fillMaxWidth().height(paneHeightDp.dp).clipToBounds(),
+      ) {
+        MiuixLoginPane(visible = tab == 0, heightDp = LOGIN_WEB_HEIGHT_DP) {
+          MiuixWebLoginBody(onDismissRequest, onCookieCaptured)
+        }
+        if (qrVisited) {
+          MiuixLoginPane(visible = tab == 1, heightDp = LOGIN_QR_HEIGHT_DP) {
+            MiuixQrLoginBody(state, onLoggedIn)
+          }
+        }
+      }
     }
-   }
   }
 }
 
@@ -133,6 +173,8 @@ private fun MaterialBilibiliLoginSheet(
   state: AppState,
 ) {
   var tab by remember { mutableIntStateOf(0) }
+  var qrVisited by remember { mutableStateOf(false) }
+  val focusManager = LocalFocusManager.current
   val loginSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
   MaterialSheetDismissOnCollapse(loginSheetState, onDismissRequest)
   ModalBottomSheet(
@@ -164,15 +206,39 @@ private fun MaterialBilibiliLoginSheet(
         listOf("网页登录", "扫码登录").forEachIndexed { index, label ->
           Tab(
             selected = tab == index,
-            onClick = { tab = index },
+            onClick = {
+              if (index != tab) focusManager.clearFocus()
+              if (index == 1) qrVisited = true
+              tab = index
+            },
             selectedContentColor = MaterialTheme.colorScheme.onSurface,
             unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
             text = { Text(label, style = MaterialTheme.typography.titleSmall) },
           )
         }
       }
-      if (tab == 0) MaterialWebLoginBody(onDismissRequest, onCookieCaptured)
-      else MaterialQrLoginBody(state, onLoggedIn)
+      // Same fixed heights per method as the content arithmetic above,
+      // animated with the Material expressive spatial spec. Visited bodies
+      // stay composed (no crossfade -- the visible body swaps at once) so
+      // the height animation never reveals a blank, reloaded WebView or a
+      // regenerated QR code underneath.
+      val paneHeightDp by animateFloatAsState(
+        targetValue = if (tab == 0) LOGIN_WEB_HEIGHT_DP else LOGIN_QR_HEIGHT_DP,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "materialLoginPaneHeight",
+      )
+      Box(
+        modifier = Modifier.fillMaxWidth().height(paneHeightDp.dp).clipToBounds(),
+      ) {
+        MaterialLoginPane(visible = tab == 0, heightDp = LOGIN_WEB_HEIGHT_DP) {
+          MaterialWebLoginBody(onDismissRequest, onCookieCaptured)
+        }
+        if (qrVisited) {
+          MaterialLoginPane(visible = tab == 1, heightDp = LOGIN_QR_HEIGHT_DP) {
+            MaterialQrLoginBody(state, onLoggedIn)
+          }
+        }
+      }
     }
   }
 }
@@ -294,25 +360,74 @@ private fun qrBitmap(url: String) = remember(url) {
 
 // ---------------- Miuix bodies ----------------
 
+/**
+ * One retained login body in the Miuix sheet. Fades with GlassMotion while
+ * staying composed, so the WebView page and the QR code survive a switch
+ * away and back. The hidden pane is removed from semantics and swallows
+ * touches instead of letting them reach the invisible body underneath.
+ */
+@Composable
+private fun MiuixLoginPane(visible: Boolean, heightDp: Float, content: @Composable () -> Unit) {
+  val alpha by animateFloatAsState(
+    targetValue = if (visible) 1f else 0f,
+    animationSpec = if (visible) {
+      top.yukonga.miuix.kmp.glass.GlassMotion.fadeIn()
+    } else {
+      top.yukonga.miuix.kmp.glass.GlassMotion.fadeOut()
+    },
+    label = "miuixLoginPaneAlpha",
+  )
+  Box(
+    modifier = Modifier.fillMaxWidth().height(heightDp.dp)
+      .zIndex(if (visible) 1f else 0f)
+      .graphicsLayer { this.alpha = alpha }
+      .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
+  ) {
+    content()
+    if (!visible) {
+      Box(
+        modifier = Modifier.matchParentSize().pointerInput(Unit) {
+          awaitPointerEventScope {
+            while (true) {
+              awaitPointerEvent().changes.forEach { it.consume() }
+            }
+          }
+        },
+      )
+    }
+  }
+}
+
 @Composable
 private fun MiuixWebLoginBody(
   onDismissRequest: () -> Unit,
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
   val holder = rememberWebLogin(onDismissRequest, onCookieCaptured)
-  top.yukonga.miuix.kmp.basic.Text(
-    holder.status,
-    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
-    color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
-  )
-  AndroidView(
-    factory = { holder.webView },
-    // Fixed height: the passport page needs a stable viewport inside the sheet.
-    modifier = Modifier.fillMaxWidth().height(380.dp),
-  )
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    top.yukonga.miuix.kmp.basic.TextButton(text = "关闭", onClick = onDismissRequest)
-    top.yukonga.miuix.kmp.basic.TextButton(text = "完成", onClick = { holder.probeAndMaybeFinish() })
+  Column(
+    modifier = Modifier.fillMaxSize(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
+      top.yukonga.miuix.kmp.basic.Text(
+        holder.status,
+        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+      )
+    }
+    AndroidView(
+      factory = { holder.webView },
+      // Fixed 380dp viewport inside the 464dp web pane.
+      modifier = Modifier.fillMaxWidth().height(380.dp),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth().height(40.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      top.yukonga.miuix.kmp.basic.TextButton(text = "关闭", onClick = onDismissRequest)
+      top.yukonga.miuix.kmp.basic.TextButton(text = "完成", onClick = { holder.probeAndMaybeFinish() })
+    }
   }
 }
 
@@ -320,29 +435,73 @@ private fun MiuixWebLoginBody(
 private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
   val holder = rememberQrLogin(state, onLoggedIn)
   Column(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    modifier = Modifier.fillMaxSize().padding(vertical = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    holder.qrUrl?.let { url ->
-      qrBitmap(url)?.let { bmp ->
-        Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
+    // Reserve the QR area while the code is being generated so the status
+    // text does not jump when the image arrives.
+    Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+      holder.qrUrl?.let { url ->
+        qrBitmap(url)?.let { bmp ->
+          Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
+        }
       }
     }
-    top.yukonga.miuix.kmp.basic.Text(
-      holder.status,
-      style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
-      color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
-    )
-    holder.error?.let {
+    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.Center) {
       top.yukonga.miuix.kmp.basic.Text(
-        it,
-        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2,
-        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error,
+        holder.status,
+        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+        color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
       )
     }
-    if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
-      top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { holder.retryNonce += 1 })
+    // Reserved error/retry row: appearing only on failure must not grow
+    // the fixed 320dp QR pane.
+    Row(
+      modifier = Modifier.fillMaxWidth().height(40.dp),
+      horizontalArrangement = Arrangement.Center,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      holder.error?.let {
+        top.yukonga.miuix.kmp.basic.Text(
+          it,
+          style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2,
+          color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
+        top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { holder.retryNonce += 1 })
+      }
+    }
+  }
+}
+
+/**
+ * One retained Material login body at its fixed method height. Unlike the
+ * Miuix pane there is no fade: the visible body swaps immediately while the
+ * pane height animates, and the hidden body is removed from semantics and
+ * swallows touches.
+ */
+@Composable
+private fun MaterialLoginPane(visible: Boolean, heightDp: Float, content: @Composable () -> Unit) {
+  Box(
+    modifier = Modifier.fillMaxWidth().height(heightDp.dp)
+      .zIndex(if (visible) 1f else 0f)
+      .graphicsLayer { alpha = if (visible) 1f else 0f }
+      .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
+  ) {
+    content()
+    if (!visible) {
+      Box(
+        modifier = Modifier.matchParentSize().pointerInput(Unit) {
+          awaitPointerEventScope {
+            while (true) {
+              awaitPointerEvent().changes.forEach { it.consume() }
+            }
+          }
+        },
+      )
     }
   }
 }
@@ -355,19 +514,29 @@ private fun MaterialWebLoginBody(
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
   val holder = rememberWebLogin(onDismissRequest, onCookieCaptured)
-  Text(
-    holder.status,
-    style = MaterialTheme.typography.bodyMedium,
-    color = MaterialTheme.colorScheme.onSurfaceVariant,
-  )
-  AndroidView(
-    factory = { holder.webView },
-    // Fixed height: the passport page needs a stable viewport inside the sheet.
-    modifier = Modifier.fillMaxWidth().height(380.dp),
-  )
-  Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-    TextButton(onClick = onDismissRequest) { Text("关闭") }
-    TextButton(onClick = { holder.probeAndMaybeFinish() }) { Text("完成") }
+  Column(
+    modifier = Modifier.fillMaxWidth(),
+    verticalArrangement = Arrangement.spacedBy(12.dp),
+  ) {
+    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
+      Text(
+        holder.status,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
+    }
+    AndroidView(
+      factory = { holder.webView },
+      modifier = Modifier.fillMaxWidth().height(380.dp),
+    )
+    Row(
+      modifier = Modifier.fillMaxWidth().height(40.dp),
+      horizontalArrangement = Arrangement.SpaceBetween,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      TextButton(onClick = onDismissRequest) { Text("关闭") }
+      TextButton(onClick = { holder.probeAndMaybeFinish() }) { Text("完成") }
+    }
   }
 }
 
@@ -375,25 +544,43 @@ private fun MaterialWebLoginBody(
 private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
   val holder = rememberQrLogin(state, onLoggedIn)
   Column(
-    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+    modifier = Modifier.fillMaxSize().padding(vertical = 8.dp),
     horizontalAlignment = Alignment.CenterHorizontally,
     verticalArrangement = Arrangement.spacedBy(12.dp),
   ) {
-    holder.qrUrl?.let { url ->
-      qrBitmap(url)?.let { bmp ->
-        Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
+    // Reserve the QR area while the code is being generated so the fixed
+    // 320dp pane does not collapse and jump when the image arrives.
+    Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
+      holder.qrUrl?.let { url ->
+        qrBitmap(url)?.let { bmp ->
+          Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
+        }
       }
     }
-    Text(
-      holder.status,
-      style = MaterialTheme.typography.bodySmall,
-      color = MaterialTheme.colorScheme.onSurfaceVariant,
-    )
-    holder.error?.let {
-      Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.Center) {
+      Text(
+        holder.status,
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+      )
     }
-    if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
-      TextButton(onClick = { holder.retryNonce += 1 }) { Text("重试") }
+    // Reserved error/retry row, same fixed-height reason as the QR box.
+    Row(
+      modifier = Modifier.fillMaxWidth().height(40.dp),
+      horizontalArrangement = Arrangement.Center,
+      verticalAlignment = Alignment.CenterVertically,
+    ) {
+      holder.error?.let {
+        Text(
+          it,
+          style = MaterialTheme.typography.bodySmall,
+          color = MaterialTheme.colorScheme.error,
+          modifier = Modifier.weight(1f),
+        )
+      }
+      if (holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")) {
+        TextButton(onClick = { holder.retryNonce += 1 }) { Text("重试") }
+      }
     }
   }
 }

@@ -752,12 +752,8 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                 show = true,
                 onDismissRequest = { logic.showSheet = false },
                 backdrop = playerBackdrop,
-                // Title/handle rendered by ExpandableSheetContent so the
-                // 横条 can drag up to expand (the sheet's own handle
-                // only dismisses).
-                dragHandleColor = Color.Transparent,
+                title = "播放设置",
             ) {
-              ExpandableSheetContent(onDismiss = { logic.showSheet = false }, title = "播放设置") {
                 MiuixPlayerSettings(
                     state, { logic.showSheet = false }, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
                     backdrop = playerBackdrop,
@@ -768,7 +764,6 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                         state.persist()
                     },
                 )
-              }
             }
         }
     }
@@ -1259,7 +1254,8 @@ private fun MaterialPlayerFab(icon: ImageVector, label: String, tint: Color, emp
 
 /** Miuix-version of the player settings sheet: SmallTitle groups, adaptive-width
  * scrollable option labels (basic.TabRow is equal-width and truncates long labels),
- * GlassSegmentedTabRow for two-option groups, SwitchPreference inside a Card like
+ * GlassSegmentedTabRow for two-option groups (quality always separate pills),
+ * SwitchPreference inside a Card like
  * the settings page. imePadding keeps the sheet content hugging the keyboard. */
 @Composable
 private fun MiuixPlayerSettings(
@@ -1276,7 +1272,7 @@ private fun MiuixPlayerSettings(
     val c = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
     val newKwState = androidx.compose.foundation.text.input.rememberTextFieldState()
     androidx.compose.foundation.layout.Column(
-        Modifier.fillMaxWidth().imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         top.yukonga.miuix.kmp.basic.SmallTitle("画面比例")
@@ -1295,6 +1291,10 @@ private fun MiuixPlayerSettings(
                     tabs = qs.map { it.label },
                     selected = qs.indexOfFirst { it.id == selectedQuality }.coerceAtLeast(0),
                     backdrop = backdrop,
+                    // Quality labels can be long and must look like the other
+                    // groups in this sheet even when only two are offered:
+                    // separate glass pills, never the joined segmented track.
+                    separatePills = true,
                 ) { reload(selectedLine, qs.getOrNull(it)?.id) }
             }
             top.yukonga.miuix.kmp.basic.SmallTitle("线路")
@@ -1372,18 +1372,19 @@ private fun MiuixPlayerSettings(
 }
 
 /** Miuix option group: two options use GlassSegmentedTabRow (KernelSU module-repo
- * form); more options are adaptive-width scrollable labels at TabRow height/corner
- * and TabRow colours, so long quality/line names are never truncated. */
+ * form) unless [separatePills] is set; otherwise options are adaptive-width
+ * scrollable glass pills, so long quality/line names are never truncated. */
 @Composable
 private fun MiuixOptionTabs(
     tabs: List<String>,
     selected: Int,
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
+    separatePills: Boolean = false,
     onSelect: (Int) -> Unit,
 ) {
     if (tabs.isEmpty()) return
     val safe = selected.coerceIn(0, tabs.lastIndex)
-    if (tabs.size == 2) {
+    if (tabs.size == 2 && !separatePills) {
         top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
             tabs = tabs,
             selectedIndex = safe,

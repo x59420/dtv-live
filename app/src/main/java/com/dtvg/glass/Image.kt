@@ -5,10 +5,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
 
 /** Remote cover/avatar with local gradient fallback (same fallback idea as upstream NetworkImage + gradient thumb). */
 @Composable
@@ -41,11 +45,24 @@ fun RemoteImage(
                 )
             }
         } else {
-            // Build the request once per URL: creating a fresh ImageRequest in every
-            // recomposition made Coil see a different model and re-decode the same cover,
-            // which was the steady jank after opening the app.
+            // One stable request per URL, with explicit memory + disk cache
+            // policies and a disk key that matches AppState's prefetch, so a
+            // prefetched cover/avatar is reused instead of downloaded again.
+            // No explicit size: AsyncImage resolves the decode size from the
+            // layout constraints, so small avatars do not decode cover-sized
+            // bitmaps and covers do not decode the full original.
+            val context = LocalContext.current
+            val request = remember(cleaned, context) {
+                ImageRequest.Builder(context)
+                    .data(cleaned)
+                    .diskCacheKey(cleaned)
+                    .memoryCachePolicy(CachePolicy.ENABLED)
+                    .diskCachePolicy(CachePolicy.ENABLED)
+                    .networkCachePolicy(CachePolicy.ENABLED)
+                    .build()
+            }
             AsyncImage(
-                model = cleaned,
+                model = request,
                 contentDescription = label,
                 contentScale = contentScale,
                 modifier = Modifier.fillMaxSize(),

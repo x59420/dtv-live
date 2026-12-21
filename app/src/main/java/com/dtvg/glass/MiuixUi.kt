@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -62,6 +63,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -100,6 +103,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -462,6 +466,19 @@ private fun MiuixAppContent(state: AppState) {
     // it returns before drawing its surface, so no dismiss layer lingers
     // in the touch path; closing keeps the shrink-back exit.
     val platformAnchor = rememberGlassPopupAnchor()
+    // Home pinned-row add button morphs into the picker popup the same
+    // way (GlassTransformPopup, always composed with show=false while
+    // closed, last child of the full-page Box). Pending pins reset on
+    // every open/close toggle: checks are staged until 完成 saves them,
+    // closing directly discards them.
+    val pickerAnchor = rememberGlassPopupAnchor()
+    var pendingPins by remember(state.showPicker) { mutableStateOf(state.pinned.toList()) }
+    // The platform back-to-top button is rendered by the shell OUTSIDE the
+    // page layerBackdrop capture (see Shell): LayerBackdrop deliberately
+    // skips sampling for consumers inside its own capture, which left the
+    // button as a solid fill. The platform page only publishes visibility
+    // and its scroll action here; the glass surface itself lives outside.
+    val platformBackToTop = remember { mutableStateOf<Pair<Boolean, (() -> Unit)?>>(false to null) }
     // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
     // composable there); one shared behavior carried the collapsed state across tabs,
     // so a page whose list was already at the top kept a collapsed large title.
@@ -807,6 +824,7 @@ private fun MiuixAppContent(state: AppState) {
                         }
                     },
                 ) { innerPadding ->
+                  Box(Modifier.fillMaxSize()) {
                     Box(
                         Modifier.fillMaxSize()
                             // Liquid dock samples Kyant, top bar/sheets sample
@@ -856,8 +874,8 @@ private fun MiuixAppContent(state: AppState) {
                                     flingBehavior = pagerFlingBehavior,
                                 ) { page ->
                                     when (tabScreens[page]) {
-                                        Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior)
-                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, backdrop, onOpen = { state.openPlayer(it) })
+                                        Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior, pickerAnchor)
+                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, platformBackToTop, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
                                         else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) })
                                     }
@@ -878,17 +896,14 @@ private fun MiuixAppContent(state: AppState) {
                                     show = true,
                                     onDismissRequest = { state.showCateSheet = false },
                                     backdrop = backdrop,
-                                    // Title/handle rendered by ExpandableSheetContent
-                                    // so the 横条 can drag up to expand (the sheet's
-                                    // own handle only dismisses).
-                                    dragHandleColor = Color.Transparent,
+                                    title = "${group.name} · 全部分类",
                                 ) {
-                                  ExpandableSheetContent(
-                                      onDismiss = { state.showCateSheet = false },
-                                      title = "${group.name} · 全部分类",
-                                  ) {
-                                    LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                                        itemsIndexed(group.cates) { idx, c ->
+                                    Column(
+                                        Modifier.fillMaxWidth()
+                                            .verticalScroll(rememberScrollState())
+                                            .padding(horizontal = 12.dp),
+                                    ) {
+                                        group.cates.forEachIndexed { idx, c ->
                                             val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                                             BasicComponent(
                                                 title = c.name,
@@ -901,49 +916,9 @@ private fun MiuixAppContent(state: AppState) {
                                                 },
                                             )
                                         }
-                                        item { Spacer(Modifier.height(16.dp)) }
+                                        Spacer(Modifier.height(16.dp))
                                     }
-                                  }
                                 }
-                            }
-                        }
-                        if (state.showPicker) {
-                            var pendingPins by remember(state.showPicker) { mutableStateOf(state.pinned.toList()) }
-                            GlassBottomSheet(
-                                show = true,
-                                onDismissRequest = { state.showPicker = false },
-                                backdrop = backdrop,
-                                title = "选择置顶主播",
-                                endAction = {
-                                    TextButton(text = "完成", onClick = {
-                                        state.setPinnedOrder(pendingPins)
-                                        state.showPicker = false
-                                    })
-                                },
-                            ) {
-                              ExpandableSheetContent(onDismiss = { state.showPicker = false }) {
-                                val followed = state.rooms.filter { it.key in state.followed }
-                                LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-                                    if (followed.isEmpty()) {
-                                        item { Text("还没有关注的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(12.dp)) }
-                                    }
-                                    items(followed, key = { it.key }) { s ->
-                                        val on = s.key in pendingPins
-                                        BasicComponent(
-                                            title = s.name,
-                                            summary = "${s.platform.title} · ${if (s.isLive) "直播中" else "未开播"}",
-                                            startAction = {
-                                                // Real avatar (gradient only as its fallback),
-                                                // same RemoteImage the cards use.
-                                                RemoteImage(s.avatar, s.key, s.name, Modifier.size(40.dp).clip(CircleShape))
-                                            },
-                                            endActions = { AnimatedCheck(on) },
-                                            onClick = { pendingPins = if (on) pendingPins - s.key else pendingPins + s.key },
-                                        )
-                                    }
-                                    item { Spacer(Modifier.height(16.dp)) }
-                                }
-                              }
                             }
                         }
                         if (showPlatforms) MiuixPlatformsSheet(state, backdrop) { showPlatforms = false }
@@ -966,6 +941,23 @@ private fun MiuixAppContent(state: AppState) {
                     }
                         }
                     }
+                    if (forced == null) {
+                        // Outside the layerBackdrop capture above, like the
+                        // top-bar search button and the dock all-platforms
+                        // button: a glass consumer inside its own capture
+                        // gets its sampling skipped and renders solid.
+                        // Liquid is only this style's floating-dock option;
+                        // the button is the same Miuix glass button either
+                        // way and samples the same page backdrop.
+                        MiuixPlatformBackToTop(
+                            visible = platformBackToTop.value.first,
+                            onClick = platformBackToTop.value.second,
+                            backdrop = backdrop,
+                            innerPadding = innerPadding,
+                            pageOffset = { pagerState.getOffsetDistanceInPages(tabScreens.indexOf(Screen.PLATFORM)) },
+                        )
+                    }
+                  }
                 }
                 // Morph menu last in the full-page Box, pinned to the
                 // all-platforms button: it grows upward from the button
@@ -988,7 +980,7 @@ private fun MiuixAppContent(state: AppState) {
                                 allPlatformsSymbolIcon(),
                                 contentDescription = "全部平台",
                                 tint = if (liquid) miuixColors().primary else miuixColors().onBackground,
-                                modifier = Modifier.size(if (liquid) 24.dp else GlassNavigationBarDefaults.IconSize),
+                                modifier = Modifier.size(if (liquid) 28.dp else GlassNavigationBarDefaults.IconSize),
                             )
                         },
                     ) {
@@ -998,6 +990,68 @@ private fun MiuixAppContent(state: AppState) {
                                 state.platform = p
                                 onNavigate(Screen.PLATFORM)
                             })
+                        }
+                    }
+                    // Pinned-picker morph popup, anchored to the home
+                    // add button. Default GlassPopupSizing (official
+                    // spec): width 200-288dp, height follows content up
+                    // to 416dp then the content scrolls inside, 12dp
+                    // safe margin, 24dp panel corner. Always composed
+                    // with show=false while closed so the opening morph
+                    // plays and the close shrink-back runs; while closed
+                    // it draws nothing and takes no touches. Placed
+                    // after the Scaffold, so it grows over the top bar
+                    // and dock instead of being covered by them, and
+                    // placement clamps it inside the window safe area
+                    // against the add button's bounds.
+                    GlassTransformPopup(
+                        show = state.showPicker,
+                        onDismissRequest = { state.showPicker = false },
+                        anchor = pickerAnchor,
+                        backdrop = backdrop,
+                        anchorContent = {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                                contentDescription = "添加置顶",
+                                tint = miuixColors().onSurfaceVariantSummary,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        },
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                "选择置顶主播",
+                                style = MiuixTheme.textStyles.headline1,
+                                color = miuixColors().onBackground,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(text = "完成", onClick = {
+                                state.setPinnedOrder(pendingPins)
+                                state.showPicker = false
+                            })
+                        }
+                        val followed = state.rooms.filter { it.key in state.followed }
+                        if (followed.isEmpty()) {
+                            Text("还没有关注的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp))
+                        }
+                        followed.forEach { streamer ->
+                            val on = streamer.key in pendingPins
+                            BasicComponent(
+                                title = streamer.name,
+                                summary = "${streamer.platform.title} · ${if (streamer.isLive) "直播中" else "未开播"}",
+                                insideMargin = PaddingValues(horizontal = 20.dp, vertical = 8.dp),
+                                startAction = {
+                                    // Real avatar (gradient only as its
+                                    // fallback), same RemoteImage the
+                                    // cards use.
+                                    RemoteImage(streamer.avatar, streamer.key, streamer.name, Modifier.size(40.dp).clip(CircleShape))
+                                },
+                                endActions = { AnimatedCheck(on) },
+                                onClick = { pendingPins = if (on) pendingPins - streamer.key else pendingPins + streamer.key },
+                            )
                         }
                     }
                 }
@@ -1131,10 +1185,8 @@ private fun MiuixDock(
             onSelect = { idx -> tabs.getOrNull(idx)?.let { onNavigate(it.screen) } },
             backdrop = if (state.miuixBlur) pageBackdrop else null,
             // Fixed at the component's own default height. The all-platforms
-            // circle is optically smaller than the bar height: a circle whose
-            // diameter equals the bar height reads larger than the wide
-            // capsule beside it, so it is inset to look level with the bar
-            // while never stretching the bar taller.
+            // circle uses that same height as its diameter, so it is exactly
+            // as tall as the dock capsule beside it.
             // height omitted: GlassNavigationBarDefaults.Height (54dp) is the
             // component default minimum; captions must not wrap taller.
             modifier = Modifier.padding(horizontal = 24.dp).widthIn(max = 400.dp),
@@ -1142,8 +1194,8 @@ private fun MiuixDock(
                 GlassIconButton(
                     onClick = onAllPlatforms,
                     backdrop = if (state.miuixBlur) pageBackdrop else null,
-                    size = GlassNavigationBarDefaults.Height - 6.dp,
-                    modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = (GlassNavigationBarDefaults.Height - 6.dp) / 2),
+                    size = GlassNavigationBarDefaults.Height,
+                    modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = GlassNavigationBarDefaults.Height / 2),
                 ) {
                     Icon(
                         imageVector = allPlatformsSymbolIcon(),
@@ -1169,9 +1221,8 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
         backdrop = backdrop,
         title = "全部平台",
     ) {
-      ExpandableSheetContent(onDismiss = onDismiss) {
         Column(
-            Modifier.fillMaxWidth().imePadding()
+            Modifier.fillMaxWidth()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         ) {
             GlassTextField(
@@ -1216,7 +1267,6 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
             }
             Spacer(Modifier.height(16.dp))
         }
-      }
     }
 }
 
@@ -1330,7 +1380,7 @@ fun MiuixListRow(
 // ---------------- Home ----------------
 
 @Composable
-fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior) {
+fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, pickerAnchor: GlassPopupAnchor) {
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val followedRooms = state.rooms.filter { it.key in state.followed }
@@ -1394,7 +1444,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
             item(span = { GridItemSpan(2) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SmallTitle("置顶主播")
-                    MiuixPinnedRow(state, pinnedRooms, onOpen = { state.openPlayer(it) })
+                    MiuixPinnedRow(state, pinnedRooms, pickerAnchor, onOpen = { state.openPlayer(it) })
                 }
             }
             if (live.isNotEmpty()) {
@@ -1418,7 +1468,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
 }
 
 @Composable
-private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen: (Streamer) -> Unit) {
+private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, pickerAnchor: GlassPopupAnchor, onOpen: (Streamer) -> Unit) {
     var draggingKey by remember { mutableStateOf<String?>(null) }
     var dragX by remember { mutableFloatStateOf(0f) }
     // Slot pitch in px from dp (60dp column + 12dp spacing); a hard-coded px
@@ -1485,22 +1535,75 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
         }
         item {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Card(
-                    modifier = Modifier.size(58.dp),
-                    cornerRadius = 29.dp,
-                    insideMargin = PaddingValues(0.dp),
+                // Same morph wiring as the dock all-platforms button:
+                // GlassIconButton + glassPopupAnchor on the button and
+                // glassPopupAnchorContent on the glyph, so the whole
+                // glass circle grows into the picker popup and shrinks
+                // back on close. No backdrop: the button sits inside the
+                // page layerBackdrop capture, where sampling is skipped
+                // (same as the in-page category GlassIconButton); the
+                // popup panel itself samples the page backdrop. Size
+                // stays 58dp so the pinned row layout is unchanged.
+                GlassIconButton(
                     onClick = { state.showPicker = true },
+                    size = 58.dp,
+                    modifier = Modifier.glassPopupAnchor(pickerAnchor, cornerRadius = 29.dp),
                 ) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Add.toImageVector(),
-                            contentDescription = "添加置顶",
-                            tint = miuixColors().onSurfaceVariantSummary,
-                            modifier = Modifier.size(24.dp),
-                        )
-                    }
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Add.toImageVector(),
+                        contentDescription = "添加置顶",
+                        tint = miuixColors().onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp).glassPopupAnchorContent(pickerAnchor),
+                    )
                 }
                 Text("添加", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary)
+            }
+        }
+    }
+}
+
+/**
+ * Platform back-to-top glass button, hosted by the shell outside the page
+ * layerBackdrop capture so it can sample the cards scrolling beneath it
+ * (consumers inside the capture are skipped by LayerBackdrop). Same 44dp
+ * GlassIconButton and 28dp up arrow as the top-bar search button, right
+ * edge aligned with it, bottom edge 12dp above the dock slot top (both
+ * the default GlassNavigationBar and the Liquid FloatingDock sit flush
+ * with that slot top). [pageOffset] shifts it with the pager page so it
+ * slides away with the platform page instead of floating over neighbours.
+ * Blur off passes a null backdrop, exactly like the top bar and the dock
+ * all-platforms button, so the button falls back to the solid fill.
+ */
+@Composable
+private fun MiuixPlatformBackToTop(
+    visible: Boolean,
+    onClick: (() -> Unit)?,
+    backdrop: LayerBackdrop?,
+    innerPadding: PaddingValues,
+    pageOffset: () -> Float,
+) {
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible && onClick != null,
+            modifier = Modifier.align(Alignment.BottomEnd)
+                .offset { IntOffset((pageOffset() * constraints.maxWidth).roundToInt(), 0) }
+                .windowInsetsPadding(miuixPageHorizontalInsets())
+                .padding(end = 12.dp, bottom = innerPadding.calculateBottomPadding() + 12.dp),
+            enter = scaleIn(animationSpec = GlassMotion.scaleIn(), initialScale = 0.6f) +
+                fadeIn(animationSpec = GlassMotion.fadeIn()),
+            exit = scaleOut(animationSpec = GlassMotion.scaleOut(), targetScale = 0.6f) +
+                fadeOut(animationSpec = GlassMotion.fadeOut()),
+        ) {
+            GlassIconButton(
+                onClick = { onClick?.invoke() },
+                backdrop = backdrop,
+            ) {
+                Icon(
+                    imageVector = MiuixIcons.Symbol.ArrowDown.toImageVector(),
+                    contentDescription = "回顶部",
+                    tint = miuixColors().onBackground,
+                    modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = 180f },
+                )
             }
         }
     }
@@ -1509,7 +1612,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
 // ---------------- Platform ----------------
 
 @Composable
-fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?, onOpen: (Streamer) -> Unit) {
+fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backToTopState: MutableState<Pair<Boolean, (() -> Unit)?>>, onOpen: (Streamer) -> Unit) {
     val platform = state.platform
     val scope = rememberCoroutineScope()
     LaunchedEffect(platform) {
@@ -1521,12 +1624,16 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
     val groups = state.remoteCategories.ifEmpty { DemoData.tree[platform].orEmpty() }
     val sel = state.catSel[platform] ?: CatSel()
     val group = groups.getOrElse(sel.group) { groups.firstOrNull() } ?: run {
+        SideEffect { backToTopState.value = false to null }
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
             Text(if (state.remoteLoading) "加载分类中…" else state.remoteError ?: "暂无分类数据", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
         }
         return
     }
-    val cate = group.cates.getOrNull(sel.cate) ?: group.cates.firstOrNull() ?: return
+    val cate = group.cates.getOrNull(sel.cate) ?: group.cates.firstOrNull() ?: run {
+        SideEffect { backToTopState.value = false to null }
+        return
+    }
     LaunchedEffect(platform, sel.cate, state.remoteCategories.size) {
         if (platform == Platform.DOUYU && state.remoteCategories.isNotEmpty()) {
             state.loadDouyuSubs(cate.id)
@@ -1612,6 +1719,20 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         }
     }
     val showBackToTop = backToTopArmed && (gridState.firstVisibleItemIndex > 12 || gridState.firstVisibleItemScrollOffset > 1500)
+    // The button itself is rendered by the shell outside the page backdrop
+    // capture (a consumer inside the capture cannot sample it); this page
+    // only publishes whether it shows and what it does.
+    val backToTopAction = remember(gridState, scope) {
+        { scope.launch { gridState.scrollToItem(0) }; Unit }
+    }
+    SideEffect { backToTopState.value = showBackToTop to backToTopAction }
+    androidx.compose.runtime.DisposableEffect(backToTopState, backToTopAction) {
+        onDispose {
+            if (backToTopState.value.second === backToTopAction) {
+                backToTopState.value = false to null
+            }
+        }
+    }
     PullToRefresh(
         isRefreshing = refreshing,
         onRefresh = {
@@ -1701,42 +1822,6 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                             Text("已经到底啦 · 共 ${shown.size} 个", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary)
                         }
                     }
-                }
-            }
-            // Neutral glass button sampling the page backdrop (the glass FAB
-            // without a backdrop fell back to a solid primary/blue fill).
-            // Appearance follows miuix glass motion: scaleIn/fadeIn springs
-            // from GlassMotion, mirrored by scaleOut/fadeOut on hide.
-            AnimatedVisibility(
-                visible = showBackToTop,
-                // Right edge aligned with the top search button (same
-                // horizontal safe insets + GlassTopAppBarDefaults
-                // HorizontalPadding 12dp); bottom edge rests 12dp above
-                // the dock: innerPadding's bottom is the Scaffold
-                // bottom-bar slot height, whose top is the dock's top
-                // (both the default GlassNavigationBar and the Liquid
-                // FloatingDock sit flush with the slot top).
-                modifier = Modifier.align(Alignment.BottomEnd)
-                    .windowInsetsPadding(miuixPageHorizontalInsets())
-                    .padding(end = 12.dp, bottom = innerPadding.calculateBottomPadding() + 12.dp),
-                enter = scaleIn(animationSpec = GlassMotion.scaleIn(), initialScale = 0.6f) +
-                    fadeIn(animationSpec = GlassMotion.fadeIn()),
-                exit = scaleOut(animationSpec = GlassMotion.scaleOut(), targetScale = 0.6f) +
-                    fadeOut(animationSpec = GlassMotion.fadeOut()),
-            ) {
-                // No size: GlassIconButton defaults to the top app bar button
-                // diameter (44dp), same as the top search button; the 28dp
-                // icon likewise matches the search icon.
-                GlassIconButton(
-                    onClick = { scope.launch { gridState.scrollToItem(0) } },
-                    backdrop = backdrop,
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.Symbol.ArrowDown.toImageVector(),
-                        contentDescription = "回顶部",
-                        tint = miuixColors().onBackground,
-                        modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = 180f },
-                    )
                 }
             }
         }

@@ -5,6 +5,8 @@ import dtv.mobile.model.Platform as UpPlatform
 import dtv.mobile.model.Streamer as UpStreamer
 import dtv.mobile.repo.android.AndroidDtvRepository
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 
 /** Bridge to the upstream repository layer (dtv_mobile AndroidDtvRepository, copied verbatim into this project). */
@@ -65,12 +67,17 @@ class PlatformApi(context: Context) {
 
     suspend fun search(p: Platform?, keyword: String): List<Streamer> = withContext(Dispatchers.IO) {
         val platforms = if (p == null) Platform.entries else listOf(p)
-        val out = mutableListOf<Streamer>()
-        for (pl in platforms) {
-            val r = runCatching { repo.searchAnchors(up(pl), keyword) }.getOrElse { emptyList() }
-            out.addAll(r.map { it.toUi() })
+        // All-platform search used to wait for Douyu, then Huya, then
+        // Douyin, then Bilibili in series; the four are independent.
+        coroutineScope {
+            platforms.map { pl ->
+                async {
+                    runCatching { repo.searchAnchors(up(pl), keyword) }
+                        .getOrElse { emptyList() }
+                        .map { it.toUi() }
+                }
+            }.flatMap { it.await() }.distinctBy { it.key }
         }
-        out.distinctBy { it.key }
     }
 
     suspend fun fetchPlaybackOptions(p: Platform, roomId: String) = withContext(Dispatchers.IO) {

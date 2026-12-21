@@ -148,7 +148,7 @@ class DouyinWebApiAndroid(
     return DouyinResponseParser.parsePartitionResponse(second.text, limit)
   }
 
-  suspend fun fetchRoomEnter(webRid: String): EnterRoomResult {
+  suspend fun fetchRoomEnter(webRid: String, retryWhenNoStream: Boolean = true): EnterRoomResult {
     val params = listOf(
       "aid" to "6383",
       "app_name" to "douyin_web",
@@ -187,7 +187,7 @@ class DouyinWebApiAndroid(
     var response = first
     updateCookieFromSetCookie(first.setCookie)
     var parsed = runCatching { DouyinResponseParser.parseRoomEnterResponse(response.text) }.getOrNull()
-    if (DouyinResponseParser.isRetryableFailure(response.status, response.text, parsed)) {
+    if (DouyinResponseParser.isRetryableFailure(response.status, response.text, parsed, retryWhenNoStream)) {
       response = request(cookieHeader(forceRefresh = true))
       updateCookieFromSetCookie(response.setCookie)
       parsed = DouyinResponseParser.parseRoomEnterResponse(response.text)

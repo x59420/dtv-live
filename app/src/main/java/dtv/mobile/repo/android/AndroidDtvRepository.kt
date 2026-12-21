@@ -117,7 +117,7 @@ class AndroidDtvRepository(
       Platform.Huya -> runSuspendCatching { huyaSearchApi.searchAnchors(trimmed) }.getOrElse { emptyList() }
       Platform.Bilibili -> runSuspendCatching { bilibiliSearchApi.searchRooms(trimmed) }.getOrElse { emptyList() }
       Platform.Douyin -> runSuspendCatching {
-        val info = douyinWebApi.fetchRoomEnter(trimmed)
+        val info = douyinWebApi.fetchRoomEnter(trimmed, retryWhenNoStream = false)
         val title = info.title?.trim().orEmpty().ifBlank { "直播中" }
         val name = info.anchorName?.trim().orEmpty().ifBlank { "抖音主播" }
         val isLive = info.hlsPullUrlMap.isNotEmpty() || info.flvPullUrlMap.isNotEmpty()
@@ -143,7 +143,7 @@ class AndroidDtvRepository(
       Platform.Douyu -> runSuspendCatching { douyuStreamResolver.isLive(streamer.roomId) }.getOrNull()
       Platform.Huya -> runSuspendCatching { huyaStreamResolver.isLive(streamer.roomId) }.getOrNull()
       Platform.Douyin -> runSuspendCatching {
-        val info = douyinWebApi.fetchRoomEnter(streamer.roomId)
+        val info = douyinWebApi.fetchRoomEnter(streamer.roomId, retryWhenNoStream = false)
         info.hlsPullUrlMap.isNotEmpty() || info.flvPullUrlMap.isNotEmpty()
       }.getOrNull()
       Platform.Bilibili -> runSuspendCatching { fetchBilibiliLiveStatus(streamer.roomId) }.getOrNull()
@@ -193,7 +193,7 @@ class AndroidDtvRepository(
       }.getOrNull()
 
       Platform.Douyin -> runSuspendCatching {
-        val info = douyinWebApi.fetchRoomEnter(roomId)
+        val info = douyinWebApi.fetchRoomEnter(roomId, retryWhenNoStream = false)
         val isLive = (info.hlsPullUrlMap.isNotEmpty() || info.flvPullUrlMap.isNotEmpty())
         streamer.copy(
           name = info.anchorName?.trim()?.ifBlank { null } ?: streamer.name,
@@ -357,14 +357,22 @@ class AndroidDtvRepository(
     val title = roomInfo?.get("title").stringValueOrNull()?.trim()?.ifBlank { null }
     val name = anchorBase?.get("uname").stringValueOrNull()?.trim()?.ifBlank { null }
     val avatar = normalizeHttpUrl(anchorBase?.get("face").stringValueOrNull())
-    val cover = normalizeHttpUrl(
-      roomInfo?.get("keyframe").stringValueOrNull()
-        ?: roomInfo?.get("cover").stringValueOrNull()
-        ?: roomInfo?.get("user_cover").stringValueOrNull(),
-    )
-
     val liveStatus = roomInfo?.get("live_status")?.jsonPrimitive?.intOrNull
     val isLive = liveStatus?.let { it == 1 }
+    // Offline cards should use the streamer's stable user cover: the live
+    // keyframe URL changes constantly, so Coil's disk cache never hit and
+    // the cover re-downloaded on every refresh.
+    val cover = normalizeHttpUrl(
+      if (isLive == true) {
+        roomInfo?.get("keyframe").stringValueOrNull()
+          ?: roomInfo?.get("cover").stringValueOrNull()
+          ?: roomInfo?.get("user_cover").stringValueOrNull()
+      } else {
+        roomInfo?.get("user_cover").stringValueOrNull()
+          ?: roomInfo?.get("cover").stringValueOrNull()
+          ?: roomInfo?.get("keyframe").stringValueOrNull()
+      },
+    )
     val online = roomInfo?.get("online")?.jsonPrimitive?.longOrNull?.toString()
 
     return FollowInfo(
