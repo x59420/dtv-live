@@ -4,6 +4,10 @@ package com.dtvg.glass
 import android.app.Activity
 import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -57,6 +61,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -77,6 +82,18 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -114,7 +131,7 @@ import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog as MiuixGlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
-import top.yukonga.miuix.kmp.glass.GlassFloatingActionButton
+import top.yukonga.miuix.kmp.glass.GlassMotion
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
@@ -297,8 +314,120 @@ private fun AnimatedCheck(selected: Boolean) {
 }
 
 /** Root of the Miuix interface: same skeleton as KernelSU's Miuix layout. */
+
+/** Miuix long-press text menu: the system floating toolbar (粘贴/全选/自动填充
+ *  in the OEM skin) is replaced by a Miuix pill menu for every input field in
+ *  this style. Material has its own equivalent in MaterialUi.kt. */
+private class MiuixTextToolbar : TextToolbar {
+    var rect by mutableStateOf<Rect?>(null)
+        private set
+    var onCopy by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var onPaste by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var onCut by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var onSelectAll by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    override val status: TextToolbarStatus
+        get() = if (rect != null) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        this.rect = rect
+        onCopy = onCopyRequested
+        onPaste = onPasteRequested
+        onCut = onCutRequested
+        onSelectAll = onSelectAllRequested
+    }
+
+    override fun hide() {
+        rect = null
+        onCopy = null
+        onPaste = null
+        onCut = null
+        onSelectAll = null
+    }
+}
+
+@Composable
+private fun MiuixTextToolbarHost(content: @Composable () -> Unit) {
+    val toolbar = remember { MiuixTextToolbar() }
+    val gapPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalTextToolbar provides toolbar) { content() }
+        val rect = toolbar.rect
+        if (rect != null) {
+            val provider = remember(rect, gapPx) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize,
+                    ): IntOffset {
+                        val x = (rect.center.x - popupContentSize.width / 2f).toInt()
+                            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                        val above = (rect.top - popupContentSize.height - gapPx).toInt()
+                        val y = if (above >= 0) above else (rect.bottom + gapPx).toInt()
+                        return IntOffset(x, y.coerceAtLeast(0))
+                    }
+                }
+            }
+            Popup(
+                popupPositionProvider = provider,
+                onDismissRequest = { toolbar.hide() },
+                properties = PopupProperties(focusable = false),
+            ) {
+                val c = miuixColors()
+                Row(
+                    modifier = Modifier
+                        .shadow(8.dp, RoundedCornerShape(999.dp))
+                        .squircleClip(999.dp)
+                        .background(c.surfaceVariant)
+                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    @Composable
+                    fun Item(label: String, action: (() -> Unit)?, keepOpen: Boolean = false) {
+                        if (action == null) return
+                        Text(
+                            label,
+                            style = MiuixTheme.textStyles.body2,
+                            color = c.onSurface,
+                            modifier = Modifier
+                                .squircleClip(999.dp)
+                                .clickable {
+                                    action()
+                                    if (!keepOpen) toolbar.hide()
+                                }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        )
+                    }
+                    Item("剪切", toolbar.onCut)
+                    Item("复制", toolbar.onCopy)
+                    Item("粘贴", toolbar.onPaste)
+                    // Select-all re-shows the menu with fresh actions; keep it open.
+                    Item("全选", toolbar.onSelectAll, keepOpen = true)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun MiuixApp(state: AppState) {
+    MiuixTextToolbarHost { MiuixAppContent(state) }
+}
+
+@Composable
+private fun MiuixAppContent(state: AppState) {
     val surface = miuixColors().surface
     val snackbarHostState = remember { top.yukonga.miuix.kmp.basic.SnackbarHostState() }
     LaunchedEffect(state.pendingSnackbar) {
@@ -606,7 +735,7 @@ fun MiuixApp(state: AppState) {
             // the covered tab page's glass must sample the tab page, the
             // subpage's glass the subpage (see MiuixApp backdrop note).
             val pageBackdrop = if (forced == null) mainPageBackdrop else subPageBackdrop
-            val backdrop: LayerBackdrop? = if (state.miuixBlur && state.dockPref != DockPref.FLOATING) pageBackdrop else null
+            val backdrop: LayerBackdrop? = if (state.miuixBlur) pageBackdrop else null
             val kyantBackdrop = if (forced == null) mainKyantBackdrop else subKyantBackdrop
             val shellScreen = forced ?: when {
                 state.screen in tabScreens -> state.screen
@@ -675,12 +804,12 @@ fun MiuixApp(state: AppState) {
                 ) { innerPadding ->
                     Box(
                         Modifier.fillMaxSize()
-                            // Record only the backdrop the active dock actually
-                            // samples: recording both full-screen layers every
-                            // frame (Kyant + Miuix) doubled GPU work and, with
-                            // the glass tab rows, eventually froze input.
+                            // Liquid dock samples Kyant, top bar/sheets sample
+                            // Miuix: both must record or Liquid loses top blur.
+                            // Fixed page-level layers (no realloc) keep this
+                            // from the old freeze/crash; blur off records none.
                             .then(if (state.dockPref == DockPref.FLOATING) Modifier.kyantLayerBackdrop(kyantBackdrop) else Modifier)
-                            .then(if (state.miuixBlur && state.dockPref != DockPref.FLOATING) Modifier.layerBackdrop(pageBackdrop) else Modifier)
+                            .then(if (state.miuixBlur) Modifier.layerBackdrop(pageBackdrop) else Modifier)
                             .background(surface),
                     ) {
                         // scaffold content insets: top bar height already includes status bar
@@ -723,7 +852,7 @@ fun MiuixApp(state: AppState) {
                                 ) { page ->
                                     when (tabScreens[page]) {
                                         Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior)
-                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, onOpen = { state.openPlayer(it) })
+                                        Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, backdrop, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
                                         else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) })
                                     }
@@ -993,7 +1122,7 @@ private fun MiuixDock(
             },
             selectedIndex = selected,
             onSelect = { idx -> tabs.getOrNull(idx)?.let { onNavigate(it.screen) } },
-            backdrop = if (state.miuixBlur && state.dockPref != DockPref.FLOATING) pageBackdrop else null,
+            backdrop = if (state.miuixBlur) pageBackdrop else null,
             // Fixed at the component's own default height. The all-platforms
             // circle is optically smaller than the bar height: a circle whose
             // diameter equals the bar height reads larger than the wide
@@ -1005,7 +1134,7 @@ private fun MiuixDock(
             trailingAction = {
                 GlassIconButton(
                     onClick = onAllPlatforms,
-                    backdrop = if (state.miuixBlur && state.dockPref != DockPref.FLOATING) pageBackdrop else null,
+                    backdrop = if (state.miuixBlur) pageBackdrop else null,
                     size = GlassNavigationBarDefaults.Height - 6.dp,
                     modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = (GlassNavigationBarDefaults.Height - 6.dp) / 2),
                 ) {
@@ -1089,45 +1218,42 @@ private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDis
 @Composable
 fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = miuixColors()
+    // Miuix card form: cover on top, title/name in their own info area
+    // below it (card surface), not overlaid on the photo.
     Card(
         modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
         onClick = onClick,
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
-            RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, c.surface.copy(alpha = 0.85f)))))
-            Row(
-                Modifier.align(Alignment.TopStart).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                if (s.isLive) {
-                    // Miuix Badge (dot) for the live marker, no hand-drawn pill
-                    top.yukonga.miuix.kmp.basic.Badge()
-                }
-                if (s.viewer.isNotBlank() && s.viewer != "—") {
-                    Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
-                }
-            }
-            Row(
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(start = 10.dp, end = 10.dp, bottom = 8.dp),
-                verticalAlignment = Alignment.Bottom,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
+                RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(s.title, color = c.onBackground, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        RemoteImage(s.avatar, s.key, s.name, Modifier.size(18.dp).clip(CircleShape))
-                        Text(s.name, color = c.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (s.isLive) {
+                        top.yukonga.miuix.kmp.basic.Badge()
+                    }
+                    if (s.viewer.isNotBlank() && s.viewer != "—") {
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
-                if (showPlatform) {
-                    Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote2, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text(s.title, color = c.onBackground, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    RemoteImage(s.avatar, s.key, s.name, Modifier.size(18.dp).clip(CircleShape))
+                    Text(s.name, color = c.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    if (showPlatform) {
+                        Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote1, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }
@@ -1169,7 +1295,9 @@ fun MiuixListRow(
             Box(Modifier.size(width = 110.dp, height = 68.dp).clip(RoundedCornerShape(12.dp))) {
                 RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(6.dp),
+                    Modifier.align(Alignment.TopStart).padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1178,30 +1306,22 @@ fun MiuixListRow(
                         Text(formatViewerText(s.viewer), color = Color.White, style = smallMetaStyle, fontWeight = FontWeight.Medium, maxLines = 1)
                     }
                 }
-                if (showPlatform) {
-                    // Platform name on the cover thumbnail itself
-                    // (bottom-right of the cover), not the row corner.
-                    // White like the viewer count: legible over the photo.
-                    Text(
-                        s.platform.title,
-                        color = Color.White,
-                        style = smallMetaStyle,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 4.dp),
-                    )
-                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(s.title, style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (s.isLive) s.name else "${s.name} · 未开播",
-                    style = MiuixTheme.textStyles.body2,
-                    color = c.onSurfaceVariantSummary,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        if (s.isLive) s.name else "${s.name} · 未开播",
+                        style = MiuixTheme.textStyles.body2,
+                        color = c.onSurfaceVariantSummary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (showPlatform) {
+                        Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.body2, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false)
+                    }
+                }
             }
             FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
@@ -1388,7 +1508,7 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, onOpen:
 // ---------------- Platform ----------------
 
 @Composable
-fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
+fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?, onOpen: (Streamer) -> Unit) {
     val platform = state.platform
     val scope = rememberCoroutineScope()
     LaunchedEffect(platform) {
@@ -1583,15 +1703,39 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                     }
                 }
             }
-            if (showBackToTop) {
-                GlassFloatingActionButton(
+            // Neutral glass button sampling the page backdrop (the glass FAB
+            // without a backdrop fell back to a solid primary/blue fill).
+            // Appearance follows miuix glass motion: scaleIn/fadeIn springs
+            // from GlassMotion, mirrored by scaleOut/fadeOut on hide.
+            AnimatedVisibility(
+                visible = showBackToTop,
+                // Right edge aligned with the top search button (same
+                // horizontal safe insets + GlassTopAppBarDefaults
+                // HorizontalPadding 12dp); bottom edge rests 12dp above
+                // the dock: innerPadding's bottom is the Scaffold
+                // bottom-bar slot height, whose top is the dock's top
+                // (both the default GlassNavigationBar and the Liquid
+                // FloatingDock sit flush with the slot top).
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .windowInsetsPadding(miuixPageHorizontalInsets())
+                    .padding(end = 12.dp, bottom = innerPadding.calculateBottomPadding() + 12.dp),
+                enter = scaleIn(animationSpec = GlassMotion.scaleIn(), initialScale = 0.6f) +
+                    fadeIn(animationSpec = GlassMotion.fadeIn()),
+                exit = scaleOut(animationSpec = GlassMotion.scaleOut(), targetScale = 0.6f) +
+                    fadeOut(animationSpec = GlassMotion.fadeOut()),
+            ) {
+                // No size: GlassIconButton defaults to the top app bar button
+                // diameter (44dp), same as the top search button; the 28dp
+                // icon likewise matches the search icon.
+                GlassIconButton(
                     onClick = { scope.launch { gridState.scrollToItem(0) } },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                    backdrop = backdrop,
                 ) {
                     Icon(
                         imageVector = MiuixIcons.Symbol.ArrowDown.toImageVector(),
                         contentDescription = "回顶部",
-                        tint = miuixColors().onPrimary,
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(28.dp).graphicsLayer { rotationZ = 180f },
                     )
                 }
             }
@@ -1756,6 +1900,9 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             GlassTextField(
                 state = queryField,
                 label = "搜索直播、主播",
+                // Miuix glass search spec: placeholder shares the input line;
+                // 16dp field inset, 28dp search icon, 8dp icon-to-text gap.
+                useLabelAsPlaceholder = true,
                 modifier = Modifier.fillMaxWidth(),
                 lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
                 leadingIcon = {
@@ -1763,14 +1910,14 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         imageVector = MiuixIcons.Symbol.Search.toImageVector(),
                         contentDescription = null,
                         tint = miuixColors().onSurfaceVariantSummary,
-                        modifier = Modifier.padding(start = 8.dp).size(20.dp),
+                        modifier = Modifier.padding(start = 16.dp, end = 8.dp).size(28.dp),
                     )
                 },
                 trailingIcon = {
                     if (state.query.isNotEmpty()) {
                         SearchClearButton(
                             onClick = { queryField.clearText(); state.query = "" },
-                            modifier = Modifier.padding(end = 8.dp),
+                            modifier = Modifier.padding(end = 16.dp).size(24.dp),
                         )
                     }
                 },

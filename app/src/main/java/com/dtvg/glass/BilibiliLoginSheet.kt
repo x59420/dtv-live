@@ -101,6 +101,7 @@ private fun MiuixBilibiliLoginSheet(
     // Insets are applied on the content below, not by the sheet host.
     defaultWindowInsetsPadding = false,
   ) {
+   ExpandableSheetContent(onDismissRequest) {
     Column(
       modifier = Modifier.fillMaxWidth()
         .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
@@ -119,6 +120,7 @@ private fun MiuixBilibiliLoginSheet(
       if (tab == 0) MiuixWebLoginBody(onDismissRequest, onCookieCaptured)
       else MiuixQrLoginBody(state, onLoggedIn)
     }
+   }
   }
 }
 
@@ -131,9 +133,11 @@ private fun MaterialBilibiliLoginSheet(
   state: AppState,
 ) {
   var tab by remember { mutableIntStateOf(0) }
+  val loginSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+  MaterialSheetDismissOnCollapse(loginSheetState, onDismissRequest)
   ModalBottomSheet(
     onDismissRequest = onDismissRequest,
-    sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    sheetState = loginSheetState,
     // KernelSU Material sheet container; the tab row uses the same colour so
     // it sits flush in the sheet instead of wearing its own surface.
     containerColor = MaterialTheme.colorScheme.surfaceContainer,

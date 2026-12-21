@@ -3,6 +3,11 @@ package com.dtvg.glass
 
 import android.app.Activity
 import android.os.Build
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
@@ -30,6 +35,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -43,6 +49,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -104,7 +111,7 @@ import androidx.compose.material3.DropdownMenuPopup
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.SelectableDropdownMenuItem
 import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
@@ -154,8 +161,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalTextToolbar
+import androidx.compose.ui.platform.TextToolbar
+import androidx.compose.ui.platform.TextToolbarStatus
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -253,8 +272,115 @@ private fun ExpandTopBarAtTop(
  * as the Miuix interface, Material components throughout, player included. Only the
  * navigation/pager gesture machinery is shared with Miuix, as in KernelSU.
  */
+
+/** Material long-press text menu: the system floating toolbar is replaced by
+ *  a Material floating pill (surfaceContainer, tonal elevation) for every
+ *  input field in this style. Miuix has its own equivalent in MiuixUi.kt. */
+private class MaterialTextToolbar : TextToolbar {
+    var rect by mutableStateOf<Rect?>(null)
+        private set
+    var onCopy by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var onPaste by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var onCut by mutableStateOf<(() -> Unit)?>(null)
+        private set
+    var onSelectAll by mutableStateOf<(() -> Unit)?>(null)
+        private set
+
+    override val status: TextToolbarStatus
+        get() = if (rect != null) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
+
+    override fun showMenu(
+        rect: Rect,
+        onCopyRequested: (() -> Unit)?,
+        onPasteRequested: (() -> Unit)?,
+        onCutRequested: (() -> Unit)?,
+        onSelectAllRequested: (() -> Unit)?,
+    ) {
+        this.rect = rect
+        onCopy = onCopyRequested
+        onPaste = onPasteRequested
+        onCut = onCutRequested
+        onSelectAll = onSelectAllRequested
+    }
+
+    override fun hide() {
+        rect = null
+        onCopy = null
+        onPaste = null
+        onCut = null
+        onSelectAll = null
+    }
+}
+
+@Composable
+private fun MaterialTextToolbarHost(content: @Composable () -> Unit) {
+    val toolbar = remember { MaterialTextToolbar() }
+    val gapPx = with(LocalDensity.current) { 8.dp.roundToPx() }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalTextToolbar provides toolbar) { content() }
+        val rect = toolbar.rect
+        if (rect != null) {
+            val provider = remember(rect, gapPx) {
+                object : PopupPositionProvider {
+                    override fun calculatePosition(
+                        anchorBounds: IntRect,
+                        windowSize: IntSize,
+                        layoutDirection: LayoutDirection,
+                        popupContentSize: IntSize,
+                    ): IntOffset {
+                        val x = (rect.center.x - popupContentSize.width / 2f).toInt()
+                            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+                        val above = (rect.top - popupContentSize.height - gapPx).toInt()
+                        val y = if (above >= 0) above else (rect.bottom + gapPx).toInt()
+                        return IntOffset(x, y.coerceAtLeast(0))
+                    }
+                }
+            }
+            Popup(
+                popupPositionProvider = provider,
+                onDismissRequest = { toolbar.hide() },
+                properties = PopupProperties(focusable = false),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    shadowElevation = 3.dp,
+                    tonalElevation = 3.dp,
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        @Composable
+                        fun Item(label: String, action: (() -> Unit)?, keepOpen: Boolean = false) {
+                            if (action == null) return
+                            TextButton(onClick = {
+                                action()
+                                if (!keepOpen) toolbar.hide()
+                            }) { Text(label) }
+                        }
+                        Item("剪切", toolbar.onCut)
+                        Item("复制", toolbar.onCopy)
+                        Item("粘贴", toolbar.onPaste)
+                        // Select-all re-shows the menu with fresh actions; keep it open.
+                        Item("全选", toolbar.onSelectAll, keepOpen = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun MaterialApp(state: AppState) {
+    MaterialTextToolbarHost { MaterialAppContent(state) }
+}
+
+@Composable
+private fun MaterialAppContent(state: AppState) {
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(state.pendingSnackbar) {
         val msg = state.pendingSnackbar ?: return@LaunchedEffect
@@ -876,23 +1002,57 @@ private fun MaterialBottomBar(
 
 // ---------------- sheets ----------------
 
+/**
+ * Material drawer rule (all ModalBottomSheet drawers): once a sheet has
+ * been pulled up to Expanded, pulling it down closes it directly instead
+ * of settling back at PartiallyExpanded (the half-open height). The
+ * half anchor stays for the opening state; this only watches for the
+ * Expanded -> PartiallyExpanded transition and turns it into a hide.
+ * hide() alone does not call onDismissRequest, so [onDismiss] runs after
+ * the hide animation to remove the sheet from composition.
+ */
+@Composable
+internal fun MaterialSheetDismissOnCollapse(
+    sheetState: androidx.compose.material3.SheetState,
+    onDismiss: () -> Unit,
+) {
+    val currentOnDismiss by rememberUpdatedState(onDismiss)
+    LaunchedEffect(sheetState) {
+        var expandedOnce = false
+        snapshotFlow { sheetState.currentValue to sheetState.targetValue }
+            .collect { (current, target) ->
+                if (current == androidx.compose.material3.SheetValue.Expanded ||
+                    target == androidx.compose.material3.SheetValue.Expanded
+                ) {
+                    expandedOnce = true
+                } else if (expandedOnce &&
+                    target == androidx.compose.material3.SheetValue.PartiallyExpanded
+                ) {
+                    sheetState.hide()
+                    currentOnDismiss()
+                }
+            }
+    }
+}
+
 @Composable
 private fun MaterialPlatformsSheet(state: AppState, onDismiss: () -> Unit) {
     var filter by remember { mutableStateOf("") }
+    val platformsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    MaterialSheetDismissOnCollapse(platformsSheetState, onDismiss)
     val platforms = Platform.entries.filter { filter.isBlank() || it.title.contains(filter.trim(), ignoreCase = true) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        // Material spec: a short modal sheet hugs its content height and
-        // shows it all at once (skipPartiallyExpanded), it does not open
-        // full-screen. No fillMaxHeight on the content below, or the sheet
-        // is forced to full height regardless. imePadding keeps its bottom
-        // on the keyboard instead of hiding behind it.
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Content at/under half screen hugs its natural height; taller
+        // content opens half-expanded and pulls up (skipPartiallyExpanded
+        // = false, no fillMaxHeight forcing full height). imePadding keeps
+        // its bottom on the keyboard instead of hiding behind it.
+        sheetState = platformsSheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
     ) {
         Column(
-            Modifier.fillMaxWidth().imePadding().navigationBarsPadding()
+            Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.86f).dp).imePadding().navigationBarsPadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
         ) {
             Text("全部平台", style = MaterialTheme.typography.titleLarge)
@@ -954,6 +1114,7 @@ private fun MaterialCateSheet(state: AppState) {
     val sel = state.catSel[platform] ?: CatSel()
     val group = groups.getOrElse(sel.group) { groups.firstOrNull() } ?: return
     val cateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    MaterialSheetDismissOnCollapse(cateSheetState) { state.showCateSheet = false }
     val cateSheetScope = rememberCoroutineScope()
     // Pulling the category list up expands the half sheet first; without
     // this the LazyColumn eats the drag and the sheet never leaves
@@ -962,11 +1123,14 @@ private fun MaterialCateSheet(state: AppState) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                if (cateSheetState.currentValue != androidx.compose.material3.SheetValue.PartiallyExpanded) {
-                    return Offset.Zero
+                // Trigger expansion once, then let the native sheet drag /
+                // content scroll follow the finger: consuming every delta
+                // and re-launching expand() made the sheet chase an
+                // animation instead of the finger (not 规范 behaviour).
+                if (cateSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
+                    cateSheetScope.launch { cateSheetState.expand() }
                 }
-                cateSheetScope.launch { cateSheetState.expand() }
-                return available
+                return Offset.Zero
             }
         }
     }
@@ -977,10 +1141,10 @@ private fun MaterialCateSheet(state: AppState) {
         contentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.nestedScroll(cateExpandConnection),
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Text("${group.name} · 全部分类", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(group.cates) { idx, c ->
                     val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                     SegmentedListItem(
@@ -1007,13 +1171,32 @@ private fun MaterialCateSheet(state: AppState) {
 @Composable
 private fun MaterialPickerSheet(state: AppState) {
     var pendingPins by remember(state.showPicker) { mutableStateOf(state.pinned.toList()) }
+    val pickerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+    MaterialSheetDismissOnCollapse(pickerSheetState) { state.showPicker = false }
+    val pickerSheetScope = rememberCoroutineScope()
+    val pickerExpandConnection = remember(pickerSheetState) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
+                // Trigger expansion once, then let the native sheet drag /
+                // content scroll follow the finger: consuming every delta
+                // and re-launching expand() made the sheet chase an
+                // animation instead of the finger (not 规范 behaviour).
+                if (pickerSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
+                    pickerSheetScope.launch { pickerSheetState.expand() }
+                }
+                return Offset.Zero
+            }
+        }
+    }
     ModalBottomSheet(
         onDismissRequest = { state.showPicker = false },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false),
+        sheetState = pickerSheetState,
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         contentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.nestedScroll(pickerExpandConnection),
     ) {
-        Column(Modifier.fillMaxWidth().fillMaxHeight().navigationBarsPadding().padding(horizontal = 16.dp)) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("选择置顶主播", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
@@ -1023,7 +1206,7 @@ private fun MaterialPickerSheet(state: AppState) {
             }
             Spacer(Modifier.height(16.dp))
             val followed = state.rooms.filter { it.key in state.followed }
-            LazyColumn(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (followed.isEmpty()) {
                     item {
                         Text(
@@ -1065,39 +1248,40 @@ private fun MaterialPickerSheet(state: AppState) {
 @Composable
 fun MaterialCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val c = MaterialTheme.colorScheme
-    // KernelSU TonalCard form: surfaceBright, shapes.large.
+    // KernelSU TonalCard form: surfaceBright, shapes.large. Cover on top,
+    // title/name in their own info area below it, not overlaid on the photo.
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.large,
         colors = CardDefaults.cardColors(containerColor = c.surfaceBright, contentColor = c.onSurface),
         onClick = onClick,
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
-            RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
-            Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent, c.surface.copy(alpha = 0.85f)))))
-            Row(
-                Modifier.align(Alignment.TopStart).padding(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (s.isLive) Badge()
-                if (s.viewer.isNotBlank() && s.viewer != "—") {
-                    Text(formatViewerText(s.viewer), color = c.onSurface, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+        Column {
+            Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
+                RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+                Row(
+                    Modifier.align(Alignment.TopStart).padding(8.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (s.isLive) Badge()
+                    if (s.viewer.isNotBlank() && s.viewer != "—") {
+                        Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall, maxLines = 1)
+                    }
                 }
             }
             Column(
-                modifier = Modifier.align(Alignment.BottomStart).fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(12.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(s.title, color = c.onSurface, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RemoteImage(s.avatar, s.key, s.name, Modifier.size(20.dp).clip(CircleShape))
                     Text(s.name, color = c.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    // Platform name sits at the card's bottom-right corner,
-                    // no longer beside the streamer name.
                     if (showPlatform) {
-                        Text(s.platform.title, color = c.primary, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                        Text(s.platform.title, color = c.primary, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                     }
                 }
             }
@@ -1131,7 +1315,9 @@ fun MaterialListRow(
             Box(Modifier.size(width = 110.dp, height = 68.dp).clip(MaterialTheme.shapes.medium)) {
                 RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
                 Row(
-                    Modifier.align(Alignment.TopStart).padding(6.dp),
+                    Modifier.align(Alignment.TopStart).padding(6.dp)
+                        .background(Color.Black.copy(alpha = 0.45f), RoundedCornerShape(50))
+                        .padding(horizontal = 6.dp, vertical = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
@@ -1144,30 +1330,22 @@ fun MaterialListRow(
                         Text(formatViewerText(s.viewer), color = Color.White, style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f), maxLines = 1)
                     }
                 }
-                if (showPlatform) {
-                    // Platform name on the cover thumbnail itself
-                    // (bottom-right of the cover), not the row corner.
-                    // White like the viewer count: legible over the photo.
-                    Text(
-                        s.platform.title,
-                        color = Color.White,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = MaterialTheme.typography.labelSmall.fontSize * 0.82f),
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = 6.dp, bottom = 4.dp),
-                    )
-                }
             }
             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(s.title, style = MaterialTheme.typography.titleMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                // Name alone: the platform name no longer sits beside it.
-                Text(
-                    if (s.isLive) s.name else "${s.name} · 未开播",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = c.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        if (s.isLive) s.name else "${s.name} · 未开播",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = c.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (showPlatform) {
+                        Text(s.platform.title, color = c.primary, style = MaterialTheme.typography.bodyMedium, maxLines = 1, softWrap = false)
+                    }
+                }
             }
             // Follow heart vertically centred on the card (the row is
             // CenterVertically), not pinned to the top.
@@ -1679,10 +1857,38 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
                     }
                 }
             }
-            if (showBackToTop) {
-                FloatingActionButton(
+            // Material side uses the stock Material3 small FAB (opaque
+            // primaryContainer surface, default shape and elevation — no
+            // glass imitation), and appearance uses the Material
+            // expressive motion scheme (spatial spring for scale, effects
+            // spec for fade), mirrored on hide.
+            AnimatedVisibility(
+                visible = showBackToTop,
+                // Right edge aligned with the top search IconButton: the
+                // top bar applies the safeDrawing horizontal insets plus
+                // Material3's TopAppBarHorizontalPadding (4dp) to its
+                // actions, mirrored here. Bottom edge rests 12dp above
+                // the dock: innerPadding's bottom is the Scaffold
+                // bottom-bar (ShortNavigationBar) slot height, whose top
+                // is the dock's top.
+                modifier = Modifier.align(Alignment.BottomEnd)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                    .padding(end = 4.dp, bottom = innerPadding.calculateBottomPadding() + 12.dp),
+                enter = scaleIn(
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    initialScale = 0.6f,
+                ) + fadeIn(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
+                exit = scaleOut(
+                    animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+                    targetScale = 0.6f,
+                ) + fadeOut(animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec()),
+            ) {
+                // 48dp matches the top search IconButton bounds (its icon is
+                // likewise the default 24dp); SmallFloatingActionButton is
+                // used because the regular FAB enforces a 56dp minimum.
+                SmallFloatingActionButton(
                     onClick = { scope.launch { gridState.scrollToItem(0) } },
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 16.dp),
+                    modifier = Modifier.size(48.dp),
                 ) {
                     Icon(
                         imageVector = Icons.Filled.KeyboardArrowUp,

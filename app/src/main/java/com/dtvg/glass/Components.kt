@@ -3,7 +3,10 @@ package com.dtvg.glass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.platform.LocalConfiguration
@@ -12,7 +15,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.layout.layout
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,7 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,7 +77,10 @@ import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchorContent
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import top.yukonga.miuix.kmp.anim.folmeSpring
 
 
 /** How long a pager->dock sync may suppress its own onTabSelected callback.
@@ -82,9 +90,10 @@ private const val SYNC_SUPPRESS_TIMEOUT_MS = 800L
 /**
  * Half-expand behaviour for content-heavy Miuix sheets (GlassBottomSheet has no
  * partially-expanded API): the sheet height is capped at about half the screen
- * and drags up to near-full height (status bar left clear); dragging down past
- * the dismiss threshold dismisses. Scrim tap / sheet drag dismissal stay with
- * GlassBottomSheet itself.
+ * and drags up to near-full height (status bar left clear). Once it has been
+ * pulled up to expanded, dragging down dismisses it directly -- it never
+ * settles back at the half-open height. Scrim tap / sheet drag dismissal stay
+ * with GlassBottomSheet itself.
  *
  * The cap is a maximum, not a fixed height: short content wraps to its natural
  * height (no empty sheet area), long scrollable content fills the cap and can
@@ -102,66 +111,127 @@ private const val SYNC_SUPPRESS_TIMEOUT_MS = 800L
 fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content: @Composable () -> Unit) {
     val screenH = LocalConfiguration.current.screenHeightDp.toFloat()
     val density = LocalDensity.current
+    val screenHPx = with(density) { screenH.dp.toPx() }
+    // Logical fraction, updated synchronously by drag/nested-scroll callbacks
+    // for consumption maths. It is never read in composition, so dragging
+    // does not recompose the sheet content every frame.
     var fraction by remember { mutableFloatStateOf(0.5f) }
-    var dragging by remember { mutableStateOf(false) }
-    val animated by androidx.compose.animation.core.animateFloatAsState(
-        targetValue = fraction,
-        animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 400f),
-        label = "sheetFraction",
-    )
-    val shown = if (dragging) fraction else animated
+    // Displayed fraction, read only in the layout phase below (the upstream
+    // BottomSheetContentLayout pattern: Animatable offset + conflated snap
+    // channel), so the sheet tracks the finger 1:1 with relayout only.
+    // Previously content drags went through animateFloatAsState, whose
+    // spring chased the finger and felt laggy/insensitive.
+    val fractionAnim = remember { Animatable(0.5f) }
+    val snapChannel = remember { Channel<Float>(capacity = Channel.CONFLATED) }
+    val scope = rememberCoroutineScope()
+    var settleJob by remember { mutableStateOf<Job?>(null) }
+    LaunchedEffect(snapChannel) {
+        for (target in snapChannel) {
+            // A snap queued just before release must not cancel the settle.
+            if (settleJob?.isActive != true) fractionAnim.snapTo(target)
+        }
+    }
+    // Set once the sheet reaches the expanded height; from then on a
+    // pull-down closes the sheet instead of returning to half-open.
+    var expandedOnce by remember { mutableStateOf(false) }
+
+    fun snapFraction(value: Float) {
+        fraction = value
+        snapChannel.trySend(value)
+    }
+    // Settle on the Glass sheet spec (SheetMotion.Glass settleSpec:
+    // folmeSpring damping 0.85, response 0.35), carrying release velocity.
+    fun settle(target: Float, velocityPxPerSec: Float = 0f) {
+        fraction = target
+        settleJob?.cancel()
+        settleJob = scope.launch {
+            fractionAnim.animateTo(
+                target,
+                animationSpec = folmeSpring(damping = 0.85f, response = 0.35f),
+                initialVelocity = -velocityPxPerSec / screenHPx,
+            )
+        }
+    }
+    fun interruptSettle() {
+        if (settleJob?.isActive == true) {
+            settleJob?.cancel()
+            fraction = fractionAnim.value
+        }
+    }
+    fun onRelease(velocityPxPerSec: Float) {
+        when {
+            fraction < 0.34f -> onDismiss()
+            // Expanded then pulled down: close directly, no half-open
+            // stop. A short tug (<0.08 of the screen) still springs back
+            // to expanded below.
+            expandedOnce && fraction < 0.78f -> onDismiss()
+            fraction < 0.62f -> settle(0.5f, velocityPxPerSec)
+            else -> { expandedOnce = true; settle(0.86f, velocityPxPerSec) }
+        }
+    }
     // Dragging the sheet's own handle can never expand it: GlassBottomSheet
     // damps upward handle drags to zero (it only knows dismiss). Sheets that
     // pass a title therefore render their own handle + title inside this
     // content (callers null the sheet title and make its handle transparent)
-    // so the visible 横条 itself drags up to expand and down to collapse /
-    // dismiss. Content scroll does the same via nested scroll: pulling the
-    // list up expands the sheet first, pulling down past the list top
-    // collapses it back to half before the sheet's own dismiss takes over.
-    val dragModifier = Modifier.pointerInput(Unit) {
-        detectVerticalDragGestures(
-            onDragStart = { dragging = true },
-            onDragEnd = {
-                dragging = false
-                when {
-                    fraction < 0.34f -> onDismiss()
-                    fraction < 0.62f -> fraction = 0.5f
-                    else -> fraction = 0.86f
-                }
-            },
-            onDragCancel = { dragging = false; fraction = if (fraction < 0.68f) 0.5f else 0.86f },
-        ) { change, dragAmount ->
-            change.consume()
-            val delta = with(density) { dragAmount.toDp().value } / screenH
-            fraction = (fraction - delta).coerceIn(0.2f, 0.86f)
-        }
+    // so the visible 横条 itself drags up to expand and down to dismiss.
+    // Content scroll does the same via nested scroll: pulling the list up
+    // expands the sheet first; once expanded, pulling down past the list
+    // top dismisses directly instead of collapsing back to half.
+    // Header drag uses Modifier.draggable like the upstream handle area,
+    // so deltas and release velocity follow the finger directly.
+    val dragState = rememberDraggableState { deltaPx ->
+        snapFraction((fraction - deltaPx / screenHPx).coerceIn(0.2f, 0.86f))
     }
+    val dragModifier = Modifier.draggable(
+        orientation = Orientation.Vertical,
+        state = dragState,
+        onDragStarted = { interruptSettle() },
+        onDragStopped = { velocity -> onRelease(velocity) },
+    )
     val expandConnection = object : NestedScrollConnection {
         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-            if (title == null || source != NestedScrollSource.UserInput) return Offset.Zero
+            if (source != NestedScrollSource.UserInput) return Offset.Zero
+            interruptSettle()
             val delta = available.y
             if (delta >= 0f || fraction >= 0.86f) return Offset.Zero
-            val deltaFraction = with(density) { (-delta).toDp().value } / screenH
-            val next = (fraction + deltaFraction).coerceAtMost(0.86f)
-            val consumed = (next - fraction) * with(density) { screenH.dp.toPx() }
-            fraction = next
+            val next = (fraction - delta / screenHPx).coerceAtMost(0.86f)
+            val consumed = (next - fraction) * screenHPx
+            snapFraction(next)
+            if (next >= 0.86f) expandedOnce = true
             return Offset(0f, -consumed)
         }
 
         override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-            if (title == null || source != NestedScrollSource.UserInput) return Offset.Zero
+            if (source != NestedScrollSource.UserInput) return Offset.Zero
             val delta = available.y
-            if (delta <= 0f || fraction <= 0.5f) return Offset.Zero
-            val deltaFraction = with(density) { delta.toDp().value } / screenH
-            val next = (fraction - deltaFraction).coerceAtLeast(0.5f)
-            val used = (fraction - next) * with(density) { screenH.dp.toPx() }
-            fraction = next
+            // Before expansion the sheet only shrinks back to half; once
+            // expanded it follows the finger all the way down and the
+            // release (onPreFling) dismisses it instead of stopping at half.
+            val floor = if (expandedOnce) 0.2f else 0.5f
+            if (delta <= 0f || fraction <= floor) return Offset.Zero
+            val next = (fraction - delta / screenHPx).coerceAtLeast(floor)
+            val used = (fraction - next) * screenHPx
+            snapFraction(next)
             return Offset(0f, used)
         }
 
         override suspend fun onPreFling(available: Velocity): Velocity {
-            if (title == null || fraction <= 0.5f || fraction >= 0.86f) return Velocity.Zero
-            fraction = if (available.y < 0f || fraction > 0.68f) 0.86f else 0.5f
+            if (fraction >= 0.86f) return Velocity.Zero
+            if (expandedOnce) {
+                // Release after pulling down from expanded: dismiss
+                // directly unless it was only a short tug back near the
+                // expanded height with no downward fling.
+                if (available.y > 0f || fraction < 0.78f) onDismiss()
+                else settle(0.86f, available.y)
+                return available
+            }
+            if (fraction <= 0.5f) return Velocity.Zero
+            if (available.y < 0f || fraction > 0.68f) {
+                expandedOnce = true
+                settle(0.86f, available.y)
+            } else {
+                settle(0.5f, available.y)
+            }
             return available
         }
     }
@@ -170,7 +240,19 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content
             // Title mode shifts up over the sheet's (transparent) handle area
             // and grows the cap by the same 24dp so the bottom stays aligned.
             .then(if (title != null) Modifier.offset(y = (-24).dp) else Modifier)
-            .heightIn(max = (screenH * shown).dp + if (title != null) 24.dp else 0.dp)
+            // Height cap read in the layout phase only: dragging relayouts
+            // without recomposing the content.
+            .layout { measurable, constraints ->
+                val capPx = ((screenH * fractionAnim.value).dp +
+                    if (title != null) 24.dp else 0.dp).roundToPx()
+                val maxHeight = capPx.coerceIn(0, constraints.maxHeight)
+                val placeable = measurable.measure(
+                    constraints.copy(minHeight = minOf(constraints.minHeight, maxHeight), maxHeight = maxHeight),
+                )
+                layout(placeable.width, placeable.height) {
+                    placeable.placeRelative(0, 0)
+                }
+            }
             .nestedScroll(expandConnection),
     ) {
         if (title != null) {
@@ -199,7 +281,7 @@ fun ExpandableSheetContent(onDismiss: () -> Unit, title: String? = null, content
         }
         // fill=false: short content keeps its natural height instead of
         // stretching to the cap; long content is capped and scrolls/pulls up.
-        Box(Modifier.fillMaxWidth().weight(1f)) { content() }
+        Box(Modifier.fillMaxWidth().weight(1f, fill = false)) { content() }
     }
 }
 

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import com.kyant.backdrop.effects.blur
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -858,6 +859,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                 }
             } else {
                 val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
+                MaterialSheetDismissOnCollapse(playerSheetState) { showSheet = false }
                 val playerSheetScope = rememberCoroutineScope()
                 // Pulling the settings content up expands the half sheet
                 // first; without this the scrollable column eats the drag
@@ -866,11 +868,14 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
                     object : NestedScrollConnection {
                         override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                             if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                            if (playerSheetState.currentValue != androidx.compose.material3.SheetValue.PartiallyExpanded) {
-                                return Offset.Zero
+                            // Trigger expansion once, then let the native sheet drag /
+                            // content scroll follow the finger: consuming every delta
+                            // and re-launching expand() made the sheet chase an
+                            // animation instead of the finger (not 规范 behaviour).
+                            if (playerSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
+                                playerSheetScope.launch { playerSheetState.expand() }
                             }
-                            playerSheetScope.launch { playerSheetState.expand() }
-                            return available
+                            return Offset.Zero
                         }
                     }
                 }
@@ -1118,7 +1123,7 @@ private fun MaterialPlayerSettings(
     }
 
     Column(
-        Modifier.fillMaxWidth().fillMaxHeight(0.92f).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.86f).dp).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SectionTabs(
