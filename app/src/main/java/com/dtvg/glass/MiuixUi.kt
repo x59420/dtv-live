@@ -95,6 +95,7 @@ import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
@@ -337,12 +338,18 @@ fun MiuixApp(state: AppState) {
     // KernelSU wiring: every screen owns its scrollBehavior (created in the screen
     // composable there); one shared behavior carried the collapsed state across tabs,
     // so a page whose list was already at the top kept a collapsed large title.
-    val homeScrollBehavior = remember { MiuixScrollBehavior() }
-    val platformScrollBehavior = remember { MiuixScrollBehavior() }
-    val recentScrollBehavior = remember { MiuixScrollBehavior() }
-    val settingsScrollBehavior = remember { MiuixScrollBehavior() }
-    val searchScrollBehavior = remember { MiuixScrollBehavior() }
-    val themeScrollBehavior = remember { MiuixScrollBehavior() }
+    val homeScrollBehaviorState = rememberTopAppBarState()
+    val homeScrollBehavior = MiuixScrollBehavior(homeScrollBehaviorState)
+    val platformScrollBehaviorState = rememberTopAppBarState()
+    val platformScrollBehavior = MiuixScrollBehavior(platformScrollBehaviorState)
+    val recentScrollBehaviorState = rememberTopAppBarState()
+    val recentScrollBehavior = MiuixScrollBehavior(recentScrollBehaviorState)
+    val settingsScrollBehaviorState = rememberTopAppBarState()
+    val settingsScrollBehavior = MiuixScrollBehavior(settingsScrollBehaviorState)
+    val searchScrollBehaviorState = rememberTopAppBarState()
+    val searchScrollBehavior = MiuixScrollBehavior(searchScrollBehaviorState)
+    val themeScrollBehaviorState = rememberTopAppBarState()
+    val themeScrollBehavior = MiuixScrollBehavior(themeScrollBehaviorState)
     fun scrollBehaviorFor(screen: Screen): ScrollBehavior = when (screen) {
         Screen.HOME -> homeScrollBehavior
         Screen.PLATFORM -> platformScrollBehavior
