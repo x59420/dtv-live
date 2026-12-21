@@ -1813,11 +1813,12 @@ private fun MiuixDanmakuOverlay(lines: List<String>, state: AppState, modifier: 
         val visible = if (simulated) List(12) { lines[it % lines.size] } else lines.takeLast(14)
         visible.forEachIndexed { i, line ->
             val lane = ((i * 37) % 100) / 100f
-            val top = maxHeight * (0.04f + lane * 0.90f * area)
+            // Not named `top`: that would shadow the top.yukonga package below.
+            val laneTop = maxHeight * (0.04f + lane * 0.90f * area)
             val speed = 0.75f + (i % 5) * 0.08f
             Box(
                 Modifier
-                    .offset(y = top)
+                    .offset(y = laneTop)
                     .graphicsLayer {
                         val xf = 1.05f - ((progress.value * speed + i * 0.13f) % 1f) * 1.25f
                         translationX = wPx * xf
