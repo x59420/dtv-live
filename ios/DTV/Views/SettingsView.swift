@@ -48,6 +48,9 @@ struct SettingsView: View {
     @AppStorage("danmakuOpacity") private var danmakuOpacity = 0.9
     @AppStorage("danmakuFontSize") private var danmakuFontSize = 15.0
     @AppStorage("autoPiP") private var autoPiP = true
+    @AppStorage("autoRecover") private var autoRecover = true
+    @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
+    @AppStorage("playerVolume") private var playerVolume = 1.0
     @State private var loginPlatform: Platform?
     @State private var loginStateVersion = 0
     @State private var showSync = false
@@ -84,6 +87,17 @@ struct SettingsView: View {
                     }
                     Toggle(isOn: $autoPiP) {
                         Label("自动小窗", systemImage: "pip")
+                    }
+                    Toggle(isOn: $autoRecover) {
+                        Label("断流自动恢复", systemImage: "arrow.clockwise")
+                    }
+                    Toggle(isOn: $autoSwitchStreamer) {
+                        Label("恢复不了自动换台", systemImage: "arrow.right.circle")
+                    }
+                    VStack(alignment: .leading) {
+                        LabeledContent("播放音量", value: "\(Int(playerVolume * 100))%")
+                        Slider(value: $playerVolume, in: 0...1)
+                            .accessibilityLabel("播放音量")
                     }
                 } header: {
                     Text("播放")

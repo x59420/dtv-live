@@ -20,6 +20,7 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - 快手：匿名 Cookie（先 GET 首页收 Set-Cookie 缓存、401/403 刷新重试）；首页 live_api/home/list、分类、搜索、房间页 /u/{id} 的 __INITIAL_STATE__ 取流（playUrls adaptationSet/representation，h264 优先、HLS/FLV 按后缀分线路/画质）、关注快照、导入共享 KUAISHOU 映射。接口形状参考 focuslive 公开说明（AGPL，只参考接口不抄代码）。
 - 礼物目录：斗鱼进房拉 gift.douyucdn.cn/api/gift/v3/web/list，按 gfid 给 dgb 礼物提示补名称/图标。
 - 取流兜底：B站 getRoomPlayInfo 失败/无流时免登录态重试，再试 play-gateway master try_look 试看；斗鱼带登录态取流失败降游客（只带 did）重试。
+- 播放自愈：断流/失败自动重连→换线路→重新取流→重载，仍失败自动换台到推荐直播（设置可关）；定时关闭（15-90 分钟）、纯音频（HLS 关视频轨、FLV 只遮画面）、音量、截当前帧分享（仅 HLS）、iPad 键盘快捷键（空格/D/F/A）、系统快捷方式（Siri/快捷指令打开首页/关注/搜索）。
 - 导入共享：JSON 导出共享、文件导入、局域网 Bonjour 发现 + HTTP 共享服务端/导入端（38999，协议照安卓 LanSync）。
 
 ## 缺 / 待联调

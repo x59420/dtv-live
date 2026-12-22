@@ -21,6 +21,19 @@ struct PlayerView: View {
     @State private var isFullscreen = false
     @AppStorage("danmakuEnabled") private var danmakuEnabled: Bool = true
     @AppStorage("blockWords") private var blockWords: String = ""
+    @AppStorage("autoRecover") private var autoRecover = true
+    @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
+    @AppStorage("playerVolume") private var playerVolume = 1.0
+    @State private var recoveryTask: Task<Void, Never>?
+    @State private var recoveryCount = 0
+    @State private var lastFailureAt = Date.distantPast
+    @State private var sleepMinutes = 0
+    @State private var sleepTask: Task<Void, Never>?
+    @State private var audioOnly = false
+    @State private var toast: String?
+    @State private var toastTask: Task<Void, Never>?
+    @State private var screenshotURL: URL?
+    @State private var showScreenshot = false
 
     init(streamer: Streamer) {
         self.streamer = streamer
@@ -72,6 +85,29 @@ struct PlayerView: View {
                 Form {
                     Section("播放") {
                         Toggle("显示弹幕", isOn: $danmakuEnabled)
+                        Toggle("纯音频", isOn: $audioOnly)
+                        VStack(alignment: .leading) {
+                            LabeledContent("音量", value: "\(Int(playerVolume * 100))%")
+                            Slider(value: $playerVolume, in: 0...1)
+                                .accessibilityLabel("音量")
+                        }
+                        Picker("定时关闭", selection: $sleepMinutes) {
+                            Text("关闭").tag(0)
+                            Text("15 分钟").tag(15)
+                            Text("30 分钟").tag(30)
+                            Text("45 分钟").tag(45)
+                            Text("60 分钟").tag(60)
+                            Text("90 分钟").tag(90)
+                        }
+                        Button("截当前帧") { Task { await captureFrame() } }
+                    }
+                    Section {
+                        Toggle("断流自动恢复", isOn: $autoRecover)
+                        Toggle("恢复不了自动换台", isOn: $autoSwitchStreamer)
+                    } header: {
+                        Text("续流自愈")
+                    } footer: {
+                        Text("播放失败时依次重连、换线路、重新取流；还不行且开了自动换台时切到推荐直播。纯音频在 HLS 线路关视频轨，FLV 线路只遮画面不省流量；截帧只支持 HLS 线路。")
                     }
                     BlockWordsEditor()
                 }
@@ -88,8 +124,53 @@ struct PlayerView: View {
         .onChange(of: danmakuEnabled) { _, enabled in
             if enabled { danmakuService.start(current) } else { danmakuService.stop() }
         }
-        .onAppear { stopTask?.cancel(); scheduleHideControls() }
+        .onChange(of: engine.failure) { _, failure in
+            if failure != nil { scheduleRecovery() }
+        }
+        .onChange(of: playerVolume) { _, value in engine.setVolume(Float(value)) }
+        .onChange(of: audioOnly) { _, value in engine.setAudioOnly(value) }
+        .onChange(of: sleepMinutes) { _, minutes in setSleepTimer(minutes: minutes) }
+        .sheet(isPresented: $showScreenshot) {
+            NavigationStack {
+                VStack(spacing: 16) {
+                    if let screenshotURL, let image = UIImage(contentsOfFile: screenshotURL.path) {
+                        Image(uiImage: image).resizable().scaledToFit()
+                        ShareLink(item: screenshotURL) {
+                            Label("分享截图", systemImage: "square.and.arrow.up")
+                        }
+                    } else {
+                        ContentUnavailableView("截图不可用", systemImage: "camera")
+                    }
+                }
+                .padding()
+                .navigationTitle("截图")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showScreenshot = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium, .large])
+        }
+        .background {
+            // iPad 键盘快捷键：空格播放/暂停、D 弹幕、F 全屏、A 纯音频。
+            Group {
+                Button("") { engine.togglePlay() }.keyboardShortcut(.space, modifiers: [])
+                Button("") { danmakuEnabled.toggle() }.keyboardShortcut("d", modifiers: [])
+                Button("") { setFullscreen(!isFullscreen) }.keyboardShortcut("f", modifiers: [])
+                Button("") { audioOnly.toggle() }.keyboardShortcut("a", modifiers: [])
+            }
+            .opacity(0)
+            .accessibilityHidden(true)
+        }
+        .onAppear {
+            stopTask?.cancel(); scheduleHideControls()
+            engine.setVolume(Float(playerVolume))
+        }
         .onDisappear {
+            recoveryTask?.cancel(); recoveryTask = nil
+            sleepTask?.cancel(); sleepTask = nil
             danmakuService.stop()
             setFullscreen(false)
             stopTask?.cancel()
@@ -131,12 +212,36 @@ struct PlayerView: View {
                     Text(failure).foregroundStyle(.white.opacity(0.8))
                 } actions: {
                     HStack {
-                        Button("重试") { Task { await load() } }.buttonStyle(.glassProminent)
+                        Button("重试") {
+                            recoveryCount = 0
+                            Task { await load() }
+                        }.buttonStyle(.glassProminent)
                         if let options, options.lines.count > 1 {
                             Button("换线路") { switchToNextLine() }.buttonStyle(.glass)
                         }
                     }
                 }
+            }
+            if audioOnly {
+                ZStack {
+                    Color.black
+                    VStack(spacing: 10) {
+                        Image(systemName: "music.note").font(.largeTitle).foregroundStyle(.white)
+                        Text("纯音频 · \(current.name)").foregroundStyle(.white)
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                    }
+                }
+            }
+            if let toast {
+                VStack {
+                    Text(toast)
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .padding(.top, 10)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
             }
             VStack {
                 Spacer()
@@ -380,6 +485,106 @@ struct PlayerView: View {
             await switchPlayback(qualityId: fetched.defaultQualityId, lineId: fetched.defaultLineId)
         } catch {
             self.error = "暂时拿不到播放地址，检查网络后重试。"
+            scheduleRecovery()
+        }
+    }
+
+    // MARK: 续流自愈 / 自动换台
+
+    private func scheduleRecovery() {
+        guard autoRecover, recoveryTask == nil else { return }
+        if Date().timeIntervalSince(lastFailureAt) > 120 { recoveryCount = 0 }
+        lastFailureAt = Date()
+        recoveryTask = Task {
+            await runRecovery()
+            recoveryTask = nil
+        }
+    }
+
+    private func runRecovery() async {
+        while autoRecover, recoveryCount < 4, !Task.isCancelled {
+            recoveryCount += 1
+            lastFailureAt = Date()
+            showToast("播放中断，正在恢复（第 \(recoveryCount) 次）…")
+            try? await Task.sleep(for: .seconds(2))
+            if Task.isCancelled { return }
+            switch recoveryCount {
+            case 1:
+                await load()
+            case 2:
+                if let next = nextLineId() {
+                    await switchPlayback(qualityId: nil, lineId: next)
+                } else {
+                    await load()
+                }
+            case 3:
+                await switchPlayback(qualityId: nil, lineId: nil)
+            default:
+                await load()
+            }
+            try? await Task.sleep(for: .seconds(3))
+            if Task.isCancelled { return }
+            if error == nil, engine.failure == nil { return }
+        }
+        guard autoSwitchStreamer, !Task.isCancelled else {
+            if autoRecover { showToast("自动恢复失败，可手动重试或换线路") }
+            return
+        }
+        if let next = recommendations.first(where: { $0.id != current.id && $0.isLive }) {
+            recoveryCount = 0
+            showToast("已自动换台到 \(next.name)")
+            current = next
+        } else {
+            showToast("自动恢复失败，暂无可换的直播")
+        }
+    }
+
+    private func nextLineId() -> String? {
+        guard let options, options.lines.count > 1 else { return nil }
+        let index = options.lines.firstIndex { $0.id == (lineId ?? options.defaultLineId) } ?? 0
+        return options.lines[(index + 1) % options.lines.count].id
+    }
+
+    // MARK: 定时关闭 / 截图 / 提示
+
+    private func setSleepTimer(minutes: Int) {
+        sleepTask?.cancel()
+        sleepTask = nil
+        guard minutes > 0 else { return }
+        showToast("\(minutes) 分钟后自动关闭播放")
+        sleepTask = Task {
+            try? await Task.sleep(for: .seconds(Double(minutes) * 60))
+            guard !Task.isCancelled else { return }
+            engine.pause()
+            danmakuService.stop()
+            sleepMinutes = 0
+            showToast("定时关闭已暂停播放")
+        }
+    }
+
+    private func captureFrame() async {
+        guard let image = await engine.currentFrameImage(),
+              let data = image.pngData() else {
+            showToast("当前线路截不了帧，换 HLS 线路再试")
+            return
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dtv-\(current.platform.rawValue)-\(current.roomId).png")
+        do {
+            try data.write(to: url)
+            screenshotURL = url
+            showScreenshot = true
+        } catch {
+            showToast("截图保存失败")
+        }
+    }
+
+    private func showToast(_ text: String) {
+        toast = text
+        toastTask?.cancel()
+        toastTask = Task {
+            try? await Task.sleep(for: .seconds(3))
+            if !Task.isCancelled { toast = nil }
         }
     }
 
@@ -400,6 +605,8 @@ struct PlayerView: View {
             lineId = resolved.lineId ?? newLineId
             error = nil
             engine.play(resolved, streamer: current)
+            engine.setVolume(Float(playerVolume))
+            if audioOnly { engine.setAudioOnly(true) }
         } catch {
             self.error = "播放失败，可重试或换线路。"
         }

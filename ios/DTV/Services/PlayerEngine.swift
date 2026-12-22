@@ -242,6 +242,38 @@ final class PlayerEngine {
         }
     }
 
+    /// 音量 0-1，两内核一致（系统音量之外再叠一层应用内音量）。
+    func setVolume(_ value: Float) {
+        let clamped = min(max(value, 0), 1)
+        avPlayer?.volume = clamped
+        #if canImport(VLCKit)
+        vlcPlayer?.audio?.volume = Int32(clamped * 100)
+        #endif
+    }
+
+    /// 纯音频：AVPlayer 关视频轨（真省解码/带宽），VLCKit 无可靠关轨接口，
+    /// 只由界面遮画面（流量照常），界面文案已标注。
+    func setAudioOnly(_ audioOnly: Bool) {
+        guard let item = avPlayer?.currentItem else { return }
+        for track in item.tracks where track.assetTrack?.mediaType == .video {
+            track.isEnabled = !audioOnly
+        }
+    }
+
+    /// 截当前帧（仅 AVPlayer/HLS）：用 AVAssetImageGenerator 取当前时间帧。
+    /// VLCKit/FLV 无可靠截帧接口，返回 nil 由界面提示切 HLS 线路。
+    func currentFrameImage() async -> UIImage? {
+        guard kind == .avPlayer, let item = avPlayer?.currentItem else { return nil }
+        let generator = AVAssetImageGenerator(asset: item.asset)
+        generator.appliesPreferredTrackTransform = true
+        let time = item.currentTime()
+        return await withCheckedContinuation { continuation in
+            generator.generateCGImageAsynchronously(for: time) { image, _, _ in
+                continuation.resume(returning: image.map { UIImage(cgImage: $0) })
+            }
+        }
+    }
+
     func pause() {
         isPlaying = false
         updateNowPlaying()
