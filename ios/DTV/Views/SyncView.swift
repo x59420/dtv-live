@@ -539,14 +539,14 @@ struct SyncView: View {
             }
             .navigationTitle("数据同步")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { self.dismiss() } }
             }
             .fileImporter(isPresented: $importingFile, allowedContentTypes: [.json]) { result in
                 switch result {
                 case .success(let url):
-                    importFile(url)
+                    self.importFile(url)
                 case .failure(let error):
-                    show("导入失败：\(error.localizedDescription)", isError: true)
+                    self.show("导入失败：\(error.localizedDescription)", isError: true)
                 }
             }
         }
@@ -576,11 +576,11 @@ struct SyncView: View {
                 }
                 Text("端口 \(info.port)，地址 \(info.hosts.joined(separator: "、"))。共享期间保持应用在前台，数据是开始共享那一刻的。")
                     .font(.footnote).foregroundStyle(.secondary)
-                Button("停止共享", role: .destructive) { server.stop() }
+                Button("停止共享", role: .destructive) { self.server.stop() }
             } else {
                 Button {
-                    server.start(library: library)
-                    if let error = server.lastError { show(error, isError: true) }
+                    self.server.start(library: self.library)
+                    if let error = self.server.lastError { self.show(error, isError: true) }
                 } label: {
                     Label("开始局域网共享", systemImage: "wifi")
                 }
@@ -594,9 +594,9 @@ struct SyncView: View {
     private var importSection: some View {
         Section {
             Button {
-                Task { await searchDevices() }
+                Task { await self.searchDevices() }
             } label: {
-                if searching {
+                if self.searching {
                     HStack { ProgressView(); Text("正在搜索局域网设备…") }
                 } else {
                     Label("搜索局域网设备", systemImage: "magnifyingglass")
@@ -605,7 +605,7 @@ struct SyncView: View {
             .disabled(searching || importing)
             ForEach(peers) { peer in
                 Button {
-                    Task { await importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
+                    Task { await self.importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
                 } label: {
                     VStack(alignment: .leading) {
                         Text(peer.name)
@@ -625,16 +625,16 @@ struct SyncView: View {
                 Button("导入") {
                     Task {
                         do {
-                            let normalized = try LanSync.normalizeImportTarget(target)
-                            await importFrom(baseUrl: normalized.baseUrl, token: normalized.token)
+                            let normalized = try LanSync.normalizeImportTarget(self.target)
+                            await self.importFrom(baseUrl: normalized.baseUrl, token: normalized.token)
                         } catch {
-                            show(error.localizedDescription, isError: true)
+                            self.show(error.localizedDescription, isError: true)
                         }
                     }
                 }
                 .disabled(importing || target.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Button("从文件导入") { importingFile = true }
+            Button("从文件导入") { self.importingFile = true }
                 .disabled(importing)
             Text("导入只新增本地没有的关注和屏蔽词，不会删除已有数据。")
                 .font(.footnote).foregroundStyle(.secondary)
