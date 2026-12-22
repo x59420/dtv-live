@@ -1,0 +1,36 @@
+name: iOS
+on:
+  push:
+    paths: ["ios/**"]
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: xcode-27
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        working-directory: ios
+        run: xcodegen generate
+      - name: Build unsigned
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild -project DTV.xcodeproj -scheme DTV -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build 2>&1 | tee build.log
+      - name: Summary errors
+        if: failure()
+        working-directory: ios
+        run: |
+          echo '## iOS build errors' >> "$GITHUB_STEP_SUMMARY"
+          grep -E 'error:|BUILD FAILED|fatal error' build.log | head -n 100 >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Package IPA
+        working-directory: ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/DTV.app Payload/
+          zip -r DTV-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DTV-unsigned-ipa
+          path: ios/DTV-unsigned.ipa
