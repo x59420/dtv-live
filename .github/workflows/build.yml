@@ -2,6 +2,16 @@ name: Build APK
 on:
   push:
     branches: [main]
+    paths:
+    - 'app/**'
+    - 'gradle/**'
+    - '*.gradle.kts'
+    - '*.gradle'
+    - 'gradle.properties'
+    - 'gradlew'
+    - 'gradlew.bat'
+    - 'dtv-release.keystore.enc'
+    - '!ios/**'
   workflow_dispatch:
 permissions:
   contents: write
