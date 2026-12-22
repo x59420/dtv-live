@@ -18,12 +18,12 @@ enum LanSync {
     static let serviceType = "_dtv-lan-sync._tcp"
     private static let maxPayloadChars = 5_000_000
 
-    struct ImportData {
+    struct ImportData: Sendable {
         var streamers: [Streamer]
         var keywords: [String]
     }
 
-    struct Peer: Identifiable, Hashable {
+    struct Peer: Identifiable, Hashable, Sendable {
         var name: String
         var host: String
         var port: Int
@@ -32,7 +32,7 @@ enum LanSync {
         var baseUrl: String { "http://\(host):\(port)" }
     }
 
-    struct ShareInfo {
+    struct ShareInfo: Sendable {
         var port: Int
         var hosts: [String]
         var token: String
@@ -314,6 +314,7 @@ final class LanSyncShareServer {
                 ])
             )
             listener.stateUpdateHandler = { [weak self] state in
+                MainActor.assumeIsolated {
                 guard let self else { return }
                 switch state {
                 case .ready:
@@ -332,9 +333,10 @@ final class LanSyncShareServer {
                 default:
                     break
                 }
+                }
             }
             listener.newConnectionHandler = { [weak self] connection in
-                self?.handle(connection)
+                MainActor.assumeIsolated { self?.handle(connection) }
             }
             listener.start(queue: .main)
         } catch {
@@ -362,6 +364,7 @@ final class LanSyncShareServer {
         var receiveNext: (() -> Void)!
         receiveNext = { [weak self] in
             connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, _ in
+                MainActor.assumeIsolated {
                 guard let self else { connection.cancel(); return }
                 if let data { buffer.append(data) }
                 let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8))
@@ -370,6 +373,7 @@ final class LanSyncShareServer {
                     return
                 }
                 respond(connection, request: String(decoding: buffer, as: UTF8.self))
+                }
             }
         }
         receiveNext()
@@ -426,7 +430,8 @@ final class LanSyncShareServer {
 // MARK: - Bonjour 发现（照安卓 discoverLanSyncPeers）
 
 /// NetServiceBrowser 委托都在主运行循环回调，状态只在主线程碰。
-private final class LanSyncDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+@MainActor
+private final class LanSyncDiscovery: NSObject, @preconcurrency NetServiceBrowserDelegate, @preconcurrency NetServiceDelegate {
     private let browser = NetServiceBrowser()
     private var services: [String: NetService] = [:]
     private var peers: [String: LanSync.Peer] = [:]
@@ -512,7 +517,7 @@ struct SyncView: View {
     @State private var peers: [LanSync.Peer] = []
     @State private var searching = false
     @State private var importing = false
-    @MainActor private var server: LanSyncShareServer { .shared }
+    private var server: LanSyncShareServer { .shared }
 
     var body: some View {
         NavigationStack {
@@ -548,7 +553,7 @@ struct SyncView: View {
         .presentationDetents([.medium, .large])
     }
 
-    @MainActor @ViewBuilder
+    @ViewBuilder
     private var exportSection: some View {
         Section {
             ShareLink(item: LanSync.jsonText(LanSync.buildPayload(library: library))) {
@@ -585,7 +590,7 @@ struct SyncView: View {
         }
     }
 
-    @MainActor @ViewBuilder
+    @ViewBuilder
     private var importSection: some View {
         Section {
             Button {
@@ -636,12 +641,12 @@ struct SyncView: View {
         }
     }
 
-    @MainActor private func show(_ text: String, isError: Bool = false) {
+    private func show(_ text: String, isError: Bool = false) {
         message = text
         messageIsError = isError
     }
 
-    @MainActor private func searchDevices() async {
+    private func searchDevices() async {
         guard !searching else { return }
         searching = true
         defer { searching = false }
@@ -653,7 +658,7 @@ struct SyncView: View {
         }
     }
 
-    @MainActor private func importFrom(baseUrl: String, token: String) async {
+    private func importFrom(baseUrl: String, token: String) async {
         guard !importing else { return }
         importing = true
         defer { importing = false }
@@ -665,7 +670,7 @@ struct SyncView: View {
         }
     }
 
-    @MainActor private func importFile(_ url: URL) {
+    private func importFile(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         guard let data = try? Data(contentsOf: url) else {
@@ -688,7 +693,7 @@ struct SyncView: View {
         }
     }
 
-    @MainActor private func apply(_ data: LanSync.ImportData) {
+    private func apply(_ data: LanSync.ImportData) {
         let result = library.mergeImported(streamers: data.streamers, keywords: data.keywords)
         show("导入成功：新增关注 \(result.addedFollows)，新增屏蔽词 \(result.addedKeywords)（重复的已跳过）")
     }

@@ -1,6 +1,6 @@
 import Foundation
 
-enum Platform: String, CaseIterable, Codable, Identifiable {
+enum Platform: String, CaseIterable, Codable, Identifiable, Sendable {
     case bilibili = "哔哩哔哩", douyin = "抖音", douyu = "斗鱼", huya = "虎牙"
     var id: String { rawValue }
     var symbol: String {
@@ -13,7 +13,7 @@ enum Platform: String, CaseIterable, Codable, Identifiable {
     }
 }
 
-struct Streamer: Identifiable, Codable, Hashable {
+struct Streamer: Identifiable, Codable, Hashable, Sendable {
     var platform: Platform
     var roomId: String
     var name: String

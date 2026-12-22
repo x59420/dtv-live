@@ -73,7 +73,7 @@ final class PlayerEngine {
         note = nil
         let player = vlcPlayer ?? VLCMediaPlayer()
         vlcPlayer = player
-        let media = VLCMedia(url: resolved.url)
+        guard let media = VLCMedia(url: resolved.url) else { note = "FLV 地址无效"; return }
         if let ua = resolved.headers["User-Agent"] { media.addOption(":http-user-agent=\(ua)") }
         if let referer = resolved.headers["Referer"] { media.addOption(":http-referrer=\(referer)") }
         if let cookie = resolved.headers["Cookie"] { media.addOption(":http-cookie=\(cookie)") }

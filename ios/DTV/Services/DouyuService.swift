@@ -495,26 +495,32 @@ struct DouyuService {
             }
             return nil
         }
+        let nonZero: [DouyuPlayVariant] = variants.filter { $0.rate != 0 }
         switch canonical {
         case "原画":
-            return variants.first(where: { $0.rate == 0 })?.rate
-                ?? findByKeyword("原画", "蓝光8M", "蓝光")
-                ?? variants.map(\.rate).min()
+            if let hit: Int = variants.first(where: { $0.rate == 0 })?.rate { return hit }
+            if let hit: Int = findByKeyword("原画", "蓝光8M", "蓝光") { return hit }
+            let rates: [Int] = variants.map(\.rate)
+            return rates.min()
         case "高清":
-            return findByKeyword("高清")
-                ?? variants.first(where: { $0.rate == 2 })?.rate
-                ?? variants.first(where: { $0.rate == 4 })?.rate
-                ?? findByKeyword("蓝光4M", "蓝光")
-                ?? findByKeyword("超清")
-                ?? variants.filter { $0.rate != 0 }.max(by: { ($0.bit ?? 0) < ($1.bit ?? 0) })?.rate
-                ?? variants.filter { $0.rate != 0 }.map(\.rate).max()
+            if let hit: Int = findByKeyword("高清") { return hit }
+            if let hit: Int = variants.first(where: { $0.rate == 2 })?.rate { return hit }
+            if let hit: Int = variants.first(where: { $0.rate == 4 })?.rate { return hit }
+            if let hit: Int = findByKeyword("蓝光4M", "蓝光") { return hit }
+            if let hit: Int = findByKeyword("超清") { return hit }
+            let best: DouyuPlayVariant? = nonZero.max(by: { ($0.bit ?? 0) < ($1.bit ?? 0) })
+            if let hit: Int = best?.rate { return hit }
+            let rates: [Int] = nonZero.map(\.rate)
+            return rates.max()
         case "标清":
-            return findByKeyword("标清")
-                ?? findByKeyword("流畅")
-                ?? findByKeyword("普清")
-                ?? variants.first(where: { $0.rate == 1 })?.rate
-                ?? variants.filter { $0.rate != 0 }.min(by: { ($0.bit ?? Int.max) < ($1.bit ?? Int.max) })?.rate
-                ?? variants.filter { $0.rate != 0 }.map(\.rate).min()
+            if let hit: Int = findByKeyword("标清") { return hit }
+            if let hit: Int = findByKeyword("流畅") { return hit }
+            if let hit: Int = findByKeyword("普清") { return hit }
+            if let hit: Int = variants.first(where: { $0.rate == 1 })?.rate { return hit }
+            let best: DouyuPlayVariant? = nonZero.min(by: { ($0.bit ?? Int.max) < ($1.bit ?? Int.max) })
+            if let hit: Int = best?.rate { return hit }
+            let rates: [Int] = nonZero.map(\.rate)
+            return rates.min()
         default:
             return findByKeyword(canonical)
         }
