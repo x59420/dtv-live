@@ -3,6 +3,8 @@ on:
   push:
     paths: ["ios/**"]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: xcode-27
@@ -34,3 +36,10 @@ jobs:
         with:
           name: DTV-unsigned-ipa
           path: ios/DTV-unsigned.ipa
+
+      - name: Publish IPA to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ios-v${{ github.run_number }}
+          name: iOS 未签名包
+          files: ios/DTV-unsigned.ipa
