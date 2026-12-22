@@ -226,6 +226,7 @@ struct SettingsView: View {
                 Section("关于") {
                     LabeledContent("版本", value: versionText)
                     LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
+                    NavigationLink("鸣谢") { CreditsView() }
                     NavigationLink("开源许可") { LicensesView() }
                     NavigationLink("隐私说明") { PrivacyView() }
                 }
@@ -271,6 +272,89 @@ struct SettingsView: View {
     }
 }
 
+/// 鸣谢：上游与实际依赖的作者，头像走 GitHub 头像，点行打开仓库。
+/// 名单按代码实际引用核对：project.yml 唯一第三方依赖 VLCKit；
+/// webmssdk.js 来自 douyin-parse-danmu（文件头标注 hua0512 修改）；
+/// 四平台接口与同步协议源自 dtv_mobile；快手接口与自愈/互推/WebDAV
+/// 思路参考 Focus Live / pure_live（只参考思路与接口，不抄代码）。
+struct CreditsView: View {
+    private struct Credit: Identifiable {
+        var author: String
+        var project: String
+        var description: String
+        var repo: String
+        var id: String { repo }
+        var avatarURL: URL? { URL(string: "https://github.com/\(author).png?size=96") }
+        var repoURL: URL? { URL(string: "https://github.com/\(repo)") }
+    }
+
+    private let credits: [Credit] = [
+        Credit(author: "x59420", project: "DTV Live",
+               description: "本项目作者，五平台 iOS 版",
+               repo: "x59420/dtv-live"),
+        Credit(author: "chen-zeong", project: "DTV / dtv_mobile",
+               description: "上游项目，四平台接口与局域网同步协议来源",
+               repo: "chen-zeong/dtv_mobile"),
+        Credit(author: "superxyline", project: "Focus Live",
+               description: "快手接口与断流自愈、互推、WebDAV 思路参考",
+               repo: "superxyline/purelive"),
+        Credit(author: "liuchuancong", project: "pure_live",
+               description: "多平台直播聚合思路参考",
+               repo: "liuchuancong/pure_live"),
+        Credit(author: "chenggx", project: "douyin-parse-danmu",
+               description: "抖音弹幕签名 webmssdk.js 来源",
+               repo: "chenggx/douyin-parse-danmu"),
+        Credit(author: "hua0512", project: "webmssdk.js",
+               description: "抖音弹幕签名脚本修改版作者",
+               repo: "hua0512"),
+        Credit(author: "videolan", project: "VLCKit",
+               description: "FLV 播放内核，唯一第三方依赖（LGPL-2.1）",
+               repo: "videolan/vlckit"),
+    ]
+
+    var body: some View {
+        List(credits) { credit in
+            if let repoURL = credit.repoURL {
+                Link(destination: repoURL) { row(credit) }
+            } else {
+                row(credit)
+            }
+        }
+        .navigationTitle("鸣谢")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ credit: Credit) -> some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: credit.avatarURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Circle().fill(.quaternary)
+                    .overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("\(credit.project) · \(credit.author)")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                Text(credit.description)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+            }
+            Spacer()
+            Image(systemName: "arrow.up.right")
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
+        }
+        .padding(.vertical, 2)
+    }
+}
+
 struct LicensesView: View {
     var body: some View {
         List {
@@ -279,7 +363,7 @@ struct LicensesView: View {
                     .font(.footnote).foregroundStyle(.secondary)
             }
             Section("致谢") {
-                Text("直播数据来自各平台公开接口；局域网同步协议与桌面/安卓 DTV 兼容。")
+                Text("直播数据来自各平台公开接口；局域网同步协议与桌面/安卓 DTV 兼容。上游与依赖作者见「鸣谢」页。")
                     .font(.footnote).foregroundStyle(.secondary)
             }
         }
