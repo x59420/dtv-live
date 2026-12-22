@@ -101,7 +101,13 @@ final class PlayerEngine {
     }
 
     #if canImport(VLCKit)
-    private lazy var vlcDelegate = VLCDelegate(engine: self)
+    @ObservationIgnored private var vlcDelegateStorage: VLCDelegate?
+    private var vlcDelegate: VLCDelegate {
+        if let vlcDelegateStorage { return vlcDelegateStorage }
+        let delegate = VLCDelegate(engine: self)
+        vlcDelegateStorage = delegate
+        return delegate
+    }
     final class VLCDelegate: NSObject, VLCMediaPlayerDelegate {
         weak var engine: PlayerEngine?
         init(engine: PlayerEngine) { self.engine = engine }
