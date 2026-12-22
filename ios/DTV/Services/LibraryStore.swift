@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import WidgetKit
 
 @Observable
 final class LibraryStore {
@@ -211,6 +212,7 @@ final class LibraryStore {
             save(pinned, "pinned")
             save(recent, "recent")
             // 开播提醒：关注的人由未开播变开播时发本地通知（设置可关/只提醒特别关注）。
+            publishWidgetSnapshot()
             for streamer in follows where streamer.isLive && liveBefore[streamer.id] == false {
                 LiveNotifier.notifyLive(streamer, special: isSpecial(streamer),
                                         note: note(for: streamer))
@@ -375,5 +377,31 @@ final class LibraryStore {
 
     private func save(_ value: [Streamer], _ key: String) {
         defaults.set(try? JSONEncoder().encode(value), forKey: key)
+        if key == "follows" { publishWidgetSnapshot() }
+    }
+
+    /// 把关注直播状态写进 App Group 共享区给小组件，并让系统刷新小组件。
+    /// 侧载签名没给 App Group 时 suite 为 nil，静默跳过（小组件显示占位）。
+    func publishWidgetSnapshot() {
+        struct Item: Codable {
+            var name: String, title: String, platform: String
+            var roomId: String, isLive: Bool, special: Bool
+        }
+        let items = follows
+            .sorted { a, b in
+                (a.isLive ? 0 : 1, isSpecial(a) ? 0 : 1) < (b.isLive ? 0 : 1, isSpecial(b) ? 0 : 1)
+            }
+            .prefix(10)
+            .map { streamer in
+                Item(name: note(for: streamer).isEmpty ? streamer.name : note(for: streamer),
+                     title: streamer.title,
+                     platform: LanSync.platformName(streamer.platform),
+                     roomId: streamer.roomId, isLive: streamer.isLive,
+                     special: isSpecial(streamer))
+            }
+        guard let data = try? JSONEncoder().encode(Array(items)),
+              let shared = UserDefaults(suiteName: "group.com.dtvg.dtv") else { return }
+        shared.set(data, forKey: "widgetFollows")
+        WidgetCenter.shared.reloadAllTimelines()
     }
 }

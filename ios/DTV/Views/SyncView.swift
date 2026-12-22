@@ -191,6 +191,25 @@ enum LanSync {
         return try parsePayload(data)
     }
 
+    /// 互推：把我的关注 payload 主动推给对方共享端（对方需支持 /dtv-sync/push，
+    /// 本应用新版支持；安卓旧版会回 404/405，这里报人话）。
+    @MainActor
+    static func pushPayload(baseUrl: String, token: String, library: LibraryStore) async throws -> (addedFollows: Int, addedKeywords: Int) {
+        guard let url = URL(string: "\(baseUrl)/dtv-sync/push?token=\(token)") else {
+            throw SyncError(message: "地址看不懂")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 15)
+        request.httpMethod = "POST"
+        request.httpBody = Data(jsonText(buildPayload(library: library)).utf8)
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        guard let http = response as? HTTPURLResponse, http.statusCode == 200 else {
+            throw SyncError(message: "对方不支持互推或没开共享（\((response as? HTTPURLResponse)?.statusCode ?? 0)），让对方更新应用并开始局域网共享")
+        }
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return (root.int("addedFollows"), root.int("addedKeywords"))
+    }
+
     // MARK: 工具
 
     static func platformName(_ platform: Platform) -> String {
@@ -278,6 +297,9 @@ final class LanSyncShareServer {
     static let shared = LanSyncShareServer()
     private(set) var shareInfo: LanSync.ShareInfo?
     private(set) var lastError: String?
+    /// 最近一次收到互推的结果，界面展示。
+    private(set) var lastPushMessage: String?
+    private weak var library: LibraryStore?
     private var listener: NWListener?
     private var manifestText = ""
     private var payloadText = ""
@@ -288,7 +310,9 @@ final class LanSyncShareServer {
     /// payload 在开始共享时定格，再次开始会按当前数据重建（照安卓）。
     func start(library: LibraryStore) {
         stop()
+        self.library = library
         lastError = nil
+        lastPushMessage = nil
         let payload = LanSync.buildPayload(library: library)
         manifestText = LanSync.jsonText(LanSync.buildManifest(payload: payload))
         payloadText = LanSync.jsonText(payload)
@@ -373,7 +397,21 @@ final class LanSyncShareServer {
                 var buffer = buffer
                 if let data { buffer.append(data) }
                 let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8))
-                if headerEnd == nil && !isComplete && buffer.count < 65536 {
+                // POST 互推 body 可能分片到达：按 Content-Length 收全再处理（上限 5MB）。
+                var expected = 0
+                if let headerEnd {
+                    let head = String(decoding: buffer[..<headerEnd.lowerBound], as: UTF8.self)
+                    for line in head.split(separator: "\r\n") {
+                        let kv = line.split(separator: ":", maxSplits: 1).map {
+                            $0.trimmingCharacters(in: .whitespaces)
+                        }
+                        if kv.count == 2, kv[0].lowercased() == "content-length" {
+                            expected = headerEnd.upperBound + (Int(kv[1]) ?? 0)
+                        }
+                    }
+                }
+                if !isComplete, buffer.count < 5_000_000,
+                   headerEnd == nil || buffer.count < expected {
                     self.receive(on: connection, buffer: buffer)
                     return
                 }
@@ -398,7 +436,24 @@ final class LanSyncShareServer {
         let code: Int
         let body: String
         let type: String
-        if parts.first != "GET" {
+        if parts.first == "POST", path == "/dtv-sync/push" {
+            // 互推接收：校验 token 与私网后增量合并，永不删除（与导入同规则）。
+            if providedToken != LanSync.defaultToken {
+                (code, body, type) = (401, "Unauthorized.", "text/plain")
+            } else if !LanSync.isPrivateIp(remoteHost) {
+                (code, body, type) = (403, "Forbidden: non-private network.", "text/plain")
+            } else if let library,
+                      let bodyStart = request.range(of: "\r\n\r\n"),
+                      let payload = try? LanSync.parsePayload(Data(request[bodyStart.upperBound...].utf8)) {
+                let result = library.mergeImported(streamers: payload.streamers, keywords: payload.keywords)
+                lastPushMessage = "收到互推：新增关注 \(result.addedFollows)，新增屏蔽词 \(result.addedKeywords)"
+                (code, body, type) = (200,
+                    "{\"addedFollows\":\(result.addedFollows),\"addedKeywords\":\(result.addedKeywords)}",
+                    "application/json; charset=utf-8")
+            } else {
+                (code, body, type) = (400, "Bad payload.", "text/plain")
+            }
+        } else if parts.first != "GET" {
             (code, body, type) = (405, "Method Not Allowed", "text/plain")
         } else if providedToken != LanSync.defaultToken {
             (code, body, type) = (401, "Unauthorized.", "text/plain")
@@ -521,6 +576,12 @@ struct SyncView: View {
     @State private var searching = false
     @State private var importing = false
     @State private var scanning = false
+    @State private var webdavURL = ""
+    @State private var webdavUser = ""
+    @State private var webdavPassword = ""
+    @State private var backupPassword = ""
+    @State private var backupBusy = false
+    @State private var encryptedFileURL: URL?
     private var server: LanSyncShareServer { .shared }
 
     var body: some View {
@@ -529,12 +590,15 @@ struct SyncView: View {
                 Picker("方式", selection: $tab) {
                     Text("导出共享").tag(0)
                     Text("导入").tag(1)
+                    Text("备份").tag(2)
                 }
                 .pickerStyle(.segmented)
                 if tab == 0 {
                     exportSection
-                } else {
+                } else if tab == 1 {
                     importSection
+                } else {
+                    backupSection
                 }
                 if let message {
                     Section {
@@ -569,6 +633,106 @@ struct SyncView: View {
             }
         }
         .presentationDetents([.medium, .large])
+        .onAppear {
+            let config = WebDAVClient.loadConfig()
+            webdavURL = config.baseURL
+            webdavUser = config.username
+            webdavPassword = config.password
+        }
+    }
+
+    @ViewBuilder
+    private var backupSection: some View {
+        Section {
+            SecureField("加密密码", text: $backupPassword)
+            Button("生成加密备份文件") {
+                do {
+                    let plain = Data(LanSync.jsonText(LanSync.buildPayload(library: library)).utf8)
+                    let encrypted = try BackupCrypto.encrypt(plain, password: backupPassword)
+                    let url = FileManager.default.temporaryDirectory
+                        .appendingPathComponent("dtv-sync-encrypted.json")
+                    try encrypted.write(to: url)
+                    encryptedFileURL = url
+                    show("加密备份已生成，点下面分享")
+                } catch {
+                    show((error as? LocalizedError)?.errorDescription ?? "加密失败", isError: true)
+                }
+            }
+            .disabled(backupPassword.isEmpty)
+            if let encryptedFileURL {
+                ShareLink(item: encryptedFileURL) {
+                    Label("分享加密备份", systemImage: "lock.doc")
+                }
+            }
+        } header: {
+            Text("加密备份")
+        } footer: {
+            Text("AES-GCM 加密，密码经 HKDF 派生密钥。导入加密文件前先在这里填同一密码，再去导入页选文件。密码忘了数据找不回。")
+        }
+        Section {
+            TextField("WebDAV 地址 https://…", text: $webdavURL)
+                .keyboardType(.URL)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            TextField("账号", text: $webdavUser)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            SecureField("密码", text: $webdavPassword)
+            Button("保存并测试连接") { Task { await webdavTest() } }
+                .disabled(backupBusy || webdavURL.isEmpty)
+            Button("上传备份到 WebDAV") { Task { await webdavUpload(encrypted: false) } }
+                .disabled(backupBusy || webdavURL.isEmpty)
+            Button("上传加密备份到 WebDAV") { Task { await webdavUpload(encrypted: true) } }
+                .disabled(backupBusy || webdavURL.isEmpty || backupPassword.isEmpty)
+            Button("从 WebDAV 下载备份并导入") { Task { await webdavDownload(encrypted: false) } }
+                .disabled(backupBusy || webdavURL.isEmpty)
+            Button("从 WebDAV 下载加密备份并导入") { Task { await webdavDownload(encrypted: true) } }
+                .disabled(backupBusy || webdavURL.isEmpty || backupPassword.isEmpty)
+        } header: {
+            Text("WebDAV")
+        } footer: {
+            Text("配置存系统钥匙串。文件名固定 dtv-sync.json / dtv-sync-encrypted.json，上传会覆盖同名文件。")
+        }
+    }
+
+    private var webdavClient: WebDAVClient {
+        WebDAVClient(baseURL: webdavURL, username: webdavUser, password: webdavPassword)
+    }
+    private func webdavTest() async {
+        backupBusy = true; defer { backupBusy = false }
+        webdavClient.saveConfig()
+        do {
+            try await webdavClient.test()
+            show("WebDAV 连接成功")
+        } catch {
+            show((error as? LocalizedError)?.errorDescription ?? "连接失败", isError: true)
+        }
+    }
+    private func webdavUpload(encrypted: Bool) async {
+        backupBusy = true; defer { backupBusy = false }
+        webdavClient.saveConfig()
+        do {
+            let plain = Data(LanSync.jsonText(LanSync.buildPayload(library: library)).utf8)
+            let data = encrypted ? try BackupCrypto.encrypt(plain, password: backupPassword) : plain
+            try await webdavClient.upload(data, filename: encrypted ? "dtv-sync-encrypted.json" : "dtv-sync.json")
+            show(encrypted ? "加密备份已上传" : "备份已上传")
+        } catch {
+            show((error as? LocalizedError)?.errorDescription ?? "上传失败", isError: true)
+        }
+    }
+    private func webdavDownload(encrypted: Bool) async {
+        backupBusy = true; defer { backupBusy = false }
+        webdavClient.saveConfig()
+        do {
+            var data = try await webdavClient.download(
+                filename: encrypted ? "dtv-sync-encrypted.json" : "dtv-sync.json")
+            if BackupCrypto.isEncrypted(data) {
+                data = try BackupCrypto.decrypt(data, password: backupPassword)
+            }
+            apply(try LanSync.parsePayload(data))
+        } catch {
+            show((error as? LocalizedError)?.errorDescription ?? "下载导入失败", isError: true)
+        }
     }
 
     @ViewBuilder
@@ -583,6 +747,10 @@ struct SyncView: View {
             Text("关注 \(library.follows.count) 个、屏蔽词 \(library.currentBlockKeywords().count) 个。分享出去的是数据文件，对方可在本应用里导入。")
         }
         Section("局域网共享") {
+            if let pushMessage = server.lastPushMessage {
+                Label(pushMessage, systemImage: "tray.and.arrow.down.fill")
+                    .foregroundStyle(.green)
+            }
             if let info = server.shareInfo {
                 if let host = info.lanHost {
                     ShareLink(item: info.shareUrl(host: host)) {
@@ -620,10 +788,17 @@ struct SyncView: View {
             }
             .disabled(searching || importing)
             ForEach(peers) { peer in
-                Button {
-                    Task { await self.importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
-                } label: {
-                    Label(peer.name, systemImage: "iphone")
+                HStack {
+                    Button {
+                        Task { await self.importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
+                    } label: {
+                        Label(peer.name, systemImage: "iphone")
+                    }
+                    Spacer()
+                    Button("互推我的关注") {
+                        Task { await self.pushTo(peer: peer) }
+                    }
+                    .font(.footnote)
                 }
                 .disabled(importing)
             }
@@ -682,6 +857,19 @@ struct SyncView: View {
         }
     }
 
+    private func pushTo(peer: LanSync.Peer) async {
+        guard !importing else { return }
+        importing = true
+        defer { importing = false }
+        do {
+            let result = try await LanSync.pushPayload(
+                baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken, library: library)
+            show("已互推给 \(peer.name)：对方新增关注 \(result.addedFollows)，新增屏蔽词 \(result.addedKeywords)")
+        } catch {
+            show((error as? LocalizedError)?.errorDescription ?? "互推失败", isError: true)
+        }
+    }
+
     private func importFrom(baseUrl: String, token: String) async {
         guard !importing else { return }
         importing = true
@@ -697,9 +885,17 @@ struct SyncView: View {
     private func importFile(_ url: URL) {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-        guard let data = try? Data(contentsOf: url) else {
+        guard var data = try? Data(contentsOf: url) else {
             show("导入失败：文件读不出来", isError: true)
             return
+        }
+        if BackupCrypto.isEncrypted(data) {
+            do {
+                data = try BackupCrypto.decrypt(data, password: backupPassword)
+            } catch {
+                show((error as? LocalizedError)?.errorDescription ?? "解密失败", isError: true)
+                return
+            }
         }
         if let payload = try? LanSync.parsePayload(data) {
             apply(payload)

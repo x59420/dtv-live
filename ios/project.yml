@@ -17,6 +17,10 @@ targets:
     dependencies:
       - package: VLCKit
         product: VLCKit
+      - target: DTVWidget
+        embed: true
+    entitlements:
+      path: DTV/DTV.entitlements
     info:
       path: DTV/Info.plist
       properties:
@@ -41,3 +45,23 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+  DTVWidget:
+    type: app-extension
+    platform: iOS
+    sources: [DTVWidget]
+    entitlements:
+      path: DTVWidget/DTVWidget.entitlements
+    info:
+      path: DTVWidget/Info.plist
+      properties:
+        CFBundleDisplayName: DTV 关注
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dtvg.dtv.widget
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
