@@ -1042,6 +1042,13 @@ private fun MiuixAppContent(state: AppState) {
                             onDismissRequest = { state.showSyncSheet = false },
                         )
                     }
+                    if (state.showCreditsSheet) {
+                        CreditsSheet(
+                            state = state,
+                            backdrop = backdrop,
+                            onDismissRequest = { state.showCreditsSheet = false },
+                        )
+                    }
                     if (state.showDouyuLoginSheet) {
                         DouyuLoginSheet(
                             state = state,
@@ -3231,6 +3238,11 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 Card(Modifier.fillMaxWidth()) {
                     BasicComponent(title = "DTV", summary = "1.0.0", endActions = { Text(state.uiMode.name, style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary) })
                     BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 / 快手 接口")
+                    ArrowPreference(
+                        title = "鸣谢",
+                        summary = "上游项目与所用开源库",
+                        onClick = { state.showCreditsSheet = true },
+                    )
                     BasicComponent(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示")
                 }
             }

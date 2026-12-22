@@ -217,6 +217,7 @@ class AppState(context: Context) {
     var showBiliLoginSheet by mutableStateOf(false)
     var showDouyuLoginSheet by mutableStateOf(false)
     var showSyncSheet by mutableStateOf(false)
+    var showCreditsSheet by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
@@ -766,7 +767,13 @@ class AppState(context: Context) {
      * block keywords that are not already here, never remove anything.
      * Returns (added follows, added keywords).
      */
-    fun mergeImportedSync(streamers: List<Streamer>, keywords: List<String>): Pair<Int, Int> {
+    fun mergeImportedSync(
+        streamers: List<Streamer>,
+        keywords: List<String>,
+        specialKeys: List<String> = emptyList(),
+        importedRemarks: Map<String, String> = emptyMap(),
+        blockedUsers: List<String> = emptyList(),
+    ): Pair<Int, Int> {
         var addedFollows = 0
         for (s in streamers) {
             mergeStreamer(s)
@@ -783,7 +790,26 @@ class AppState(context: Context) {
                 addedKeywords++
             }
         }
-        if (addedFollows > 0 || addedKeywords > 0) {
+        var changed = addedFollows > 0 || addedKeywords > 0
+        for (key in specialKeys) {
+            if (key in followed && key !in specialFollowed) {
+                specialFollowed.add(key)
+                changed = true
+            }
+        }
+        for ((key, remark) in importedRemarks) {
+            if (key in followed && remarks[key].isNullOrBlank() && remark.isNotBlank()) {
+                remarks[key] = remark
+                changed = true
+            }
+        }
+        for (user in blockedUsers) {
+            if (user.isNotBlank() && danmuBlockedUsers.none { it.equals(user, ignoreCase = true) }) {
+                danmuBlockedUsers.add(user)
+                changed = true
+            }
+        }
+        if (changed) {
             persist()
             ensureSnapshotPlaceholders()
             prefetchStreamerImages(snapshotPriorityOrder(snapshotStreamersInDisplayOrder()))

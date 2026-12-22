@@ -42,6 +42,7 @@ const val LAN_SYNC_VERSION = 1
 const val LAN_SYNC_FIXED_PORT = 38999
 const val LAN_SYNC_HTTP_PATH = "/dtv-sync"
 const val LAN_SYNC_PAYLOAD_PATH = "/dtv-sync/payload"
+const val LAN_SYNC_PUSH_PATH = "/dtv-sync/push"
 const val LAN_SYNC_DEFAULT_TOKEN = "dtv"
 private const val NSD_SERVICE_TYPE = "_dtv-lan-sync._tcp."
 private const val LAN_SYNC_MAX_PAYLOAD_CHARS = 5_000_000L
@@ -80,9 +81,18 @@ fun buildLanSyncPayload(state: AppState): JSONObject {
     }
     val keywords = JSONArray()
     for (k in state.danmuBlockKeywords) keywords.put(k)
+    val special = JSONArray()
+    for (k in state.specialFollowed) special.put(k)
+    val blockedUsers = JSONArray()
+    for (k in state.danmuBlockedUsers) blockedUsers.put(k)
     val entries = JSONObject()
         .put("followedStreamers", followed.toString())
         .put("danmu_block_keywords", keywords.toString())
+        // Extra entries only this app reads; upstream importers ignore
+        // unknown entry keys, so wire compatibility is kept.
+        .put("dtv_special_followed", special.toString())
+        .put("dtv_remarks", JSONObject(state.remarks as Map<*, *>).toString())
+        .put("dtv_blocked_users", blockedUsers.toString())
     return JSONObject()
         .put("kind", LAN_SYNC_KIND)
         .put("version", LAN_SYNC_VERSION)
@@ -120,7 +130,13 @@ private fun buildLanSyncManifest(payload: JSONObject): JSONObject {
         )
 }
 
-data class LanSyncImportData(val streamers: List<Streamer>, val keywords: List<String>)
+data class LanSyncImportData(
+    val streamers: List<Streamer>,
+    val keywords: List<String>,
+    val specialKeys: List<String> = emptyList(),
+    val remarks: Map<String, String> = emptyMap(),
+    val blockedUsers: List<String> = emptyList(),
+)
 
 /** Parse + validate an upstream payload. Throws with a plain-words message. */
 fun parseLanSyncPayload(raw: String): LanSyncImportData {
@@ -200,7 +216,22 @@ fun parseLanSyncPayload(raw: String): LanSyncImportData {
     val keywords = ArrayList<String>()
     val kw = runCatching { JSONArray(entries.optString("danmu_block_keywords")) }.getOrNull()
     if (kw != null) for (i in 0 until kw.length()) keywords.add(kw.optString(i))
-    return LanSyncImportData(streamers, keywords)
+    fun stringList(key: String): List<String> {
+        val arr = runCatching { JSONArray(entries.optString(key)) }.getOrNull() ?: return emptyList()
+        return (0 until arr.length()).map { arr.optString(it) }.filter { it.isNotBlank() }
+    }
+    val remarks = runCatching {
+        val obj = JSONObject(entries.optString("dtv_remarks"))
+        obj.keys().asSequence().associateWith { obj.optString(it) }
+            .filterValues { it.isNotBlank() }
+    }.getOrDefault(emptyMap())
+    return LanSyncImportData(
+        streamers = streamers,
+        keywords = keywords,
+        specialKeys = stringList("dtv_special_followed"),
+        remarks = remarks,
+        blockedUsers = stringList("dtv_blocked_users"),
+    )
 }
 
 // ---------------- import client ----------------
@@ -281,6 +312,9 @@ private fun lanHosts(): List<String> {
  * when sharing starts; starting again rebuilds it from current data.
  */
 object LanSyncShareServer {
+    /** Set while sharing: receives pushed payloads （互推） and merges them. */
+    @Volatile
+    var onPush: ((LanSyncImportData) -> Pair<Int, Int>)? = null
     private val lock = Any()
     private var serverSocket: ServerSocket? = null
     private var worker: Thread? = null
@@ -341,12 +375,16 @@ object LanSyncShareServer {
             client.soTimeout = 5000
             val reader = BufferedReader(InputStreamReader(client.getInputStream(), Charsets.UTF_8))
             val requestLine = reader.readLine().orEmpty()
-            // Drain headers.
+            var contentLength = 0
             while (true) {
                 val line = reader.readLine()
                 if (line.isNullOrEmpty()) break
+                if (line.lowercase().startsWith("content-length:")) {
+                    contentLength = line.substringAfter(':').trim().toIntOrNull() ?: 0
+                }
             }
             val parts = requestLine.split(" ")
+            val method = parts.firstOrNull().orEmpty()
             val target = parts.getOrNull(1).orEmpty()
             val path = target.substringBefore("?")
             val query = target.substringAfter("?", "")
@@ -364,12 +402,39 @@ object LanSyncShareServer {
                 out.flush()
             }
             when {
-                parts.firstOrNull() != "GET" -> respond(405, "Method Not Allowed", "text/plain")
                 providedToken != token -> respond(401, "Unauthorized.", "text/plain")
                 !isPrivateIp(client.inetAddress) ->
                     respond(403, "Forbidden: non-private network.", "text/plain")
-                path == LAN_SYNC_HTTP_PATH -> respond(200, manifest)
-                path == LAN_SYNC_PAYLOAD_PATH -> respond(200, payload)
+                method == "GET" && path == LAN_SYNC_HTTP_PATH -> respond(200, manifest)
+                method == "GET" && path == LAN_SYNC_PAYLOAD_PATH -> respond(200, payload)
+                method == "POST" && path == LAN_SYNC_PUSH_PATH -> {
+                    val handler = onPush
+                    if (handler == null) {
+                        respond(503, "对方未开启接收推送", "text/plain; charset=utf-8")
+                    } else {
+                        val body = CharArray(contentLength.coerceIn(0, 6_000_000))
+                        var read = 0
+                        while (read < body.size) {
+                            val n = reader.read(body, read, body.size - read)
+                            if (n < 0) break
+                            read += n
+                        }
+                        val result = runCatching {
+                            handler(parseLanSyncPayload(String(body, 0, read)))
+                        }
+                        result.onSuccess { (follows, keywords) ->
+                            respond(
+                                200,
+                                JSONObject()
+                                    .put("addedFollows", follows)
+                                    .put("addedKeywords", keywords)
+                                    .toString(),
+                            )
+                        }.onFailure {
+                            respond(400, it.message ?: "推送数据看不懂", "text/plain; charset=utf-8")
+                        }
+                    }
+                }
                 else -> respond(404, "Not Found", "text/plain")
             }
         }
@@ -494,3 +559,188 @@ suspend fun discoverLanSyncPeers(context: Context, timeoutMs: Long = 3000): List
             }, timeoutMs.coerceIn(300, 5000))
         }
     }
+
+// ---------------- push client （互推） ----------------
+
+/** Push our payload to a peer that is sharing (its server merges it). */
+suspend fun pushLanSyncPayload(baseUrl: String, token: String, payload: JSONObject): Pair<Int, Int> =
+    withContext(Dispatchers.IO) {
+        val url = URL("$baseUrl$LAN_SYNC_PUSH_PATH?token=$token")
+        val conn = (url.openConnection() as HttpURLConnection).apply {
+            connectTimeout = 5000
+            readTimeout = 10000
+            requestMethod = "POST"
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val text = runCatching {
+                (if (code == 200) conn.inputStream else conn.errorStream)
+                    ?.bufferedReader(Charsets.UTF_8)?.readText().orEmpty()
+            }.getOrDefault("")
+            if (code != 200) {
+                throw IllegalStateException(
+                    text.ifBlank { "对方返回了 $code，确认对方已开始共享（新版才支持接收推送）" },
+                )
+            }
+            val obj = runCatching { JSONObject(text) }.getOrNull()
+            (obj?.optInt("addedFollows") ?: 0) to (obj?.optInt("addedKeywords") ?: 0)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+// ---------------- encrypted backup ----------------
+
+/**
+ * Password-encrypted sync payload (AES-256-GCM, PBKDF2-HMAC-SHA256).
+ * Envelope: {kind:"dtv-sync-encrypted", version:1, salt, iv, data}
+ * with base64 fields, so WebDAV/cloud copies are not readable plain.
+ */
+object SyncCrypto {
+    const val ENCRYPTED_KIND = "dtv-sync-encrypted"
+    private const val ITERATIONS = 120_000
+
+    fun isEncrypted(raw: String): Boolean =
+        runCatching { JSONObject(raw).optString("kind") == ENCRYPTED_KIND }.getOrDefault(false)
+
+    private fun key(password: String, salt: ByteArray): javax.crypto.SecretKey {
+        val spec = javax.crypto.spec.PBEKeySpec(password.toCharArray(), salt, ITERATIONS, 256)
+        val factory = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256")
+        return javax.crypto.spec.SecretKeySpec(factory.generateSecret(spec).encoded, "AES")
+    }
+
+    fun encrypt(plain: String, password: String): String {
+        require(password.isNotBlank()) { "请先填写加密密码" }
+        val random = java.security.SecureRandom()
+        val salt = ByteArray(16).also { random.nextBytes(it) }
+        val iv = ByteArray(12).also { random.nextBytes(it) }
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.ENCRYPT_MODE,
+            key(password, salt),
+            javax.crypto.spec.GCMParameterSpec(128, iv),
+        )
+        val data = cipher.doFinal(plain.toByteArray(Charsets.UTF_8))
+        val b64 = android.util.Base64.NO_WRAP
+        return JSONObject()
+            .put("kind", ENCRYPTED_KIND)
+            .put("version", 1)
+            .put("salt", android.util.Base64.encodeToString(salt, b64))
+            .put("iv", android.util.Base64.encodeToString(iv, b64))
+            .put("data", android.util.Base64.encodeToString(data, b64))
+            .toString()
+    }
+
+    fun decrypt(raw: String, password: String): String {
+        require(password.isNotBlank()) { "这份备份已加密，请填写加密密码" }
+        val obj = JSONObject(raw)
+        require(obj.optString("kind") == ENCRYPTED_KIND) { "不是加密备份数据" }
+        val salt = android.util.Base64.decode(obj.optString("salt"), android.util.Base64.NO_WRAP)
+        val iv = android.util.Base64.decode(obj.optString("iv"), android.util.Base64.NO_WRAP)
+        val data = android.util.Base64.decode(obj.optString("data"), android.util.Base64.NO_WRAP)
+        val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            javax.crypto.Cipher.DECRYPT_MODE,
+            key(password, salt),
+            javax.crypto.spec.GCMParameterSpec(128, iv),
+        )
+        return try {
+            String(cipher.doFinal(data), Charsets.UTF_8)
+        } catch (t: Throwable) {
+            throw IllegalStateException("解密失败，加密密码不对或备份已损坏")
+        }
+    }
+}
+
+// ---------------- WebDAV backup ----------------
+
+/**
+ * Minimal WebDAV backup: PUT/GET one JSON file (dtv-sync.json under the
+ * given directory URL, or the URL itself when it ends in .json) with
+ * HTTP Basic auth. Works with 坚果云 / Nextcloud / NAS WebDAV services.
+ */
+object WebDavSync {
+    fun fileUrl(rawUrl: String): String {
+        val url = rawUrl.trim().trimEnd('/')
+        require(url.startsWith("http://") || url.startsWith("https://")) {
+            "WebDAV 地址要以 http:// 或 https:// 开头"
+        }
+        return if (url.endsWith(".json")) url else "$url/dtv-sync.json"
+    }
+
+    private fun open(url: String, user: String, pass: String, method: String): HttpURLConnection {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 8000
+        conn.readTimeout = 15000
+        conn.requestMethod = method
+        if (user.isNotBlank()) {
+            val auth = android.util.Base64.encodeToString(
+                "$user:$pass".toByteArray(Charsets.UTF_8),
+                android.util.Base64.NO_WRAP,
+            )
+            conn.setRequestProperty("Authorization", "Basic $auth")
+        }
+        return conn
+    }
+
+    suspend fun upload(rawUrl: String, user: String, pass: String, body: String) =
+        withContext(Dispatchers.IO) {
+            val url = fileUrl(rawUrl)
+            fun put(): Int {
+                val conn = open(url, user, pass, "PUT")
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                try {
+                    conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                    return conn.responseCode
+                } finally {
+                    conn.disconnect()
+                }
+            }
+            var code = put()
+            if (code == 404 || code == 409) {
+                // Parent collection missing: MKCOL it, then retry once.
+                val parent = url.substringBeforeLast('/')
+                runCatching {
+                    val conn = open(parent, user, pass, "MKCOL")
+                    try {
+                        conn.responseCode
+                    } finally {
+                        conn.disconnect()
+                    }
+                }
+                code = put()
+            }
+            if (code !in 200..299) {
+                throw IllegalStateException(
+                    when (code) {
+                        401, 403 -> "WebDAV 账号或密码不对（$code）"
+                        else -> "WebDAV 上传失败（$code），确认地址和目录权限"
+                    },
+                )
+            }
+        }
+
+    suspend fun download(rawUrl: String, user: String, pass: String): String =
+        withContext(Dispatchers.IO) {
+            val conn = open(fileUrl(rawUrl), user, pass, "GET")
+            try {
+                val code = conn.responseCode
+                if (code != 200) {
+                    throw IllegalStateException(
+                        when (code) {
+                            401, 403 -> "WebDAV 账号或密码不对（$code）"
+                            404 -> "WebDAV 上还没有备份，先上传一次"
+                            else -> "WebDAV 下载失败（$code）"
+                        },
+                    )
+                }
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            } finally {
+                conn.disconnect()
+            }
+        }
+}

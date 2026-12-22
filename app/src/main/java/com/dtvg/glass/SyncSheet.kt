@@ -121,7 +121,10 @@ private class LanSyncHolder(private val state: AppState) {
         runCatching {
             val (baseUrl, token) = normalizeImportTarget(target)
             val data = fetchLanSyncPayload(baseUrl, token)
-            state.mergeImportedSync(data.streamers, data.keywords)
+            state.mergeImportedSync(
+                data.streamers, data.keywords,
+                data.specialKeys, data.remarks, data.blockedUsers,
+            )
         }.onSuccess { (addedFollows, addedKeywords) ->
             importStatus = "导入成功：新增关注 $addedFollows，新增屏蔽词 $addedKeywords（重复的已跳过）"
         }.onFailure {
@@ -149,14 +152,113 @@ private class LanSyncHolder(private val state: AppState) {
         importError = "打不开系统相机，确认相机可用后重试"
     }
 
+    // WebDAV fields: URL/user persist, passwords are session-only.
+    var webDavUrl by mutableStateOf(
+        state.localContext.getSharedPreferences("dtv_glass", android.content.Context.MODE_PRIVATE)
+            .getString("webdav_url", "") ?: "",
+    )
+    var webDavUser by mutableStateOf(
+        state.localContext.getSharedPreferences("dtv_glass", android.content.Context.MODE_PRIVATE)
+            .getString("webdav_user", "") ?: "",
+    )
+    var webDavPass by mutableStateOf("")
+    var encryptPass by mutableStateOf("")
+    var webDavBusy by mutableStateOf(false)
+    var webDavStatus by mutableStateOf<String?>(null)
+    var webDavError by mutableStateOf<String?>(null)
+
+    private fun persistWebDavFields() {
+        state.localContext.getSharedPreferences("dtv_glass", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putString("webdav_url", webDavUrl.trim())
+            .putString("webdav_user", webDavUser.trim())
+            .apply()
+    }
+
+    suspend fun webDavUpload() {
+        if (webDavBusy) return
+        webDavBusy = true
+        webDavError = null
+        webDavStatus = null
+        persistWebDavFields()
+        runCatching {
+            val payload = buildLanSyncPayload(state).toString()
+            val body = if (encryptPass.isNotBlank()) {
+                SyncCrypto.encrypt(payload, encryptPass)
+            } else {
+                payload
+            }
+            WebDavSync.upload(webDavUrl, webDavUser.trim(), webDavPass, body)
+        }.onSuccess {
+            webDavStatus = if (encryptPass.isNotBlank()) {
+                "已上传加密备份到 WebDAV"
+            } else {
+                "已上传备份到 WebDAV（未加密）"
+            }
+        }.onFailure { webDavError = it.message ?: "WebDAV 上传失败" }
+        webDavBusy = false
+    }
+
+    suspend fun webDavDownload() {
+        if (webDavBusy) return
+        webDavBusy = true
+        webDavError = null
+        webDavStatus = null
+        persistWebDavFields()
+        runCatching {
+            val raw = WebDavSync.download(webDavUrl, webDavUser.trim(), webDavPass)
+            val plain = if (SyncCrypto.isEncrypted(raw)) {
+                SyncCrypto.decrypt(raw, encryptPass)
+            } else {
+                raw
+            }
+            val data = parseLanSyncPayload(plain)
+            state.mergeImportedSync(
+                data.streamers, data.keywords,
+                data.specialKeys, data.remarks, data.blockedUsers,
+            )
+        }.onSuccess { (addedFollows, addedKeywords) ->
+            webDavStatus = "恢复成功：新增关注 $addedFollows，新增屏蔽词 $addedKeywords（重复的已跳过）"
+        }.onFailure { webDavError = it.message ?: "WebDAV 恢复失败" }
+        webDavBusy = false
+    }
+
+    /** 互推： push our data to a discovered peer that is sharing. */
+    suspend fun pushTo(peer: LanSyncPeer) {
+        if (importing) return
+        importing = true
+        importError = null
+        importStatus = null
+        runCatching {
+            pushLanSyncPayload(
+                peer.baseUrl,
+                peer.token ?: LAN_SYNC_DEFAULT_TOKEN,
+                buildLanSyncPayload(state),
+            )
+        }.onSuccess { (addedFollows, addedKeywords) ->
+            importStatus = "已推送到 ${peer.name}：对方新增关注 $addedFollows，新增屏蔽词 $addedKeywords"
+        }.onFailure {
+            importError = it.message ?: "推送失败，确认对方已开始共享且为新版"
+        }
+        importing = false
+    }
+
     suspend fun toggleShare(context: android.content.Context) {
         if (shareBusy) return
         shareBusy = true
         shareError = null
         if (shareInfo != null) {
+            LanSyncShareServer.onPush = null
             LanSyncShareServer.stop()
             shareInfo = null
         } else {
+            // While sharing we also accept pushes （互推）.
+            LanSyncShareServer.onPush = { data ->
+                state.mergeImportedSync(
+                    data.streamers, data.keywords,
+                    data.specialKeys, data.remarks, data.blockedUsers,
+                )
+            }
             runCatching { LanSyncShareServer.start(context, buildLanSyncPayload(state)) }
                 .onSuccess { shareInfo = it }
                 .onFailure { shareError = it.message ?: "开始共享失败" }
@@ -311,7 +413,7 @@ private fun MiuixLanSyncSheet(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow(
-                tabs = listOf("导出共享", "导入"),
+                tabs = listOf("导出共享", "导入", "WebDAV"),
                 selectedIndex = tab,
                 onSelect = {
                     if (it != tab) focusManager.clearFocus()
@@ -337,6 +439,11 @@ private fun MiuixLanSyncSheet(
                         MiuixSyncPane(visible = tab == 1) {
                             MiuixSyncImportBody(holder)
                         }
+                    } else {
+                        MiuixSyncPane(visible = false) { Box(Modifier.fillMaxWidth()) }
+                    }
+                    MiuixSyncPane(visible = tab == 2) {
+                        MiuixSyncWebDavBody(holder)
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -570,6 +677,11 @@ private fun MiuixSyncImportBody(holder: LanSyncHolder) {
                                 )
                             }
                             top.yukonga.miuix.kmp.basic.TextButton(
+                                text = "推送",
+                                onClick = { scope.launch { holder.pushTo(peer) } },
+                                enabled = !busy,
+                            )
+                            top.yukonga.miuix.kmp.basic.TextButton(
                                 text = "导入",
                                 onClick = {
                                     scope.launch {
@@ -651,7 +763,7 @@ private fun MaterialLanSyncSheet(state: AppState, onDismissRequest: () -> Unit) 
                 containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                 contentColor = MaterialTheme.colorScheme.onSurface,
             ) {
-                listOf("导出共享", "导入").forEachIndexed { index, label ->
+                listOf("导出共享", "导入", "WebDAV").forEachIndexed { index, label ->
                     Tab(
                         selected = tab == index,
                         onClick = {
@@ -680,6 +792,11 @@ private fun MaterialLanSyncSheet(state: AppState, onDismissRequest: () -> Unit) 
                         MaterialSyncPane(visible = tab == 1) {
                             MaterialSyncImportBody(holder)
                         }
+                    } else {
+                        MaterialSyncPane(visible = false) { Box(Modifier.fillMaxWidth()) }
+                    }
+                    MaterialSyncPane(visible = tab == 2) {
+                        MaterialSyncWebDavBody(holder)
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -897,6 +1014,10 @@ private fun MaterialSyncImportBody(holder: LanSyncHolder) {
                                 )
                             }
                             TextButton(
+                                onClick = { scope.launch { holder.pushTo(peer) } },
+                                enabled = !busy,
+                            ) { Text("推送") }
+                            TextButton(
                                 onClick = {
                                     scope.launch {
                                         holder.importFrom(
@@ -942,6 +1063,192 @@ private fun MaterialSyncImportBody(holder: LanSyncHolder) {
             ) {
                 Text(if (holder.importing) "导入中…" else "导入")
             }
+        }
+    }
+}
+
+// ---------------- WebDAV bodies ----------------
+
+@Composable
+private fun MiuixSyncWebDavBody(holder: LanSyncHolder) {
+    val scope = rememberCoroutineScope()
+    val urlField = remember { TextFieldState(holder.webDavUrl) }
+    val userField = remember { TextFieldState(holder.webDavUser) }
+    val passField = remember { TextFieldState("") }
+    val encryptField = remember { TextFieldState("") }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        top.yukonga.miuix.kmp.basic.Text(
+            "WebDAV 备份",
+            style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
+            maxLines = 1,
+        )
+        top.yukonga.miuix.kmp.basic.Text(
+            "把关注、特别关注、备注和屏蔽词备份到 WebDAV（坚果云/Nextcloud/NAS）。填加密密码则加密上传，恢复时填同一密码。",
+            style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+            color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary,
+        )
+        top.yukonga.miuix.kmp.glass.GlassTextField(
+            state = urlField,
+            label = "WebDAV 地址（目录或 .json 文件）",
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+        )
+        top.yukonga.miuix.kmp.glass.GlassTextField(
+            state = userField,
+            label = "账号",
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+        )
+        top.yukonga.miuix.kmp.glass.GlassTextField(
+            state = passField,
+            label = "WebDAV 密码 / 应用密码",
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+        )
+        top.yukonga.miuix.kmp.glass.GlassTextField(
+            state = encryptField,
+            label = "加密密码（可空，空为明文备份）",
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+            lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
+        )
+        val message = holder.webDavError ?: holder.webDavStatus
+        if (message != null) {
+            top.yukonga.miuix.kmp.basic.Text(
+                message,
+                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1,
+                color = if (holder.webDavError != null) {
+                    top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.error
+                } else {
+                    top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary
+                },
+                maxLines = 2,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            top.yukonga.miuix.kmp.basic.TextButton(
+                text = if (holder.webDavBusy) "处理中…" else "上传备份",
+                onClick = {
+                    holder.webDavUrl = urlField.text.toString()
+                    holder.webDavUser = userField.text.toString()
+                    holder.webDavPass = passField.text.toString()
+                    holder.encryptPass = encryptField.text.toString()
+                    scope.launch { holder.webDavUpload() }
+                },
+                enabled = !holder.webDavBusy && urlField.text.toString().isNotBlank(),
+                colors = top.yukonga.miuix.kmp.basic.ButtonDefaults.textButtonColorsPrimary(),
+            )
+            top.yukonga.miuix.kmp.basic.TextButton(
+                text = "下载恢复",
+                onClick = {
+                    holder.webDavUrl = urlField.text.toString()
+                    holder.webDavUser = userField.text.toString()
+                    holder.webDavPass = passField.text.toString()
+                    holder.encryptPass = encryptField.text.toString()
+                    scope.launch { holder.webDavDownload() }
+                },
+                enabled = !holder.webDavBusy && urlField.text.toString().isNotBlank(),
+            )
+        }
+    }
+}
+
+@Composable
+private fun MaterialSyncWebDavBody(holder: LanSyncHolder) {
+    val scope = rememberCoroutineScope()
+    var url by remember { mutableStateOf(holder.webDavUrl) }
+    var user by remember { mutableStateOf(holder.webDavUser) }
+    var pass by remember { mutableStateOf("") }
+    var encrypt by remember { mutableStateOf("") }
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            "WebDAV 备份",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+        )
+        Text(
+            "把关注、特别关注、备注和屏蔽词备份到 WebDAV（坚果云/Nextcloud/NAS）。填加密密码则加密上传，恢复时填同一密码。",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        OutlinedTextField(
+            value = url,
+            onValueChange = { url = it },
+            label = { Text("WebDAV 地址（目录或 .json 文件）") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        )
+        OutlinedTextField(
+            value = user,
+            onValueChange = { user = it },
+            label = { Text("账号") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        )
+        OutlinedTextField(
+            value = pass,
+            onValueChange = { pass = it },
+            label = { Text("WebDAV 密码 / 应用密码") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        )
+        OutlinedTextField(
+            value = encrypt,
+            onValueChange = { encrypt = it },
+            label = { Text("加密密码（可空，空为明文备份）") },
+            singleLine = true,
+            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+            modifier = Modifier.fillMaxWidth().height(56.dp),
+        )
+        val message = holder.webDavError ?: holder.webDavStatus
+        if (message != null) {
+            Text(
+                message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (holder.webDavError != null) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 2,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(48.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = {
+                    holder.webDavUrl = url
+                    holder.webDavUser = user
+                    holder.webDavPass = pass
+                    holder.encryptPass = encrypt
+                    scope.launch { holder.webDavUpload() }
+                },
+                enabled = !holder.webDavBusy && url.isNotBlank(),
+            ) { Text(if (holder.webDavBusy) "处理中…" else "上传备份") }
+            OutlinedButton(
+                onClick = {
+                    holder.webDavUrl = url
+                    holder.webDavUser = user
+                    holder.webDavPass = pass
+                    holder.encryptPass = encrypt
+                    scope.launch { holder.webDavDownload() }
+                },
+                enabled = !holder.webDavBusy && url.isNotBlank(),
+            ) { Text("下载恢复") }
         }
     }
 }

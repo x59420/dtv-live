@@ -587,6 +587,12 @@ private fun MaterialAppContent(state: AppState) {
                                     onDismissRequest = { state.showSyncSheet = false },
                                 )
                             }
+                            if (state.showCreditsSheet) {
+                                CreditsSheet(
+                                    state = state,
+                                    onDismissRequest = { state.showCreditsSheet = false },
+                                )
+                            }
                             if (state.showDouyuLoginSheet) {
                                 DouyuLoginSheet(
                                     state = state,
@@ -2331,6 +2337,14 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
                     )
                 },
                 { MaterialInfoRow(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 / 快手 接口") },
+                {
+                    MaterialInfoRow(
+                        title = "鸣谢",
+                        summary = "上游项目与所用开源库",
+                        trailing = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null) },
+                        onClick = { state.showCreditsSheet = true },
+                    )
+                },
                 { MaterialInfoRow(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示") },
             ))
         }
