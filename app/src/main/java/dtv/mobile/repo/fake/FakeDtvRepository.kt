@@ -153,6 +153,24 @@ class FakeDtvRepository : DtvRepository {
     return "https://example.invalid/bilibili/$roomId.m3u8"
   }
 
+  override suspend fun fetchKuaishouCategories(): List<dtv.mobile.repo.KuaishouCate1> {
+    return listOf(
+      dtv.mobile.repo.KuaishouCate1(
+        name = "推荐",
+        cate2List = listOf(dtv.mobile.repo.KuaishouCate2(id = "home", name = "热门直播")),
+      ),
+    )
+  }
+
+  override suspend fun fetchKuaishouLiveList(areaId: String, page: Int, pageSize: Int): PagedResult<Streamer> {
+    val start = page.coerceAtLeast(0) * pageSize
+    return PagedResult(items = fakeRooms(platform = Platform.Kuaishou, start = start, count = pageSize), total = null)
+  }
+
+  override suspend fun resolveKuaishouStreamUrl(roomId: String): String {
+    return "https://example.invalid/kuaishou/$roomId.flv"
+  }
+
   override suspend fun fetchPlaybackOptions(platform: Platform, roomId: String): PlaybackOptions {
     return PlaybackOptions(
       lines = listOf(

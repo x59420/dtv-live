@@ -39,3 +39,13 @@ data class DouyinCate2(
   val href: String? = null,
 )
 
+
+data class KuaishouCate1(
+  val name: String,
+  val cate2List: List<KuaishouCate2>,
+)
+
+data class KuaishouCate2(
+  val id: String,
+  val name: String,
+)

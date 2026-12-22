@@ -3,7 +3,7 @@ package com.dtvg.glass
 import androidx.compose.ui.graphics.Color
 
 enum class Platform(val title: String) {
-    DOUYU("斗鱼"), HUYA("虎牙"), DOUYIN("抖音"), BILIBILI("B站")
+    DOUYU("斗鱼"), HUYA("虎牙"), DOUYIN("抖音"), BILIBILI("B站"), KUAISHOU("快手")
 }
 
 data class Category(val name: String, val subs: List<String> = emptyList(), val id: String = name, val extra: String = "")
@@ -47,6 +47,11 @@ object DemoData {
             CategoryGroup("游戏", listOf(Category("英雄联盟"), Category("游戏"))),
             CategoryGroup("生活", listOf(Category("户外"), Category("美食"), Category("生活"))),
             CategoryGroup("音乐", listOf(Category("音乐"), Category("聊天")))
+        ),
+        Platform.KUAISHOU to listOf(
+            CategoryGroup("推荐", listOf(Category("热门直播", id = "home"))),
+            CategoryGroup("热门", listOf(Category("王者荣耀"), Category("和平精英"))),
+            CategoryGroup("娱乐", listOf(Category("才艺"), Category("音乐"), Category("颜值")))
         ),
         Platform.BILIBILI to listOf(
             CategoryGroup("网游", listOf(Category("英雄联盟"), Category("CS2"))),

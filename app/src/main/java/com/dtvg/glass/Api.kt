@@ -18,6 +18,7 @@ class PlatformApi(context: Context) {
         Platform.HUYA -> UpPlatform.Huya
         Platform.DOUYIN -> UpPlatform.Douyin
         Platform.BILIBILI -> UpPlatform.Bilibili
+        Platform.KUAISHOU -> UpPlatform.Kuaishou
     }
 
     suspend fun fetchCategoryGroups(p: Platform): List<CategoryGroup> = withContext(Dispatchers.IO) {
@@ -38,6 +39,9 @@ class PlatformApi(context: Context) {
             Platform.DOUYIN -> repo.fetchDouyinCategories().map { d ->
                 CategoryGroup(d.name, d.cate2List.map { c2 -> Category(c2.name, emptyList(), c2.partition, c2.partitionType) })
             }
+            Platform.KUAISHOU -> repo.fetchKuaishouCategories().map { k ->
+                CategoryGroup(k.name, k.cate2List.map { c2 -> Category(c2.name, emptyList(), c2.id) })
+            }
         }
     }
 
@@ -53,6 +57,7 @@ class PlatformApi(context: Context) {
             Platform.HUYA -> repo.fetchHuyaLiveList(cate.id, offset / limit, limit).items
             Platform.BILIBILI -> repo.fetchBilibiliLiveList(cate.extra.toIntOrNull() ?: 0, cate.id.toIntOrNull() ?: 0, offset / limit, limit).items
             Platform.DOUYIN -> repo.fetchDouyinPartitionLiveList(cate.id, cate.extra, offset, limit, "").items
+            Platform.KUAISHOU -> repo.fetchKuaishouLiveList(cate.id, offset / limit, limit).items
         }
         result.map { it.toUi() }
     }
@@ -67,8 +72,8 @@ class PlatformApi(context: Context) {
 
     suspend fun search(p: Platform?, keyword: String): List<Streamer> = withContext(Dispatchers.IO) {
         val platforms = if (p == null) Platform.entries else listOf(p)
-        // All-platform search used to wait for Douyu, then Huya, then
-        // Douyin, then Bilibili in series; the four are independent.
+        // All-platform search queries every platform in parallel;
+        // they are independent of each other.
         coroutineScope {
             platforms.map { pl ->
                 async {
@@ -143,6 +148,7 @@ class PlatformApi(context: Context) {
                 Platform.HUYA -> repo.resolveHuyaStreamUrl(roomId)
                 Platform.BILIBILI -> repo.resolveBilibiliStreamUrl(roomId)
                 Platform.DOUYIN -> repo.resolveDouyinStreamUrl(roomId)
+                Platform.KUAISHOU -> repo.resolveKuaishouStreamUrl(roomId)
             }
         }
     }
@@ -159,6 +165,7 @@ private fun UpStreamer.toUi(): Streamer = Streamer(
         UpPlatform.Huya -> Platform.HUYA
         UpPlatform.Douyin -> Platform.DOUYIN
         UpPlatform.Bilibili -> Platform.BILIBILI
+        UpPlatform.Kuaishou -> Platform.KUAISHOU
         UpPlatform.Custom -> Platform.DOUYU
     },
     roomId = roomId,

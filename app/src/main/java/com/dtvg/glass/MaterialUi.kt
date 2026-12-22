@@ -1282,7 +1282,7 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: T
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(horizontal = 16.dp)) {
                 Text("还没有关注的主播", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                Text("去斗鱼、虎牙、抖音或 B站逛逛，点 ♡ 关注喜欢的主播", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+                Text("去斗鱼、虎牙、抖音、B站或快手逛逛，点 ♡ 关注喜欢的主播", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
             }
         }
         return
@@ -1872,7 +1872,7 @@ fun MaterialSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior:
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("搜索主播或直播间", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface)
-                        Text("支持斗鱼、虎牙、抖音、B站", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("支持斗鱼、虎牙、抖音、B站、快手", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }

@@ -42,6 +42,7 @@ fun StreamPlayer(
         "bilibili" in u -> put("Referer", "https://live.bilibili.com/")
         "douyin" in u -> put("Referer", "https://live.douyin.com/")
         "douyu" in u -> put("Referer", "https://www.douyu.com/")
+        "yximgs" in u || "kuaishou" in u || "gifshow" in u -> put("Referer", "https://live.kuaishou.com/")
       }
     }
 

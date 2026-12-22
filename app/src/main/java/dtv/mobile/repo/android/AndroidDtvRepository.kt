@@ -26,6 +26,9 @@ import dtv.mobile.platform.huya.HuyaDanmakuClientAndroid
 import dtv.mobile.platform.huya.HuyaLiveListApiAndroid
 import dtv.mobile.platform.huya.HuyaSearchApiAndroid
 import dtv.mobile.platform.huya.HuyaStreamUrlResolverAndroid
+import dtv.mobile.platform.kuaishou.KuaishouApiAndroid
+import dtv.mobile.platform.kuaishou.KuaishouDanmakuClientAndroid
+import dtv.mobile.platform.kuaishou.KuaishouSessionAndroid
 import dtv.mobile.repo.BilibiliCate1
 import dtv.mobile.repo.BilibiliCate2
 import dtv.mobile.repo.BilibiliQrCode
@@ -44,6 +47,7 @@ import dtv.mobile.repo.DanmakuConnectionSupervisor
 import dtv.mobile.repo.DanmakuEvent
 import dtv.mobile.repo.HuyaCate1
 import dtv.mobile.repo.HuyaCate2
+import dtv.mobile.repo.KuaishouCate1
 import dtv.mobile.repo.PagedResult
 import dtv.mobile.repo.PlaybackLine
 import dtv.mobile.repo.PlaybackOptions
@@ -101,6 +105,10 @@ class AndroidDtvRepository(
     httpClient = client,
     cookieProvider = { bilibiliCookieStore.getCookie() },
   )
+  private val kuaishouSession = KuaishouSessionAndroid()
+  private val kuaishouApi = KuaishouApiAndroid(client, kuaishouSession)
+  private val kuaishouDanmakuClient = KuaishouDanmakuClientAndroid(kuaishouApi, kuaishouSession)
+
   private val danmakuSupervisor = DanmakuConnectionSupervisor()
 
   private val fallback = FakeDtvRepository()
@@ -122,6 +130,7 @@ class AndroidDtvRepository(
       Platform.Douyu -> runSuspendCatching { douyuSearchApi.searchAnchors(trimmed) }.getOrElse { emptyList() }
       Platform.Huya -> runSuspendCatching { huyaSearchApi.searchAnchors(trimmed) }.getOrElse { emptyList() }
       Platform.Bilibili -> runSuspendCatching { bilibiliSearchApi.searchRooms(trimmed) }.getOrElse { emptyList() }
+      Platform.Kuaishou -> runSuspendCatching { kuaishouApi.searchAuthors(trimmed) }.getOrElse { emptyList() }
       Platform.Douyin -> runSuspendCatching {
         val info = douyinWebApi.fetchRoomEnter(trimmed, retryWhenNoStream = false)
         val title = info.title?.trim().orEmpty().ifBlank { "直播中" }
@@ -153,6 +162,11 @@ class AndroidDtvRepository(
         info.hlsPullUrlMap.isNotEmpty() || info.flvPullUrlMap.isNotEmpty()
       }.getOrNull()
       Platform.Bilibili -> runSuspendCatching { fetchBilibiliLiveStatus(streamer.roomId) }.getOrNull()
+      Platform.Kuaishou -> runSuspendCatching {
+        val detail = kuaishouApi.fetchRoomDetail(streamer.roomId)
+        // Rate-limited room page with no cached broadcast: unknown, keep previous state.
+        if (!detail.hasAuthor && detail.representations.isEmpty()) null else detail.isLiving
+      }.getOrNull()
       else -> null
     }
   }
@@ -209,6 +223,22 @@ class AndroidDtvRepository(
           coverUrl = normalizeHttpUrl(info.coverUrl) ?: streamer.coverUrl,
           isLive = isLive,
         )
+      }.getOrNull()
+
+      Platform.Kuaishou -> runSuspendCatching {
+        val detail = kuaishouApi.fetchRoomDetail(roomId)
+        if (!detail.hasAuthor && detail.representations.isEmpty()) {
+          null
+        } else {
+          streamer.copy(
+            name = detail.name.ifBlank { streamer.name },
+            title = detail.title.ifBlank { streamer.title },
+            viewerText = detail.viewerText.ifBlank { streamer.viewerText },
+            avatarUrl = detail.avatarUrl ?: streamer.avatarUrl,
+            coverUrl = detail.coverUrl ?: streamer.coverUrl,
+            isLive = detail.isLiving,
+          )
+        }
       }.getOrNull()
 
       else -> null
@@ -633,6 +663,7 @@ class AndroidDtvRepository(
       Platform.Huya -> huyaDanmakuClient
       Platform.Douyin -> douyinDanmakuClient
       Platform.Bilibili -> bilibiliDanmakuClient
+      Platform.Kuaishou -> kuaishouDanmakuClient
       Platform.Custom -> return emptyFlow()
     }
     return danmakuSupervisor.observe(
@@ -727,6 +758,20 @@ class AndroidDtvRepository(
     return bilibiliStreamResolver.resolve(roomId = roomId, qn = qn)
   }
 
+  override suspend fun fetchKuaishouCategories(): List<KuaishouCate1> {
+    return runSuspendCatching { kuaishouApi.fetchCategories() }.getOrElse { emptyList() }
+  }
+
+  override suspend fun fetchKuaishouLiveList(areaId: String, page: Int, pageSize: Int): PagedResult<Streamer> {
+    return runSuspendCatching {
+      PagedResult(items = kuaishouApi.fetchLiveList(areaId, page, pageSize), total = null)
+    }.getOrElse { PagedResult(items = emptyList(), total = null) }
+  }
+
+  override suspend fun resolveKuaishouStreamUrl(roomId: String): String {
+    return kuaishouApi.fetchRepresentations(roomId).first().url
+  }
+
   override suspend fun fetchPlaybackOptions(platform: Platform, roomId: String): PlaybackOptions {
     return when (platform) {
       Platform.Douyu -> {
@@ -775,6 +820,20 @@ class AndroidDtvRepository(
         )
       }
       Platform.Bilibili -> bilibiliStreamResolver.fetchOptions(roomId)
+      Platform.Kuaishou -> {
+        val reps = kuaishouApi.fetchRepresentations(roomId)
+        PlaybackOptions(
+          lines = listOf(
+            PlaybackLine(
+              id = "flv",
+              label = "FLV",
+              qualities = reps.map { PlaybackQuality(id = it.level.toString(), label = it.name) },
+            ),
+          ),
+          defaultLineId = "flv",
+          defaultQualityId = reps.firstOrNull()?.level?.toString(),
+        )
+      }
       else -> PlaybackOptions()
     }
   }
@@ -853,6 +912,21 @@ class AndroidDtvRepository(
         qualityId = qualityId,
         lineId = lineId,
       )
+      Platform.Kuaishou -> {
+        if (lineId != null && !lineId.equals("flv", ignoreCase = true)) {
+          error("当前直播不提供所选线路")
+        }
+        val reps = kuaishouApi.fetchRepresentations(roomId)
+        val selected = if (qualityId == null) {
+          reps.first()
+        } else {
+          reps.firstOrNull {
+            it.level.toString().equals(qualityId, ignoreCase = true) ||
+              it.name.equals(qualityId, ignoreCase = true)
+          } ?: error("当前线路不提供所选画质")
+        }
+        ResolvedPlayback(url = selected.url, qualityId = selected.level.toString(), lineId = "flv")
+      }
       else -> error("暂不支持的平台：${platform.title}")
     }
   }

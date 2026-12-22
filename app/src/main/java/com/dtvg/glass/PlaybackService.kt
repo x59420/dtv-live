@@ -114,6 +114,7 @@ class PlaybackService : Service() {
                         "huya" in url -> "https://www.huya.com/"
                         "bilibili" in url -> "https://live.bilibili.com/"
                         "douyin" in url -> "https://live.douyin.com/"
+                        "yximgs" in url || "kuaishou" in url -> "https://live.kuaishou.com/"
                         else -> "https://www.douyu.com/"
                     })
                     instanceFollowRedirects = true

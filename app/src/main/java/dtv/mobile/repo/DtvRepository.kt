@@ -156,6 +156,13 @@ interface DtvRepository {
 
   suspend fun resolveBilibiliStreamUrl(roomId: String, qn: Int? = null): String
 
+  suspend fun fetchKuaishouCategories(): List<KuaishouCate1>
+
+  /** [areaId] is a Kuaishou category id, or "home" for the home feed. [page] is 0-based. */
+  suspend fun fetchKuaishouLiveList(areaId: String, page: Int, pageSize: Int): PagedResult<Streamer>
+
+  suspend fun resolveKuaishouStreamUrl(roomId: String): String
+
   suspend fun fetchPlaybackOptions(platform: Platform, roomId: String): PlaybackOptions
 
   suspend fun resolvePlayback(

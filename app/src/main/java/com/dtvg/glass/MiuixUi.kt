@@ -2285,7 +2285,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(24.dp)) {
                 Text("还没有关注的主播", style = MiuixTheme.textStyles.headline1, color = miuixColors().onBackground)
-                Text("去斗鱼、虎牙、抖音或 B站逛逛，点 ♡ 关注喜欢的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text("去斗鱼、虎牙、抖音、B站或快手逛逛，点 ♡ 关注喜欢的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
         return
@@ -2966,7 +2966,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("搜索主播或直播间", style = MiuixTheme.textStyles.headline1)
-                        Text("支持斗鱼、虎牙、抖音、B站", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
+                        Text("支持斗鱼、虎牙、抖音、B站、快手", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
                     }
                 }
             }
