@@ -360,23 +360,23 @@ final class LanSyncShareServer {
 
     private func handle(_ connection: NWConnection) {
         connection.start(queue: .main)
-        var buffer = Data()
-        var receiveNext: (() -> Void)!
-        receiveNext = { [weak self] in
-            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, _ in
-                MainActor.assumeIsolated {
+        receive(on: connection, buffer: Data())
+    }
+
+    private func receive(on connection: NWConnection, buffer: Data) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, _ in
+            MainActor.assumeIsolated {
                 guard let self else { connection.cancel(); return }
+                var buffer = buffer
                 if let data { buffer.append(data) }
                 let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8))
                 if headerEnd == nil && !isComplete && buffer.count < 65536 {
-                    receiveNext()
+                    self.receive(on: connection, buffer: buffer)
                     return
                 }
                 self.respond(connection, request: String(decoding: buffer, as: UTF8.self))
-                }
             }
         }
-        receiveNext()
     }
 
     private func respond(_ connection: NWConnection, request: String) {
