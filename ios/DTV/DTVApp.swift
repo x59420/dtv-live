@@ -4,6 +4,11 @@ import UIKit
 final class AppDelegate: NSObject, UIApplicationDelegate {
     static var orientationMask: UIInterfaceOrientationMask = .portrait
     func application(_ application: UIApplication,
+                     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        LiveNotifier.registerBackgroundRefresh()
+        return true
+    }
+    func application(_ application: UIApplication,
                      supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
         Self.orientationMask
     }
@@ -22,6 +27,7 @@ struct DTVApp: App {
 
 struct RootView: View {
     @State private var selection = 0
+    @State private var deepLinkStreamer: Streamer?
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         TabView(selection: $selection) {
@@ -36,6 +42,16 @@ struct RootView: View {
         .onAppear { applyPendingTab() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { applyPendingTab() }
+            if phase == .background { LiveNotifier.scheduleBackgroundRefresh() }
+        }
+        .onOpenURL { url in
+            // dtv://player?platform=KUAISHOU&room=123 深链直达播放页。
+            if let streamer = LinkParser.parse(url: url) {
+                deepLinkStreamer = streamer
+            }
+        }
+        .sheet(item: $deepLinkStreamer) { streamer in
+            NavigationStack { PlayerView(streamer: streamer) }
         }
     }
 

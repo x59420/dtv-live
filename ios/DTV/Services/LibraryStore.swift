@@ -6,6 +6,10 @@ final class LibraryStore {
     var recent: [Streamer] = []
     var follows: [Streamer] = []
     var pinned: [Streamer] = []
+    /// 特别关注（关注三态的第三态）：开播提醒可只提醒这些人。
+    var specialFollows: Set<String> = []
+    /// 主播备注（streamer.id -> 备注名），列表/卡片优先显示。
+    var notes: [String: String] = [:]
     /// 弹幕屏蔽词，与设置页/播放页共用 UserDefaults 的 "blockWords"（逗号分隔）。
     var blockKeywords: [String] = []
     private(set) var refreshingFollows = false
@@ -17,6 +21,8 @@ final class LibraryStore {
         recent = load("recent")
         follows = load("follows")
         pinned = load("pinned")
+        specialFollows = Set(defaults.stringArray(forKey: "specialFollows") ?? [])
+        notes = defaults.dictionary(forKey: "streamerNotes") as? [String: String] ?? [:]
         blockKeywords = Self.parseBlockWords(defaults.string(forKey: "blockWords") ?? "")
     }
 
@@ -30,10 +36,44 @@ final class LibraryStore {
     func toggleFollow(_ streamer: Streamer) {
         if follows.contains(where: { $0.id == streamer.id }) {
             follows.removeAll { $0.id == streamer.id }
+            specialFollows.remove(streamer.id)
+            saveSpecial()
         } else {
             follows.insert(streamer, at: 0)
         }
         save(follows, "follows")
+    }
+
+    /// 关注三态：未关注 -> 关注 -> 特别关注 -> 未关注，点按循环。
+    enum FollowState { case none, following, special }
+    func followState(_ streamer: Streamer) -> FollowState {
+        if specialFollows.contains(streamer.id) { return .special }
+        return isFollowing(streamer) ? .following : .none
+    }
+    func cycleFollowState(_ streamer: Streamer) {
+        switch followState(streamer) {
+        case .none:
+            if !isFollowing(streamer) { follows.insert(streamer, at: 0) }
+        case .following:
+            specialFollows.insert(streamer.id)
+        case .special:
+            specialFollows.remove(streamer.id)
+            follows.removeAll { $0.id == streamer.id }
+        }
+        save(follows, "follows")
+        saveSpecial()
+    }
+    func isSpecial(_ streamer: Streamer) -> Bool { specialFollows.contains(streamer.id) }
+    private func saveSpecial() {
+        defaults.set(Array(specialFollows), forKey: "specialFollows")
+    }
+
+    func note(for streamer: Streamer) -> String { notes[streamer.id] ?? "" }
+    func setNote(_ note: String, for streamer: Streamer) {
+        let trimmed = note.trimmingCharacters(in: .whitespaces)
+        if trimmed.isEmpty { notes.removeValue(forKey: streamer.id) }
+        else { notes[streamer.id] = trimmed }
+        defaults.set(notes, forKey: "streamerNotes")
     }
 
     func togglePin(_ streamer: Streamer) {
@@ -52,6 +92,8 @@ final class LibraryStore {
         let ids = Set(offsets.map { ordered[$0].id })
         follows.removeAll { ids.contains($0.id) }
         pinned.removeAll { ids.contains($0.id) }
+        specialFollows.subtract(ids)
+        saveSpecial()
         save(follows, "follows"); save(pinned, "pinned")
     }
     func restoreRecent(_ items: [Streamer]) { recent = items; save(recent, "recent") }
@@ -140,6 +182,7 @@ final class LibraryStore {
             return followedIds.contains($0.id) && !followedIds.contains($1.id)
         }
 
+        let liveBefore = Dictionary(uniqueKeysWithValues: follows.map { ($0.id, $0.isLive) })
         refreshingFollows = true
         defer {
             refreshingFollows = false
@@ -167,6 +210,11 @@ final class LibraryStore {
             save(follows, "follows")
             save(pinned, "pinned")
             save(recent, "recent")
+            // 开播提醒：关注的人由未开播变开播时发本地通知（设置可关/只提醒特别关注）。
+            for streamer in follows where streamer.isLive && liveBefore[streamer.id] == false {
+                LiveNotifier.notifyLive(streamer, special: isSpecial(streamer),
+                                        note: note(for: streamer))
+            }
         }
     }
 

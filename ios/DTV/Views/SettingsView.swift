@@ -99,6 +99,8 @@ struct SettingsView: View {
     @AppStorage("danmakuColor") private var danmakuColor = "white"
     @AppStorage("danmakuMerge") private var danmakuMerge = true
     @AppStorage("danmakuPowerSave") private var danmakuPowerSave = false
+    @AppStorage("liveNotify") private var liveNotify = false
+    @AppStorage("liveNotifySpecialOnly") private var liveNotifySpecialOnly = false
     @State private var loginPlatform: Platform?
     @State private var loginStateVersion = 0
     @State private var showSync = false
@@ -184,6 +186,27 @@ struct SettingsView: View {
                     Text("弹幕样式")
                 } footer: {
                     Text("省电时飘屏限条并降帧，系统低电量模式也会自动省电。发弹幕目前只有哔哩哔哩登录后可用，其余平台需各自登录签名、未接。")
+                }
+                Section {
+                    Toggle(isOn: $liveNotify) {
+                        Label("开播提醒", systemImage: "bell")
+                    }
+                    .onChange(of: liveNotify) { _, enabled in
+                        if enabled {
+                            Task {
+                                _ = await LiveNotifier.requestAuthorization()
+                                LiveNotifier.scheduleBackgroundRefresh()
+                            }
+                        }
+                    }
+                    Toggle(isOn: $liveNotifySpecialOnly) {
+                        Label("只提醒特别关注", systemImage: "star")
+                    }
+                    .disabled(!liveNotify)
+                } header: {
+                    Text("提醒")
+                } footer: {
+                    Text("关注的人开播时发本地通知。后台靠系统周期刷新，调度不保证准时；打开应用或下拉刷新时发现开播会立即提醒。")
                 }
                 BlockWordsEditor()
                 BlockUsersEditor()

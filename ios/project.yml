@@ -25,6 +25,13 @@ targets:
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: true
+        NSLocalNetworkUsageDescription: 用于局域网导入共享关注数据
+        NSBonjourServices: [_dtv-lan-sync._tcp]
+        UIBackgroundModes: [audio, fetch]
+        BGTaskSchedulerPermittedIdentifiers: [com.dtvg.dtv.refresh]
+        CFBundleURLTypes:
+          - CFBundleURLName: com.dtvg.dtv
+            CFBundleURLSchemes: [dtv]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dtvg.dtv

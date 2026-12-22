@@ -2,6 +2,7 @@ import SwiftUI
 
 struct StreamerRow: View {
     let streamer: Streamer
+    @Environment(LibraryStore.self) private var library
     @ScaledMetric(relativeTo: .body) private var coverWidth: CGFloat = 112
     var body: some View {
         HStack(spacing: 12) {
@@ -11,7 +12,17 @@ struct StreamerRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(streamer.title.isEmpty ? streamer.name : streamer.title)
                     .font(.body.weight(.semibold)).lineLimit(2)
-                Text(streamer.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    if library.isSpecial(streamer) {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow)
+                            .font(.caption2).accessibilityLabel("特别关注")
+                    }
+                    Text(library.note(for: streamer).isEmpty
+                         ? streamer.name
+                         : "\(library.note(for: streamer))（\(streamer.name)）")
+                        .lineLimit(1)
+                }
+                .font(.subheadline).foregroundStyle(.secondary)
                 HStack(spacing: 5) {
                     Circle().fill(streamer.isLive ? .red : .gray).frame(width: 7, height: 7)
                     Text("\(streamer.platform.rawValue) · \(streamer.isLive ? "直播中 · \(streamer.viewerText) 人气" : "未开播")")
@@ -39,6 +50,7 @@ struct CoverImage: View {
 
 struct StreamerCard: View {
     let streamer: Streamer
+    @Environment(LibraryStore.self) private var library
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             CoverImage(streamer: streamer)
@@ -61,7 +73,12 @@ struct StreamerCard: View {
                 .lineLimit(2, reservesSpace: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
-                Text(streamer.name).lineLimit(1).layoutPriority(1)
+                if library.isSpecial(streamer) {
+                    Image(systemName: "star.fill").foregroundStyle(.yellow)
+                        .accessibilityLabel("特别关注")
+                }
+                Text(library.note(for: streamer).isEmpty ? streamer.name : library.note(for: streamer))
+                    .lineLimit(1).layoutPriority(1)
                 Spacer(minLength: 4)
                 Text(streamer.platform.rawValue).lineLimit(1).fixedSize()
             }
@@ -76,11 +93,17 @@ struct StreamerCard: View {
 struct StreamerContextMenu: ViewModifier {
     let streamer: Streamer
     @Environment(LibraryStore.self) private var library
+    @State private var showNoteEditor = false
+    @State private var noteDraft = ""
     func body(content: Content) -> some View {
         content.contextMenu {
-            Button(library.isFollowing(streamer) ? "取消关注" : "关注",
-                   systemImage: library.isFollowing(streamer) ? "heart.slash" : "heart") {
-                library.toggleFollow(streamer)
+            // 关注三态循环：未关注 -> 关注 -> 特别关注 -> 未关注。
+            Button(followLabel, systemImage: followIcon) {
+                library.cycleFollowState(streamer)
+            }
+            Button("编辑备注", systemImage: "pencil") {
+                noteDraft = library.note(for: streamer)
+                showNoteEditor = true
             }
             Button(library.isPinned(streamer) ? "取消置顶" : "置顶",
                    systemImage: library.isPinned(streamer) ? "pin.slash" : "pin") {
@@ -89,6 +112,41 @@ struct StreamerContextMenu: ViewModifier {
             ShareLink(item: "\(streamer.platform.rawValue) · \(streamer.name) · \(streamer.title)") {
                 Label("分享", systemImage: "square.and.arrow.up")
             }
+        }
+        .sheet(isPresented: $showNoteEditor) {
+            NavigationStack {
+                Form {
+                    TextField("备注名（留空清除）", text: $noteDraft)
+                }
+                .navigationTitle("编辑备注")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("取消") { showNoteEditor = false }
+                    }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("保存") {
+                            library.setNote(noteDraft, for: streamer)
+                            showNoteEditor = false
+                        }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
+    }
+    private var followLabel: String {
+        switch library.followState(streamer) {
+        case .none: "关注"
+        case .following: "特别关注"
+        case .special: "取消关注"
+        }
+    }
+    private var followIcon: String {
+        switch library.followState(streamer) {
+        case .none: "heart"
+        case .following: "star"
+        case .special: "heart.slash"
         }
     }
 }
@@ -121,6 +179,10 @@ struct HomeView: View {
     @State private var hasMore = true
     @State private var generation = 0
     @State private var showCategories = false
+    @State private var showLinkOpen = false
+    @State private var linkText = ""
+    @State private var linkError: String?
+    @State private var openedStreamer: Streamer?
     @State private var selectedCategory: CategorySelection?
 
     var body: some View {
@@ -158,10 +220,48 @@ struct HomeView: View {
                     }
                     .accessibilityLabel("切换平台，当前\(platform.rawValue)")
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Button("打开链接", systemImage: "link") { showLinkOpen = true }
+                        .labelStyle(.iconOnly)
                     Button("分类", systemImage: "square.grid.2x2") { showCategories = true }
                         .labelStyle(.iconOnly)
                 }
+            }
+            .sheet(isPresented: $showLinkOpen) {
+                NavigationStack {
+                    Form {
+                        Section {
+                            TextField("粘贴直播间链接", text: $linkText, axis: .vertical)
+                                .lineLimit(1...3)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                            Button("打开") {
+                                Task {
+                                    if let streamer = await LinkParser.resolve(linkText) {
+                                        showLinkOpen = false
+                                        openedStreamer = streamer
+                                    } else {
+                                        linkError = "这个链接看不懂，支持哔哩哔哩/斗鱼/虎牙/抖音/快手直播间链接"
+                                    }
+                                }
+                            }
+                            .disabled(linkText.trimmingCharacters(in: .whitespaces).isEmpty)
+                        } footer: {
+                            Text(linkError ?? "支持各平台直播间链接与短链，解析后直接进播放页。")
+                        }
+                    }
+                    .navigationTitle("打开链接")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("取消") { showLinkOpen = false }
+                        }
+                    }
+                }
+                .presentationDetents([.medium])
+            }
+            .sheet(item: $openedStreamer) { streamer in
+                NavigationStack { PlayerView(streamer: streamer) }
             }
             .sheet(isPresented: $showCategories) {
                 CategorySheet(platform: platform, current: selectedCategory) { selection in

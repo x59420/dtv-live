@@ -471,12 +471,17 @@ struct PlayerView: View {
                 .font(.caption).foregroundStyle(.secondary)
             }
             Spacer()
-            if library.isFollowing(current) {
-                Button("已关注") { library.toggleFollow(current) }
-                    .buttonStyle(.bordered).controlSize(.small)
-            } else {
-                Button("关注") { library.toggleFollow(current) }
+            // 关注三态循环：关注 -> 已关注（点变特别关注）-> 特别关注（点取消）。
+            switch library.followState(current) {
+            case .none:
+                Button("关注") { library.cycleFollowState(current) }
                     .buttonStyle(.borderedProminent).controlSize(.small)
+            case .following:
+                Button("已关注", systemImage: "heart.fill") { library.cycleFollowState(current) }
+                    .buttonStyle(.bordered).controlSize(.small)
+            case .special:
+                Button("特别关注", systemImage: "star.fill") { library.cycleFollowState(current) }
+                    .buttonStyle(.bordered).controlSize(.small)
             }
         }
         .padding(.horizontal).padding(.top, 12)

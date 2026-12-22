@@ -148,6 +148,10 @@ struct LibraryView: View {
     let kind: Kind
     @Environment(LibraryStore.self) private var library
     @State private var confirmClearRecent = false
+    @State private var filterText = ""
+    @State private var filterPlatform: Platform?
+    @State private var liveOnly = false
+    @State private var specialOnly = false
     @State private var clearedRecent: [Streamer] = []
     @State private var showUndo = false
 
@@ -157,14 +161,32 @@ struct LibraryView: View {
         let rest = library.follows.filter { !pinnedIds.contains($0.id) }
         return rest.filter(\.isLive) + rest.filter { !$0.isLive }
     }
-    private var visibleItems: [Streamer] { kind == .recent ? library.recent : sortedFollows }
+    private var visibleItems: [Streamer] {
+        applyFilter(kind == .recent ? library.recent : sortedFollows)
+    }
+    private var visiblePinned: [Streamer] { applyFilter(library.pinned) }
+    private func applyFilter(_ items: [Streamer]) -> [Streamer] {
+        items.filter { streamer in
+            if let filterPlatform, streamer.platform != filterPlatform { return false }
+            if liveOnly, !streamer.isLive { return false }
+            if specialOnly, kind == .follows, !library.isSpecial(streamer) { return false }
+            if !filterText.isEmpty {
+                let haystack = "\(streamer.name) \(streamer.title) \(library.note(for: streamer))"
+                if !haystack.localizedStandardContains(filterText) { return false }
+            }
+            return true
+        }
+    }
+    private var filtering: Bool {
+        !filterText.isEmpty || filterPlatform != nil || liveOnly || specialOnly
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                if kind == .follows && !library.pinned.isEmpty {
+                if kind == .follows && !visiblePinned.isEmpty {
                     Section("置顶") {
-                        ForEach(library.pinned) { streamer in
+                        ForEach(visiblePinned) { streamer in
                             NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
                                 .streamerContextMenu(streamer)
                                 .swipeActions {
@@ -203,10 +225,34 @@ struct LibraryView: View {
                     }
                 }
             }
+            .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
             .navigationTitle(kind == .recent ? "最近" : "关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("平台", selection: $filterPlatform) {
+                            Text("全部平台").tag(Platform?.none)
+                            ForEach(Platform.allCases) { platform in
+                                Text(platform.rawValue).tag(Platform?.some(platform))
+                            }
+                        }
+                        Toggle("只看直播中", isOn: $liveOnly)
+                        if kind == .follows {
+                            Toggle("只看特别关注", isOn: $specialOnly)
+                        }
+                        if filtering {
+                            Button("清除过滤", role: .destructive) {
+                                filterText = ""; filterPlatform = nil
+                                liveOnly = false; specialOnly = false
+                            }
+                        }
+                    } label: {
+                        Label("过滤", systemImage: filtering
+                              ? "line.3.horizontal.decrease.circle.fill"
+                              : "line.3.horizontal.decrease.circle")
+                    }
+                    .labelStyle(.iconOnly)
                     if kind == .recent && !library.recent.isEmpty {
                         Button("清空", systemImage: "trash") { confirmClearRecent = true }
                             .labelStyle(.iconOnly)
@@ -221,6 +267,8 @@ struct LibraryView: View {
                 if isEmpty {
                     ContentUnavailableView(kind == .recent ? "暂无最近观看" : "暂无关注",
                                            systemImage: kind == .recent ? "clock" : "heart")
+                } else if filtering, visibleItems.isEmpty, visiblePinned.isEmpty {
+                    ContentUnavailableView.search(text: filterText)
                 }
             }
             .confirmationDialog("清空最近观看？", isPresented: $confirmClearRecent, titleVisibility: .visible) {
