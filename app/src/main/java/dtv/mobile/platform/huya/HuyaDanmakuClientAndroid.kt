@@ -95,13 +95,13 @@ class HuyaDanmakuClientAndroid(
         ) {
           sink.onAuthenticating()
           send(Frame.Binary(fin = true, data = wsInfo.registerPayload))
-          sink.onInbound()
 
           heartbeatJob = launch {
             while (isActive) {
               delay(20_000L)
               send(Frame.Binary(fin = true, data = HEARTBEAT))
-              sink.onInbound()
+              // Outbound heartbeat is not inbound traffic: only server
+              // frames may reset the watchdog.
             }
           }
 

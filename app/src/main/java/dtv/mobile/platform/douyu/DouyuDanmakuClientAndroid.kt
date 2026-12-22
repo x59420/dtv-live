@@ -64,12 +64,12 @@ class DouyuDanmakuClientAndroid(
         sink.onAuthenticating()
         webSocket.send(DouyuDanmakuCodecAndroid.encodeClientMessage("type@=loginreq/roomid@=$roomId/").toByteString())
         webSocket.send(DouyuDanmakuCodecAndroid.encodeClientMessage("type@=joingroup/rid@=$roomId/gid@=1/").toByteString())
-        sink.onInbound()
         heartbeatJob = scope.launch {
           while (isActive) {
             delay(45_000L)
             if (!webSocket.send(DouyuDanmakuCodecAndroid.encodeClientMessage("type@=mrkl/").toByteString())) break
-            sink.onInbound()
+            // Outbound heartbeat is not inbound traffic: only the
+            // server's mrkl reply (onMessage) may reset the watchdog.
           }
         }
         ready.complete(

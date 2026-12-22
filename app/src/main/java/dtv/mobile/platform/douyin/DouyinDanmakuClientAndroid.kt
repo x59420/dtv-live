@@ -28,6 +28,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -195,11 +197,11 @@ class DouyinDanmakuClientAndroid(
     val listener = object : WebSocketListener() {
       override fun onOpen(webSocket: WebSocket, response: Response) {
         sink.onAuthenticating()
-        sink.onInbound()
         heartbeatJob = scope.launch {
           while (isActive) {
             if (!webSocket.send(heartbeat.toByteString())) break
-            sink.onInbound()
+            // Outbound heartbeat is not inbound traffic: only server
+            // frames (onMessage) may reset the watchdog.
             delay(HEARTBEAT_MS)
           }
         }
@@ -279,7 +281,14 @@ class DouyinDanmakuClientAndroid(
     try {
       val socket = wsClient.newWebSocket(request, listener)
       try {
-        ready.await()
+        // Per-endpoint cap: one hung endpoint must not eat the whole
+        // supervisor startup budget; fail over to the next endpoint.
+        withTimeout(8_000L) { ready.await() }
+      } catch (t: TimeoutCancellationException) {
+        heartbeatJob?.cancel()
+        socket.cancel()
+        scope.cancel()
+        throw DanmakuConnectionException(DanmakuFailure.Network, "抖音弹幕端点连接超时", t)
       } catch (t: Throwable) {
         heartbeatJob?.cancel()
         socket.cancel()

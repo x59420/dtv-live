@@ -108,6 +108,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.runtime.key
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -182,7 +184,12 @@ private class PlayerLogic(
     // the picture toggles them at once.
     var controlsVisible by mutableStateOf(true)
     var controlsTick by androidx.compose.runtime.mutableIntStateOf(0)
-    val liveDanmaku = androidx.compose.runtime.mutableStateListOf<String>()
+    // (sequence, content): the sequence is the overlay item's stable
+    // identity, so a new message never re-lanes/re-phases the ones
+    // already flowing (index-based identity made every arrival
+    // teleport all visible danmaku).
+    val liveDanmaku = androidx.compose.runtime.mutableStateListOf<Pair<Long, String>>()
+    var nextDanmakuSeq = 0L
     // (user, content) pairs for the list under a landscape stream, like the upstream overlay
     val liveDanmakuList = androidx.compose.runtime.mutableStateListOf<Pair<String, String>>()
     var danmakuError by mutableStateOf<String?>(null)
@@ -317,7 +324,7 @@ private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
                         DebugLog.append(ctx, "danmaku connected ${s.key}")
                     }
                     if (!state.isBlockedDanmaku(line)) {
-                        logic.liveDanmaku.add(line)
+                        logic.liveDanmaku.add(logic.nextDanmakuSeq++ to line)
                         while (logic.liveDanmaku.size > 60) logic.liveDanmaku.removeAt(0)
                         val user = ev.message?.user?.trim().orEmpty()
                         logic.liveDanmakuList.add(user to line)
@@ -376,6 +383,46 @@ private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
 @Composable
 private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, onExit: () -> Unit) {
     val landscapeVideo = (logic.videoAspect ?: (16f / 9f)) >= 1f
+    // Glass control buttons follow the picture, not the app theme: bright
+    // picture -> dark glass + dark icon, dark picture -> light glass + white
+    // icon. Neither miuix-glass nor the Kyant backdrop exposes a luminance
+    // sampling API, so sample a tiny TextureView bitmap at low frequency.
+    // Hysteresis (enter bright > 0.55, leave < 0.42) stops flicker when the
+    // picture hovers mid-grey.
+    var brightPicture by androidx.compose.runtime.remember(s.key) {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val hostView = androidx.compose.ui.platform.LocalView.current
+    LaunchedEffect(s.key, logic.inPip) {
+        if (logic.inPip) return@LaunchedEffect
+        while (true) {
+            val lum = runCatching {
+                var best: android.view.TextureView? = null
+                fun walk(v: android.view.View) {
+                    if (v is android.view.TextureView && v.isShown &&
+                        (best == null || v.width * v.height > best!!.width * best!!.height)
+                    ) best = v
+                    if (v is android.view.ViewGroup) for (i in 0 until v.childCount) walk(v.getChildAt(i))
+                }
+                walk(hostView.rootView)
+                val bmp = best?.getBitmap(32, 18) ?: return@runCatching null
+                var sum = 0.0; var n = 0
+                for (y in 0 until bmp.height step 3) for (x in 0 until bmp.width step 3) {
+                    val c = bmp.getPixel(x, y)
+                    sum += (0.2126 * android.graphics.Color.red(c) +
+                        0.7152 * android.graphics.Color.green(c) +
+                        0.0722 * android.graphics.Color.blue(c)) / 255.0
+                    n++
+                }
+                bmp.recycle()
+                if (n == 0) null else (sum / n).toFloat()
+            }.getOrNull()
+            if (lum != null) {
+                brightPicture = if (brightPicture) lum > 0.42f else lum > 0.55f
+            }
+            kotlinx.coroutines.delay(1200)
+        }
+    }
     // Brightness (left) / volume (right) drags live on the video surface only, so scrolling
     // the danmaku list below a landscape stream never triggers them (split layout).
     val videoGestures: Modifier = if (logic.inPip) Modifier else Modifier.pointerInput(s.key) {
@@ -407,7 +454,13 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
     // (lower half black).
     val playerBackdrop = androidx.compose.runtime.key(state.playerFullscreen) {
         top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
-            backgroundColor = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+            // Fullscreen is always pure black, light or dark: the recorded
+            // layer paints this colour under the content, so the theme
+            // surface here turned the pillarbox sides near-white in light
+            // mode (dark surface is already black). Split layout keeps the
+            // page surface behind the danmaku list.
+            backgroundColor = if (state.playerFullscreen) Color.Black
+                else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
         )
     }
     // video-only recording for the glass control buttons: excludes the buttons
@@ -430,7 +483,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             MiuixPlayerFab(
                 miuixSym(if (logic.muted) "volume_off" else "volume_up"),
                 if (logic.muted) "取消静音" else "静音",
-                tint = if (logic.muted) Color(0xFFFF2D55) else Color.White, backdrop = videoBackdrop,
+                tint = if (logic.muted) Color(0xFFFF2D55) else Color.Unspecified, backdrop = videoBackdrop, brightPicture = brightPicture,
             ) {
                 logic.pokeControls()
                 logic.muted = !logic.muted
@@ -440,7 +493,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             MiuixPlayerFab(
                 miuixSym(if (logic.paused) "play" else "pause"),
                 if (logic.paused) "播放" else "暂停",
-                tint = Color.Unspecified, backdrop = videoBackdrop,
+                tint = Color.Unspecified, backdrop = videoBackdrop, brightPicture = brightPicture,
             ) {
                 logic.pokeControls()
                 logic.paused = !logic.paused
@@ -452,10 +505,10 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
     @Composable
     fun MiuixRightControls() {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            MiuixPlayerFab(miuixSym("settings"), "设置", tint = Color.Unspecified, backdrop = videoBackdrop) { logic.pokeControls(); logic.showSheet = true }
-            MiuixPlayerFab(miuixSym("refresh"), "刷新", tint = Color.Unspecified, backdrop = videoBackdrop) { logic.pokeControls(); logic.refreshStream() }
+            MiuixPlayerFab(miuixSym("settings"), "设置", tint = Color.Unspecified, backdrop = videoBackdrop, brightPicture = brightPicture) { logic.pokeControls(); logic.showSheet = true }
+            MiuixPlayerFab(miuixSym("refresh"), "刷新", tint = Color.Unspecified, backdrop = videoBackdrop, brightPicture = brightPicture) { logic.pokeControls(); logic.refreshStream() }
             if (logic.videoAspect != null && logic.videoAspect!! >= 1f) {
-                MiuixPlayerFab(miuixSym("fullscreen"), "全屏", tint = Color.Unspecified, backdrop = videoBackdrop) {
+                MiuixPlayerFab(miuixSym("fullscreen"), "全屏", tint = Color.Unspecified, backdrop = videoBackdrop, brightPicture = brightPicture) {
                     logic.pokeControls()
                     state.playerFullscreen = !state.playerFullscreen
                 }
@@ -559,32 +612,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                 }
             }
             }
-            if (!logic.inPip && s.isLive && logic.showDanmaku && !splitLayout) {
-                if (!state.useRealStream) {
-                    // explicit demo mode: simulated danmaku
-                    SimulatedDanmaku(state, s, Modifier.fillMaxSize())
-                } else if (logic.liveDanmaku.isNotEmpty()) {
-                    LiveDanmakuOverlay(logic.liveDanmaku, state, Modifier.fillMaxSize())
-                } else {
-                    val phase = logic.danmakuPhase
-                    val msg = when {
-                        logic.danmakuError != null -> logic.danmakuError!!
-                        phase == "Reconnecting" -> "弹幕重连中…"
-                        phase == "Degraded" -> "弹幕已降级，可能收不到消息"
-                        else -> "弹幕连接中…"
-                    }
-                    Row(
-                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        top.yukonga.miuix.kmp.basic.Text(msg, color = Color.White.copy(alpha = 0.7f), style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2)
-                        if (logic.danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
-                            top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { logic.danmakuRetry += 1 })
-                        }
-                    }
-                }
-            }
+            MiuixDanmakuGate(state, s, logic, splitLayout)
         }
         }
         if (splitLayout) {
@@ -613,21 +641,17 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                 )
             }
         }
-        // Top chrome (back / name / heart, title pill): landscape fullscreen
-        // syncs with the tap/countdown controlsVisible, portrait always shows it.
+        // Outer gate for the side/bottom controls and gesture HUD:
+        // landscape fullscreen syncs with tap/countdown controlsVisible,
+        // portrait always shows them. Top-left chrome is excluded from
+        // landscape fullscreen separately below.
         val topChromeVisible = !state.playerFullscreen || !landscapeVideo || logic.controlsVisible
-        if (state.playerFullscreen && !logic.inPip && topChromeVisible) {
-            top.yukonga.miuix.kmp.glass.GlassCard(
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
-                cornerRadius = 999.dp, // pill
-                insideMargin = androidx.compose.foundation.layout.PaddingValues(0.dp),
-                colors = top.yukonga.miuix.kmp.glass.GlassCardDefaults.colors(
-                    color = Color.Black.copy(alpha = 0.55f),
-                    contentColor = Color.White,
-                ),
-            ) { top.yukonga.miuix.kmp.basic.Text("全屏播放中", color = Color.White, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-        }
         if (!logic.inPip && topChromeVisible) {
+        // Landscape fullscreen has no top-left chrome at all (back / name
+        // capsule / title pill are not composed there); portrait split
+        // layout and portrait fullscreen keep it. Side controls and the
+        // gesture HUD below stay under the outer controlsVisible gate.
+        if (!(state.playerFullscreen && landscapeVideo)) {
         // top controls: glass capsule
         Row(
             modifier = Modifier.align(Alignment.TopCenter).fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 10.dp),
@@ -701,6 +725,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             ) {
                 top.yukonga.miuix.kmp.basic.Text(s.title, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+        }
         }
         if (!splitLayout && logic.controlsVisible) {
             Box(Modifier.align(Alignment.CenterStart).padding(start = 12.dp)) { MiuixLeftControls() }
@@ -931,7 +956,11 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
     }
     Box(Modifier.fillMaxSize()) {
     Box(
-        modifier = Modifier.fillMaxSize().background(cs.surface),
+        // Fullscreen letterbox is always pure black in both light and dark
+        // themes (same rule as the Miuix player); split layout keeps the
+        // theme surface behind the danmaku list.
+        modifier = Modifier.fillMaxSize()
+            .background(if (state.playerFullscreen) Color.Black else cs.surface),
     ) {
         // 16:9 or 4:3 or full aspect surface
         val aspect = when (state.layoutSeg) { "16:9" -> 16f / 9f; "4:3" -> 4f / 3f; else -> null }
@@ -1027,32 +1056,7 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                 }
             }
             }
-            if (!logic.inPip && s.isLive && logic.showDanmaku && !splitLayout) {
-                if (!state.useRealStream) {
-                    // explicit demo mode: simulated danmaku
-                    SimulatedDanmaku(state, s, Modifier.fillMaxSize())
-                } else if (logic.liveDanmaku.isNotEmpty()) {
-                    LiveDanmakuOverlay(logic.liveDanmaku, state, Modifier.fillMaxSize())
-                } else {
-                    val phase = logic.danmakuPhase
-                    val msg = when {
-                        logic.danmakuError != null -> logic.danmakuError!!
-                        phase == "Reconnecting" -> "弹幕重连中…"
-                        phase == "Degraded" -> "弹幕已降级，可能收不到消息"
-                        else -> "弹幕连接中…"
-                    }
-                    Row(
-                        modifier = Modifier.align(Alignment.BottomStart).padding(start = 12.dp, bottom = 112.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(msg, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
-                        if (logic.danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
-                            TextButton(onClick = { logic.danmakuRetry += 1 }) { Text("重试") }
-                        }
-                    }
-                }
-            }
+            MaterialDanmakuGate(state, s, logic, splitLayout)
         }
         if (splitLayout) {
             val cfg = androidx.compose.ui.platform.LocalConfiguration.current
@@ -1079,18 +1083,17 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                 )
             }
         }
-        // Top chrome (back / name / heart, title pill): landscape fullscreen
-        // syncs with the tap/countdown controlsVisible, portrait always shows it.
+        // Outer gate for the side/bottom controls and gesture HUD:
+        // landscape fullscreen syncs with tap/countdown controlsVisible,
+        // portrait always shows them. Top-left chrome is excluded from
+        // landscape fullscreen separately below.
         val topChromeVisible = !state.playerFullscreen || !landscapeVideo || logic.controlsVisible
-        if (state.playerFullscreen && !logic.inPip && topChromeVisible) {
-            Surface(
-                modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp),
-                shape = RoundedCornerShape(999.dp), // pill
-                color = cs.surfaceContainerHigh,
-                shadowElevation = 6.dp,
-            ) { Text("全屏播放中", color = cs.onSurface, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) }
-        }
         if (!logic.inPip && topChromeVisible) {
+        // Landscape fullscreen has no top-left chrome at all (back / name /
+        // heart / title pill and their scrim are not composed there);
+        // portrait split layout and portrait fullscreen keep it. Bottom
+        // controls and the gesture HUD below stay under the outer gate.
+        if (!(state.playerFullscreen && landscapeVideo)) {
         // top scrim so the title row stays readable over the picture
         Box(
             Modifier.align(Alignment.TopCenter).fillMaxWidth().height(132.dp)
@@ -1177,6 +1180,7 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                 )
             }
+        }
         }
         if (!splitLayout && logic.controlsVisible) {
             Box(
@@ -1284,16 +1288,40 @@ fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.Unspecified,
 /** Miuix player button: GlassIconButton over the video backdrop, Miuix Icon,
  * GlassMotion scale-in pop when the icon swaps (mute/play). */
 @Composable
-private fun MiuixPlayerFab(icon: ImageVector, label: String, tint: Color, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?, onClick: () -> Unit) {
+private fun MiuixPlayerFab(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
+    brightPicture: Boolean = false,
+    onClick: () -> Unit,
+) {
     val pop = remember { androidx.compose.animation.core.Animatable(1f) }
     LaunchedEffect(icon) {
         pop.snapTo(0.7f)
         pop.animateTo(1f, top.yukonga.miuix.kmp.glass.GlassMotion.scaleIn())
     }
-    top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onClick, backdrop = backdrop) {
+    // Follow the picture: bright picture gets the dark glass material and a
+    // dark icon, dark picture the light material and a white icon. An
+    // explicit tint (muted red) always wins.
+    val iconTint by androidx.compose.animation.animateColorAsState(
+        targetValue = if (tint != Color.Unspecified) tint
+            else if (brightPicture) Color(0xFF1A1A1A) else Color.White,
+        label = "playerFabTint",
+    )
+    top.yukonga.miuix.kmp.glass.GlassIconButton(
+        onClick = onClick,
+        backdrop = backdrop,
+        material = top.yukonga.miuix.kmp.material.GlassMaterials.puredThinGlass(brightPicture),
+        stroke = top.yukonga.miuix.kmp.material.GlassEdgeStrokes.forTheme(
+            isDark = brightPicture,
+            light = top.yukonga.miuix.kmp.material.GlassEdgeStrokes.SmallLight,
+            dark = top.yukonga.miuix.kmp.material.GlassEdgeStrokes.SmallDark,
+        ),
+    ) {
         MiuixIcon(
             icon, contentDescription = label,
-            tint = if (tint == Color.Unspecified) Color.White else tint,
+            tint = iconTint,
             modifier = Modifier.size(24.dp).graphicsLayer { scaleX = pop.value; scaleY = pop.value },
         )
     }
@@ -1696,6 +1724,8 @@ private fun danmakuEmptyHint(showDanmaku: Boolean, useRealStream: Boolean, phase
     !showDanmaku -> "弹幕已关闭"
     !useRealStream -> "演示模式下没有真实弹幕"
     phase == "Degraded" -> "弹幕连接异常，正在自动重试"
+    phase == "Ready" -> "暂无弹幕"
+    phase == "Reconnecting" -> "弹幕重连中…"
     else -> "弹幕连接中…"
 }
 
@@ -1863,11 +1893,20 @@ private fun MaterialDanmakuListPanel(
     }
 }
 
-/** Pure danmaku scroll progress (no visuals): shared by both style overlays.
- * Inactive (no lines) stops the frame loop so glass sampling can idle. */
+/** Danmaku clock: monotonic seconds, advanced once per frame.
+ * [seconds] is read only inside graphicsLayer blocks, so a frame tick
+ * invalidates layer translation only -- no recomposition, no relayout,
+ * no text re-measure. [rawSeconds] is the same value as a plain field
+ * for spawn-time reads during composition without subscribing the
+ * overlay to every frame. Inactive (no lines) stops the frame loop. */
+private class DanmakuClock {
+    val seconds = mutableFloatStateOf(0f)
+    var rawSeconds = 0f
+}
+
 @Composable
-private fun rememberDanmakuProgress(active: Boolean): androidx.compose.runtime.State<Float> {
-    val progress = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+private fun rememberDanmakuClock(active: Boolean): DanmakuClock {
+    val clock = remember { DanmakuClock() }
     LaunchedEffect(active) {
         if (!active) return@LaunchedEffect
         var last = 0L
@@ -1875,18 +1914,93 @@ private fun rememberDanmakuProgress(active: Boolean): androidx.compose.runtime.S
             withFrameNanos { now ->
                 if (last != 0L) {
                     val dt = ((now - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-                    progress.value = (progress.value + dt * 0.22f) % 1f
+                    clock.rawSeconds += dt
+                    clock.seconds.floatValue = clock.rawSeconds
                 }
                 last = now
             }
         }
     }
-    return progress
+    return clock
 }
+
+/** One flowing danmaku. Lane/speed derive from the stable sequence and
+ * position from the spawn time, never from the list index: previously
+ * lane, speed and phase all came from the index in takeLast(14), so
+ * every new message shifted every visible item to a new lane/phase
+ * (teleporting mid-screen) and the new item itself popped in at
+ * whatever phase its index implied instead of entering from the
+ * right edge. */
+private class DanmakuRenderItem(
+    val seq: Long,
+    val text: String,
+    val lane: Float,
+    val speed: Float,
+    val spawnSeconds: Float,
+)
+
+@Composable
+private fun rememberDanmakuItems(
+    lines: List<Pair<Long, String>>,
+    simulated: Boolean,
+    clock: DanmakuClock,
+): List<DanmakuRenderItem> {
+    if (simulated) {
+        return List(12) { i ->
+            DanmakuRenderItem(
+                seq = i.toLong(),
+                text = lines[i % lines.size].second,
+                lane = ((i * 37) % 100) / 100f,
+                speed = 0.75f + (i % 5) * 0.08f,
+                spawnSeconds = 0f,
+            )
+        }
+    }
+    val spawnBySeq = remember { HashMap<Long, Float>() }
+    val now = clock.rawSeconds
+    val recent = lines.takeLast(36)
+    // First batch after the overlay appears: stagger spawn times into
+    // the past so items are already spread across the picture instead
+    // of all entering from the right edge at once. Items arriving
+    // later spawn at `now`, i.e. just off the right edge (xf = 1.05).
+    val firstBatch = spawnBySeq.isEmpty()
+    recent.forEachIndexed { index, (seq, _) ->
+        if (seq !in spawnBySeq) {
+            spawnBySeq[seq] = if (firstBatch) now - (recent.size - 1 - index) * 0.4f else now
+        }
+    }
+    if (spawnBySeq.size > 96) {
+        val live = lines.mapTo(HashSet()) { it.first }
+        spawnBySeq.keys.retainAll(live)
+    }
+    return recent.mapNotNull { (seq, text) ->
+        val spawn = spawnBySeq.getValue(seq)
+        // Longest crossing is ~6s; drop items well past the left edge
+        // so a quiet room does not keep composing exited items.
+        if (now - spawn > 8f) null else DanmakuRenderItem(
+            seq = seq,
+            text = text,
+            lane = (((seq * 37) % 100 + 100) % 100) / 100f,
+            speed = 0.75f + ((seq % 5 + 5) % 5) * 0.08f,
+            spawnSeconds = spawn,
+        )
+    }
+}
+
+/** Horizontal position as a fraction of the overlay width. Live items
+ * start at 1.05 (off the right edge) at spawn and move left at a
+ * constant rate; simulated items keep the old endless loop. */
+private fun DanmakuClock.xFraction(item: DanmakuRenderItem, simulated: Boolean): Float =
+    if (simulated) {
+        1.05f - ((seconds.floatValue * 0.22f * item.speed + item.seq * 0.13f) % 1f) * 1.25f
+    } else {
+        1.05f - (seconds.floatValue - item.spawnSeconds) * 0.22f * 1.25f * item.speed
+    }
 
 @Composable
 fun SimulatedDanmaku(state: AppState, s: Streamer, modifier: Modifier) {
     val msgs = listOf("今晚状态不错", "来了来了", "主播好厉害", "这波操作可以", "666", "稳住能赢", "冲鸭", "关注了", "几点下播呀")
+        .mapIndexed { i, text -> i.toLong() to text }
     if (LocalMiuixStyle.current) {
         MiuixDanmakuOverlay(msgs, state, modifier, simulated = true)
     } else {
@@ -1895,7 +2009,7 @@ fun SimulatedDanmaku(state: AppState, s: Streamer, modifier: Modifier) {
 }
 
 @Composable
-fun LiveDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier) {
+fun LiveDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState, modifier: Modifier) {
     if (LocalMiuixStyle.current) {
         MiuixDanmakuOverlay(lines, state, modifier, simulated = false)
     } else {
@@ -1903,38 +2017,98 @@ fun LiveDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier)
     }
 }
 
+/** Danmaku gate: owns every snapshot read that changes per message
+ * (list size, phase, error) so an arriving message recomposes only
+ * this small scope, not the whole player shell around it. */
+@Composable
+private fun MiuixDanmakuGate(state: AppState, s: Streamer, logic: PlayerLogic, splitLayout: Boolean) {
+    if (logic.inPip || !s.isLive || !logic.showDanmaku || splitLayout) return
+    if (!state.useRealStream) {
+        SimulatedDanmaku(state, s, Modifier.fillMaxSize())
+    } else if (logic.liveDanmaku.isNotEmpty()) {
+        LiveDanmakuOverlay(logic.liveDanmaku, state, Modifier.fillMaxSize())
+    } else {
+        val phase = logic.danmakuPhase
+        val msg = when {
+            logic.danmakuError != null -> logic.danmakuError!!
+            phase == "Reconnecting" -> "弹幕重连中…"
+            phase == "Degraded" -> "弹幕已降级，可能收不到消息"
+            phase == "Ready" -> "弹幕已连接"
+            else -> "弹幕连接中…"
+        }
+        Row(
+            modifier = Modifier.fillMaxSize().padding(start = 12.dp, bottom = 56.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            top.yukonga.miuix.kmp.basic.Text(msg, color = Color.White.copy(alpha = 0.7f), style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote2)
+            if (logic.danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
+                top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { logic.danmakuRetry += 1 })
+            }
+        }
+    }
+}
+
+@Composable
+private fun MaterialDanmakuGate(state: AppState, s: Streamer, logic: PlayerLogic, splitLayout: Boolean) {
+    if (logic.inPip || !s.isLive || !logic.showDanmaku || splitLayout) return
+    if (!state.useRealStream) {
+        SimulatedDanmaku(state, s, Modifier.fillMaxSize())
+    } else if (logic.liveDanmaku.isNotEmpty()) {
+        LiveDanmakuOverlay(logic.liveDanmaku, state, Modifier.fillMaxSize())
+    } else {
+        val phase = logic.danmakuPhase
+        val msg = when {
+            logic.danmakuError != null -> logic.danmakuError!!
+            phase == "Reconnecting" -> "弹幕重连中…"
+            phase == "Degraded" -> "弹幕已降级，可能收不到消息"
+            phase == "Ready" -> "弹幕已连接"
+            else -> "弹幕连接中…"
+        }
+        Row(
+            modifier = Modifier.fillMaxSize().padding(start = 12.dp, bottom = 112.dp),
+            verticalAlignment = Alignment.Bottom,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text(msg, color = Color.White.copy(alpha = 0.7f), style = MaterialTheme.typography.labelSmall)
+            if (logic.danmakuError != null || phase == "Reconnecting" || phase == "Degraded") {
+                TextButton(onClick = { logic.danmakuRetry += 1 }) { Text("重试") }
+            }
+        }
+    }
+}
+
 /** Miuix danmaku overlay: white text over video (functional), Miuix text
  * style and squircle-backed pill container. */
 @Composable
-private fun MiuixDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier, simulated: Boolean) {
-    val progress = rememberDanmakuProgress(lines.isNotEmpty())
+private fun MiuixDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState, modifier: Modifier, simulated: Boolean) {
+    val clock = rememberDanmakuClock(lines.isNotEmpty())
+    val items = rememberDanmakuItems(lines, simulated, clock)
     val area = (state.dmArea.coerceIn(1, 4)) / 4f
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.clipToBounds()) {
         val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
-        val visible = if (simulated) List(12) { lines[it % lines.size] } else lines.takeLast(14)
-        visible.forEachIndexed { i, line ->
-            val lane = ((i * 37) % 100) / 100f
-            // Not named `top`: that would shadow the top.yukonga package below.
-            val laneTop = maxHeight * (0.04f + lane * 0.90f * area)
-            val speed = 0.75f + (i % 5) * 0.08f
-            Box(
-                Modifier
-                    .offset(y = laneTop)
-                    .graphicsLayer {
-                        val xf = 1.05f - ((progress.value * speed + i * 0.13f) % 1f) * 1.25f
-                        translationX = wPx * xf
-                    },
-            ) {
-                top.yukonga.miuix.kmp.basic.Text(
-                    line,
-                    color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
-                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = state.dmSize.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius / 4))
-                        .padding(horizontal = 3.dp),
-                )
+        items.forEach { item ->
+            // Keyed by sequence: existing items keep their composition
+            // (and measured text) when a new message arrives.
+            key(item.seq) {
+                // Not named `top`: that would shadow the top.yukonga package below.
+                val laneTop = maxHeight * (0.04f + item.lane * 0.90f * area)
+                Box(
+                    Modifier
+                        .offset(y = laneTop)
+                        .graphicsLayer { translationX = wPx * clock.xFraction(item, simulated) },
+                ) {
+                    top.yukonga.miuix.kmp.basic.Text(
+                        item.text,
+                        color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
+                        style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = state.dmSize.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius / 4))
+                            .padding(horizontal = 3.dp),
+                    )
+                }
             }
         }
     }
@@ -1943,34 +2117,31 @@ private fun MiuixDanmakuOverlay(lines: List<String>, state: AppState, modifier: 
 /** Material danmaku overlay: white text over video (functional), Material
  * typography and shapes.extraSmall container. */
 @Composable
-private fun MaterialDanmakuOverlay(lines: List<String>, state: AppState, modifier: Modifier, simulated: Boolean) {
-    val progress = rememberDanmakuProgress(lines.isNotEmpty())
+private fun MaterialDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState, modifier: Modifier, simulated: Boolean) {
+    val clock = rememberDanmakuClock(lines.isNotEmpty())
+    val items = rememberDanmakuItems(lines, simulated, clock)
     val area = (state.dmArea.coerceIn(1, 4)) / 4f
-    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier) {
+    androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.clipToBounds()) {
         val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
-        val visible = if (simulated) List(12) { lines[it % lines.size] } else lines.takeLast(14)
-        visible.forEachIndexed { i, line ->
-            val lane = ((i * 37) % 100) / 100f
-            val top = maxHeight * (0.04f + lane * 0.90f * area)
-            val speed = 0.75f + (i % 5) * 0.08f
-            Box(
-                Modifier
-                    .offset(y = top)
-                    .graphicsLayer {
-                        val xf = 1.05f - ((progress.value * speed + i * 0.13f) % 1f) * 1.25f
-                        translationX = wPx * xf
-                    },
-            ) {
-                Text(
-                    line,
-                    color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
-                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), MaterialTheme.shapes.extraSmall)
-                        .padding(horizontal = 3.dp),
-                )
+        items.forEach { item ->
+            key(item.seq) {
+                val laneTop = maxHeight * (0.04f + item.lane * 0.90f * area)
+                Box(
+                    Modifier
+                        .offset(y = laneTop)
+                        .graphicsLayer { translationX = wPx * clock.xFraction(item, simulated) },
+                ) {
+                    Text(
+                        item.text,
+                        color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
+                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), MaterialTheme.shapes.extraSmall)
+                            .padding(horizontal = 3.dp),
+                    )
+                }
             }
         }
     }

@@ -25,6 +25,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.jsonArray
@@ -370,7 +372,8 @@ class BilibiliDanmakuClientAndroid(
                 while (isActive) {
                   delay(30_000L)
                   if (!webSocket.send(ByteString.of(*heartbeatPacket))) break
-                  sink.onInbound()
+                  // Outbound heartbeat is not inbound traffic: only the
+                  // server's reply (onMessage) may reset the watchdog.
                 }
               }
               ready.complete(
@@ -425,7 +428,14 @@ class BilibiliDanmakuClientAndroid(
     try {
       val socket = okHttp.newWebSocket(request, listener)
       try {
-        ready.await()
+        // Per-endpoint cap: one hung endpoint must not eat the whole
+        // supervisor startup budget; fail over to the next endpoint.
+        withTimeout(8_000L) { ready.await() }
+      } catch (t: TimeoutCancellationException) {
+        heartbeatJob?.cancel()
+        socket.cancel()
+        scope.cancel()
+        throw DanmakuConnectionException(DanmakuFailure.Network, "B站弹幕端点连接超时", t)
       } catch (t: Throwable) {
         heartbeatJob?.cancel()
         socket.cancel()

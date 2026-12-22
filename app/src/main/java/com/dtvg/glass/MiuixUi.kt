@@ -159,6 +159,7 @@ import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
+import top.yukonga.miuix.kmp.glass.GlassPopupSizing
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.glassPopupAnchor
@@ -1140,6 +1141,14 @@ private fun MiuixAppContent(state: AppState) {
                             onDismissRequest = { showPlatformPopup = false },
                             anchor = platformAnchor,
                             backdrop = backdrop,
+                            // Bottom and end edges exactly on the
+                            // button's: placeGlassPopup already wants
+                            // that, but the default 12dp safe margin
+                            // clamps the panel up/left of the button
+                            // (the dock sits closer than 12dp to the
+                            // safe-area bottom). Zero margin leaves
+                            // only the safe-area clamp itself.
+                            sizing = GlassPopupSizing(safeMargin = 0.dp),
                             anchorContent = {
                                 // Button-only morph: the popup panel
                                 // starts at the all-platforms button's
@@ -1760,22 +1769,24 @@ private fun LiquidPlatformMorphPanel(
         val panelWidthDp = with(density) { panelWidthPx.toDp() }
         val panelHeightDp = with(density) { panelHeightPx.toDp() }
 
-        // placeGlassPopup with gap 0 and Alignment.End.
+        // placeGlassPopup with gap 0 and Alignment.End, safe margin
+        // zero like the Miuix dock's popup: the panel's bottom and
+        // end edges land exactly on the button's, clamped only by
+        // the placement (safe-area) bounds themselves.
         val alignedLeft = if (layoutDirection == LayoutDirection.Ltr) btnRight - panelWidthPx else btnLeft
-        val minLeft = placementLeft + safeMarginPx
         val panelLeft = alignedLeft.coerceIn(
-            minLeft,
-            maxOf(minLeft, placementRight - panelWidthPx - safeMarginPx),
+            placementLeft,
+            maxOf(placementLeft, placementRight - panelWidthPx),
         )
         val panelRight = panelLeft + panelWidthPx
-        val minTop = minOf(placementTop + safeMarginPx, btnTop).coerceAtLeast(placementTop)
-        val below = placementBottom - safeMarginPx - btnTop
+        val minTop = minOf(placementTop, btnTop).coerceAtLeast(placementTop)
+        val below = placementBottom - btnTop
         val above = btnBottom - minTop
         val alignTop = panelHeightPx <= below || below >= above
         val wantedTop = if (alignTop) btnTop else btnBottom - panelHeightPx
         val panelTop = wantedTop.coerceIn(
             minTop,
-            maxOf(minTop, placementBottom - panelHeightPx - safeMarginPx),
+            maxOf(minTop, placementBottom - panelHeightPx),
         )
         val panelBottom = panelTop + panelHeightPx
         travel.endCenterX = (panelLeft + panelRight) / 2f
