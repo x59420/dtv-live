@@ -153,6 +153,12 @@ class PlatformApi(context: Context) {
         }
     }
 
+    /** Send a danmaku (Bilibili/Douyu with login; others unsupported). */
+    suspend fun sendDanmaku(p: Platform, roomId: String, text: String): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching { repo.sendDanmaku(up(p), roomId, text) }
+        }
+
     /** Raw danmaku events (with phase/failure) for status UI and retry. */
     fun danmakuEvents(p: Platform, roomId: String): kotlinx.coroutines.flow.Flow<dtv.mobile.repo.DanmakuEvent> =
         repo.observeDanmaku(up(p), roomId)

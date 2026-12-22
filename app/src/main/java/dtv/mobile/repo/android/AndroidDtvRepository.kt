@@ -58,6 +58,8 @@ import dtv.mobile.util.formatViewerCountWanIfNeeded
 import dtv.mobile.util.normalizeHttpUrl
 import dtv.mobile.util.runSuspendCatching
 import io.ktor.client.request.get
+import io.ktor.client.request.post
+import io.ktor.client.request.setBody
 import io.ktor.client.request.headers
 import io.ktor.client.statement.bodyAsText
 import kotlinx.coroutines.flow.Flow
@@ -671,6 +673,92 @@ class AndroidDtvRepository(
       roomId = roomId,
       connector = connector,
     )
+  }
+
+  override suspend fun sendDanmaku(platform: Platform, roomId: String, text: String) {
+    val msg = text.trim()
+    if (msg.isEmpty()) error("弹幕不能为空")
+    when (platform) {
+      Platform.Bilibili -> sendBilibiliDanmaku(roomId, msg)
+      Platform.Douyu -> sendDouyuDanmaku(roomId, msg)
+      else -> error("${platform.title}暂不支持发送弹幕（未接入该平台账号登录）")
+    }
+  }
+
+  private suspend fun sendBilibiliDanmaku(roomId: String, msg: String) {
+    val cookie = bilibiliCookieStore.getCookie()?.takeIf { it.isNotBlank() }
+      ?: error("请先在设置里登录B站账号再发送弹幕")
+    val csrf = cookie.split(';').map { it.trim() }
+      .firstOrNull { it.startsWith("bili_jct=") }?.substringAfter('=')?.trim().orEmpty()
+    if (csrf.isBlank()) error("B站登录状态已失效，请重新登录")
+    fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
+    val body = listOf(
+      "bubble" to "0", "msg" to msg, "color" to "16777215", "mode" to "1",
+      "fontsize" to "25", "rnd" to (System.currentTimeMillis() / 1000).toString(),
+      "roomid" to roomId, "csrf" to csrf, "csrf_token" to csrf,
+    ).joinToString("&") { (k, v) -> "$k=${enc(v)}" }
+    val text = client.post("https://api.live.bilibili.com/msg/send") {
+      headers {
+        append("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36")
+        append("Referer", "https://live.bilibili.com/$roomId")
+        append("Content-Type", "application/x-www-form-urlencoded")
+        append("Cookie", cookie)
+      }
+      setBody(body)
+    }.bodyAsText()
+    val root = runCatching { json.parseToJsonElement(text).jsonObject }.getOrNull()
+    val code = root?.get("code")?.jsonPrimitive?.intOrNull
+    if (code != 0) {
+      val message = root?.get("message").stringValueOrNull()?.trim().orEmpty()
+      error(if (message.isNotBlank()) "发送失败：$message" else "发送失败（code=$code）")
+    }
+  }
+
+  /** One-shot Douyu danmaku send over the same websocket protocol the
+   * receiver uses: login + join group + chatmessage, with the login
+   * cookie when present. Escaping follows Douyu's @A/@S convention. */
+  private suspend fun sendDouyuDanmaku(roomId: String, msg: String) {
+    if (!douyuCookieStore.hasLogin()) error("请先在设置里登录斗鱼账号再发送弹幕")
+    val cookie = runCatching { douyuCookieStore.requestCookie() }.getOrDefault("")
+    val escaped = msg.replace("@", "@A").replace("/", "@S")
+    val done = kotlinx.coroutines.CompletableDeferred<Result<Unit>>()
+    val okHttp = okhttp3.OkHttpClient()
+    val request = okhttp3.Request.Builder()
+      .url("wss://danmuproxy.douyu.com:8506/")
+      .addHeader("Sec-WebSocket-Protocol", "binary")
+      .addHeader("Cookie", cookie)
+      .build()
+    val listener = object : okhttp3.WebSocketListener() {
+      override fun onOpen(webSocket: okhttp3.WebSocket, response: okhttp3.Response) {
+        fun send(payload: String) {
+          webSocket.send(
+            dtv.mobile.platform.douyu.DouyuDanmakuCodecAndroid
+              .encodeClientMessage(payload)
+              .let { okio.ByteString.of(*it) },
+          )
+        }
+        send("type@=loginreq/roomid@=$roomId/")
+        send("type@=joingroup/rid@=$roomId/gid@=1/")
+        send("type@=chatmessage/rid@=$roomId/txt@=$escaped/")
+        // No ack in the protocol; give the server a moment, then close.
+        Thread {
+          Thread.sleep(600)
+          runCatching { webSocket.close(1000, "sent") }
+          done.complete(Result.success(Unit))
+        }.start()
+      }
+      override fun onFailure(webSocket: okhttp3.WebSocket, t: Throwable, response: okhttp3.Response?) {
+        if (!done.isCompleted) done.complete(Result.failure(t))
+      }
+    }
+    val socket = okHttp.newWebSocket(request, listener)
+    try {
+      kotlinx.coroutines.withTimeout(10_000L) { done.await() }.getOrThrow()
+    } catch (t: Throwable) {
+      socket.cancel()
+      if (t is kotlinx.coroutines.CancellationException) throw t
+      error("斗鱼弹幕发送失败：${t.message ?: "连接异常"}")
+    }
   }
 
   override suspend fun fetchHuyaLiveList(gid: String, page: Int, limit: Int): PagedResult<Streamer> {

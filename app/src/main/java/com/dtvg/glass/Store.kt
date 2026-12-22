@@ -185,6 +185,21 @@ class AppState(context: Context) {
     var dmOpacity by mutableStateOf(1f)
     var danmakuOn by mutableStateOf(true)
     val danmuBlockKeywords = mutableStateListOf<String>()
+    val danmuBlockedUsers = mutableStateListOf<String>()
+    /** Danmaku scroll speed multiplier (0.7 slow / 1.0 normal / 1.4 fast). */
+    var dmSpeed by mutableStateOf(1f)
+    /** Merge repeated identical danmaku into one "text ×N" item. */
+    var dmMerge by mutableStateOf(true)
+    /** Power-save danmaku: fewer on-screen items, shorter list. */
+    var dmPowerSave by mutableStateOf(false)
+    /** Colourful danmaku text instead of plain white. */
+    var dmColorful by mutableStateOf(false)
+    /** Dark pill backing behind flowing danmaku text. */
+    var dmBackdrop by mutableStateOf(true)
+    /** Playback self-heal: re-resolve the stream automatically on error/stall. */
+    var autoHeal by mutableStateOf(true)
+    /** When healing keeps failing, switch line / drop quality automatically. */
+    var autoSwitchLine by mutableStateOf(true)
     var useRealStream by mutableStateOf(true)
     var pageLimits by mutableStateOf(mapOf<String, Int>())
     var showBiliLoginSheet by mutableStateOf(false)
@@ -222,10 +237,11 @@ class AppState(context: Context) {
     // Per category key room cache: switching back shows the last list immediately.
     val roomCache = mutableStateMapOf<String, List<Streamer>>()
 
-    /** Old demo rows had roomIds like "douyu-3-123456"; real API room ids are numeric. */
+    /** Old demo rows had roomIds like "douyu-3-123456". Real ids can also
+     * contain '-' (Kuaishou handles), so match the demo shape exactly. */
     private fun isLegacyDemoKey(key: String): Boolean {
         val rid = key.substringAfter(":", "")
-        return rid.contains("-")
+        return rid.matches(Regex("[a-z]+-\\d+-\\d+"))
     }
 
     init {
@@ -264,6 +280,15 @@ class AppState(context: Context) {
         danmakuOn = prefs.getBoolean("danmaku_on", true)
         danmuBlockKeywords.clear()
         danmuBlockKeywords.addAll(prefs.getString("danmu_block", "")!!.split("|").filter { it.isNotBlank() })
+        danmuBlockedUsers.clear()
+        danmuBlockedUsers.addAll(prefs.getString("danmu_block_users", "")!!.split("|").filter { it.isNotBlank() })
+        dmSpeed = prefs.getFloat("dm_speed", 1f)
+        dmMerge = prefs.getBoolean("dm_merge", true)
+        dmPowerSave = prefs.getBoolean("dm_power_save", false)
+        dmColorful = prefs.getBoolean("dm_colorful", false)
+        dmBackdrop = prefs.getBoolean("dm_backdrop", true)
+        autoHeal = prefs.getBoolean("auto_heal", true)
+        autoSwitchLine = prefs.getBoolean("auto_switch_line", true)
         useRealStream = prefs.getBoolean("use_real_stream", true)
         // Cards first, network second: restore the last known streamer
         // snapshots (name/title/platform/live state/avatar/cover) and the
@@ -308,6 +333,14 @@ class AppState(context: Context) {
             .putBoolean("allow_bg", allowBackground)
             .putBoolean("danmaku_on", danmakuOn)
             .putString("danmu_block", danmuBlockKeywords.joinToString("|"))
+            .putString("danmu_block_users", danmuBlockedUsers.joinToString("|"))
+            .putFloat("dm_speed", dmSpeed)
+            .putBoolean("dm_merge", dmMerge)
+            .putBoolean("dm_power_save", dmPowerSave)
+            .putBoolean("dm_colorful", dmColorful)
+            .putBoolean("dm_backdrop", dmBackdrop)
+            .putBoolean("auto_heal", autoHeal)
+            .putBoolean("auto_switch_line", autoSwitchLine)
             .putBoolean("use_real_stream", useRealStream)
             .putString("streamer_snapshots", encodeStreamerSnapshots())
             .apply()
@@ -583,10 +616,22 @@ class AppState(context: Context) {
         danmuBlockKeywords.remove(k)
         persist()
     }
-    fun isBlockedDanmaku(text: String): Boolean {
+    fun isBlockedDanmaku(text: String, user: String = ""): Boolean {
+        if (user.isNotBlank() && danmuBlockedUsers.any { it.equals(user.trim(), ignoreCase = true) }) return true
         if (danmuBlockKeywords.isEmpty()) return false
         val low = text.lowercase()
         return danmuBlockKeywords.any { low.contains(it.lowercase()) }
+    }
+    fun blockDanmakuUser(user: String) {
+        val v = user.trim()
+        if (v.isEmpty() || danmuBlockedUsers.any { it.equals(v, ignoreCase = true) }) return
+        danmuBlockedUsers.add(v)
+        persist()
+        toast("已屏蔽用户 $v")
+    }
+    fun unblockDanmakuUser(user: String) {
+        danmuBlockedUsers.remove(user)
+        persist()
     }
 
     fun isFollowed(s: Streamer) = s.key in followed

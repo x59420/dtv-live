@@ -121,6 +121,8 @@ class FakeDtvRepository : DtvRepository {
 
   override fun observeDanmaku(platform: Platform, roomId: String): Flow<DanmakuEvent> = emptyFlow()
 
+  override suspend fun sendDanmaku(platform: Platform, roomId: String, text: String) {}
+
   override suspend fun fetchHuyaLiveList(gid: String, page: Int, limit: Int): PagedResult<Streamer> {
     val start = (page - 1).coerceAtLeast(0) * limit
     return PagedResult(items = fakeRooms(platform = Platform.Huya, start = start, count = limit), total = null)

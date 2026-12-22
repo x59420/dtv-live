@@ -138,6 +138,9 @@ interface DtvRepository {
 
   fun observeDanmaku(platform: Platform, roomId: String): Flow<DanmakuEvent>
 
+  /** Send one danmaku; throws with a plain-words message when unsupported/logged out. */
+  suspend fun sendDanmaku(platform: Platform, roomId: String, text: String)
+
   suspend fun fetchHuyaLiveList(gid: String, page: Int, limit: Int): PagedResult<Streamer>
 
   suspend fun resolveHuyaStreamUrl(roomId: String): String

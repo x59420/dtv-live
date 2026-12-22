@@ -6,6 +6,7 @@ import kotlinx.coroutines.flow.filter
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.WindowInsets
@@ -198,6 +199,16 @@ private class PlayerLogic(
     // the activity was recreated on the transition, so the activity itself
     // is consulted too).
     var inPip by mutableStateOf(false)
+    // Self-heal bookkeeping: consecutive heal attempts since the stream
+    // last played stably; reset by the watchdog after stable playback.
+    var healAttempts = 0
+    var healing = false
+    var lastPositionMs = -1L
+    var lastAdvanceAtMs = 0L
+    var bufferingSinceMs = 0L
+    // Merged danmaku counts by overlay sequence.
+    val danmakuMergeCounts = mutableMapOf<Long, Int>()
+    val danmakuMergeBase = mutableMapOf<Long, String>()
 
     fun sanitizeStreamError(msg: String?): String {
         val m = msg?.trim().orEmpty()
@@ -225,6 +236,115 @@ private class PlayerLogic(
             val r = state.api.resolvePlaybackWith(streamer.platform, streamer.roomId, quality, line)
             r.onSuccess { streamUrl = it; streamLoading = false }
                 .onFailure { streamError = it.message ?: "播放地址获取失败"; streamLoading = false }
+        }
+    }
+
+    /** Player error entry point for both shells: http-variant retry,
+     * then self-heal (re-resolve, switch line, drop quality) before
+     * surfacing an error to the user. */
+    fun onStreamError(msg: String) {
+        if (msg.startsWith("__retry_http__:") && !httpRetried) {
+            httpRetried = true
+            streamError = null
+            streamLoading = false
+            streamUrl = msg.removePrefix("__retry_http__:")
+            return
+        }
+        if (!state.autoHeal || paused || healing) {
+            streamError = sanitizeStreamError(msg)
+            return
+        }
+        healAttempts += 1
+        val attempt = healAttempts
+        if (attempt > 4) {
+            streamError = sanitizeStreamError(msg)
+            state.toast("自动续流失败，请手动刷新或换线路")
+            return
+        }
+        healing = true
+        scope.launch {
+            kotlinx.coroutines.delay(600L * attempt)
+            // Attempts 1-2: same line/quality (expired signature etc.).
+            // Attempt 3: next line. Attempt 4: lowest quality on it.
+            var line = selectedLine
+            var quality = selectedQuality
+            val opts = playbackOptions
+            if (state.autoSwitchLine && opts != null && attempt >= 3) {
+                val lines = opts.lines
+                val idx = lines.indexOfFirst { it.id == line }
+                val next = lines.getOrNull(idx + 1) ?: lines.firstOrNull()
+                if (next != null && next.id != line) {
+                    line = next.id
+                    quality = next.qualities.firstOrNull { it.id == quality }?.id
+                        ?: next.qualities.firstOrNull()?.id
+                } else if (attempt >= 4) {
+                    val qs = (lines.firstOrNull { it.id == line } ?: lines.firstOrNull())?.qualities.orEmpty()
+                    quality = qs.lastOrNull()?.id ?: quality
+                }
+            }
+            val r = state.api.resolvePlaybackWith(streamer.platform, streamer.roomId, quality, line)
+            healing = false
+            r.onSuccess {
+                selectedLine = line; selectedQuality = quality
+                streamError = null; streamLoading = false; streamUrl = it
+                state.toast(
+                    when {
+                        attempt >= 4 -> "已自动降画质续流"
+                        attempt == 3 && state.autoSwitchLine -> "已自动换线路续流"
+                        else -> "已自动续流"
+                    },
+                )
+            }.onFailure {
+                streamError = sanitizeStreamError(msg)
+            }
+        }
+    }
+
+    /** Add one danmaku to overlay + list, merging repeats when enabled. */
+    fun addDanmaku(user: String, content: String) {
+        val line = replaceEmoticonCodes(content)
+        if (state.dmMerge) {
+            // Merge into a recent identical overlay item (last 15).
+            val recent = liveDanmaku.takeLast(15)
+            val hit = recent.lastOrNull { (seq, _) -> danmakuMergeBase[seq] == line }
+            if (hit != null) {
+                val seq = hit.first
+                val count = (danmakuMergeCounts[seq] ?: 1) + 1
+                danmakuMergeCounts[seq] = count
+                val idx = liveDanmaku.indexOfFirst { it.first == seq }
+                if (idx >= 0) liveDanmaku[idx] = seq to "$line ×$count"
+                val listIdx = liveDanmakuList.indexOfLast { it.second == line || it.second.startsWith("$line ×") }
+                if (listIdx >= 0) {
+                    liveDanmakuList[listIdx] = liveDanmakuList[listIdx].first to "$line ×$count"
+                }
+                return
+            }
+        }
+        val seq = nextDanmakuSeq++
+        danmakuMergeBase[seq] = line
+        danmakuMergeCounts[seq] = 1
+        liveDanmaku.add(seq to line)
+        val overlayCap = if (state.dmPowerSave) 30 else 60
+        while (liveDanmaku.size > overlayCap) {
+            val removed = liveDanmaku.removeAt(0)
+            danmakuMergeBase.remove(removed.first)
+            danmakuMergeCounts.remove(removed.first)
+        }
+        liveDanmakuList.add(user to line)
+        val listCap = if (state.dmPowerSave) 80 else 200
+        while (liveDanmakuList.size > listCap) liveDanmakuList.removeAt(0)
+    }
+
+    fun sendDanmaku(text: String) {
+        val msg = text.trim()
+        if (msg.isEmpty()) return
+        scope.launch {
+            state.api.sendDanmaku(streamer.platform, streamer.roomId, msg)
+                .onSuccess {
+                    addDanmaku("我", msg)
+                    state.toast("弹幕已发送")
+                }
+                .onFailure { state.toast(it.message ?: "弹幕发送失败") }
         }
     }
 
@@ -320,12 +440,9 @@ private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
                         logic.danmakuConnected = true
                         DebugLog.append(ctx, "danmaku connected ${s.key}")
                     }
-                    if (!state.isBlockedDanmaku(line)) {
-                        logic.liveDanmaku.add(logic.nextDanmakuSeq++ to line)
-                        while (logic.liveDanmaku.size > 60) logic.liveDanmaku.removeAt(0)
-                        val user = ev.message?.user?.trim().orEmpty()
-                        logic.liveDanmakuList.add(user to line)
-                        while (logic.liveDanmakuList.size > 200) logic.liveDanmakuList.removeAt(0)
+                    val user = ev.message?.user?.trim().orEmpty()
+                    if (!state.isBlockedDanmaku(line, user)) {
+                        logic.addDanmaku(user, line)
                     }
                 }
             }
@@ -333,6 +450,41 @@ private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
             if (t is kotlinx.coroutines.CancellationException) throw t
             logic.danmakuError = t.message ?: t.javaClass.simpleName
             DebugLog.append(ctx, "danmaku error ${s.key}: ${t.stackTraceToString()}")
+        }
+    }
+    // Stall watchdog: buffering too long or position frozen while the
+    // player claims to be playing -> self-heal. Stable playback for a
+    // while resets the heal attempt counter.
+    LaunchedEffect(s.key) {
+        while (true) {
+            kotlinx.coroutines.delay(5_000L)
+            val p = logic.exoPlayer ?: continue
+            if (logic.paused || logic.streamUrl == null || logic.healing) continue
+            val now = System.currentTimeMillis()
+            val pos = runCatching { p.currentPosition }.getOrDefault(-1L)
+            if (pos != logic.lastPositionMs) {
+                logic.lastPositionMs = pos
+                logic.lastAdvanceAtMs = now
+            }
+            if (p.playbackState == androidx.media3.common.Player.STATE_BUFFERING) {
+                if (logic.bufferingSinceMs == 0L) logic.bufferingSinceMs = now
+            } else {
+                logic.bufferingSinceMs = 0L
+            }
+            val bufferingTooLong = logic.bufferingSinceMs != 0L && now - logic.bufferingSinceMs > 20_000L
+            val frozen = p.playbackState == androidx.media3.common.Player.STATE_READY &&
+                p.playWhenReady && logic.lastAdvanceAtMs != 0L && now - logic.lastAdvanceAtMs > 25_000L
+            if (bufferingTooLong || frozen) {
+                logic.bufferingSinceMs = 0L
+                logic.lastAdvanceAtMs = now
+                logic.onStreamError("播放卡顿")
+            } else if (logic.lastAdvanceAtMs != 0L && now - logic.lastAdvanceAtMs < 6_000L &&
+                p.playbackState == androidx.media3.common.Player.STATE_READY
+            ) {
+                // Playing normally right now; after ~a minute of this the
+                // counter is long reset (heal attempts only grow on error).
+                if (logic.healAttempts > 0 && now % 60_000L < 5_000L) logic.healAttempts = 0
+            }
         }
     }
     androidx.compose.runtime.DisposableEffect(s.key) {
@@ -585,18 +737,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                     liveMode = true,
                     zoomToFill = false,
                     onVideoAspectRatioChanged = { logic.videoAspect = it },
-                    onError = { msg ->
-                        if (msg.startsWith("__retry_http__:") && !logic.httpRetried) {
-                            // Play the http variant instead of displaying the
-                            // marker+URL as an error over a black picture.
-                            logic.httpRetried = true
-                            logic.streamError = null
-                            logic.streamLoading = false
-                            logic.streamUrl = msg.removePrefix("__retry_http__:")
-                        } else {
-                            logic.streamError = logic.sanitizeStreamError(msg)
-                        }
-                    },
+                    onError = { msg -> logic.onStreamError(msg) },
                     modifier = Modifier.fillMaxSize(),
                     onControllerReady = { logic.exoPlayer = it; PlaybackBridge.player = it },
                 )
@@ -664,6 +805,8 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                     error = logic.danmakuError,
                     useRealStream = state.useRealStream,
                     onRetry = { logic.danmakuRetry += 1 },
+                    onSend = logic::sendDanmaku,
+                    canSend = s.platform == Platform.BILIBILI || s.platform == Platform.DOUYU,
                 )
             }
         }
@@ -1036,18 +1179,7 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                     liveMode = true,
                     zoomToFill = false,
                     onVideoAspectRatioChanged = { logic.videoAspect = it },
-                    onError = { msg ->
-                        if (msg.startsWith("__retry_http__:") && !logic.httpRetried) {
-                            // Play the http variant instead of displaying the
-                            // marker+URL as an error over a black picture.
-                            logic.httpRetried = true
-                            logic.streamError = null
-                            logic.streamLoading = false
-                            logic.streamUrl = msg.removePrefix("__retry_http__:")
-                        } else {
-                            logic.streamError = logic.sanitizeStreamError(msg)
-                        }
-                    },
+                    onError = { msg -> logic.onStreamError(msg) },
                     modifier = Modifier.fillMaxSize(),
                     onControllerReady = { logic.exoPlayer = it; PlaybackBridge.player = it },
                 )
@@ -1113,6 +1245,8 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                     error = logic.danmakuError,
                     useRealStream = state.useRealStream,
                     onRetry = { logic.danmakuRetry += 1 },
+                    onSend = logic::sendDanmaku,
+                    canSend = s.platform == Platform.BILIBILI || s.platform == Platform.DOUYU,
                 )
             }
         }
@@ -1511,6 +1645,72 @@ private fun MiuixPlayerSettings(
             selected = areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
             backdrop = backdrop,
         ) { state.dmArea = areas[it].first; state.persist() }
+        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕速度")
+        val speeds = listOf(0.7f to "慢", 1f to "正常", 1.4f to "快")
+        MiuixOptionTabs(
+            tabs = speeds.map { it.second },
+            selected = speeds.indexOfFirst { it.first == state.dmSpeed }.coerceAtLeast(0),
+            backdrop = backdrop,
+        ) { state.dmSpeed = speeds[it].first; state.persist() }
+        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕样式")
+        top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "合并重复弹幕",
+                summary = "相同内容合并为一条并显示 ×N",
+                checked = state.dmMerge,
+                onCheckedChange = { state.dmMerge = it; state.persist() },
+            )
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "彩色弹幕",
+                summary = "滚动弹幕使用多色文字",
+                checked = state.dmColorful,
+                onCheckedChange = { state.dmColorful = it; state.persist() },
+            )
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "弹幕底衬",
+                summary = "滚动弹幕文字后的深色底",
+                checked = state.dmBackdrop,
+                onCheckedChange = { state.dmBackdrop = it; state.persist() },
+            )
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "弹幕省电模式",
+                summary = "减少同屏弹幕与列表条数",
+                checked = state.dmPowerSave,
+                onCheckedChange = { state.dmPowerSave = it; state.persist() },
+            )
+        }
+        if (state.danmuBlockedUsers.isNotEmpty()) {
+            top.yukonga.miuix.kmp.basic.SmallTitle("已屏蔽用户（点按解除）")
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.danmuBlockedUsers) { user ->
+                    top.yukonga.miuix.kmp.basic.Card(
+                        cornerRadius = 999.dp,
+                        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        onClick = { state.unblockDanmakuUser(user) },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            top.yukonga.miuix.kmp.basic.Text(user, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
+                            MiuixIcon(miuixSym("close"), contentDescription = "解除屏蔽", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
+                        }
+                    }
+                }
+            }
+        }
+        top.yukonga.miuix.kmp.basic.SmallTitle("播放续流")
+        top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "自动续流",
+                summary = "播放出错或卡顿时自动重新取流",
+                checked = state.autoHeal,
+                onCheckedChange = { state.autoHeal = it; state.persist() },
+            )
+            top.yukonga.miuix.kmp.preference.SwitchPreference(
+                title = "自动换台",
+                summary = "续流多次失败后自动换线路、降画质",
+                checked = state.autoSwitchLine,
+                onCheckedChange = { state.autoSwitchLine = it; state.persist() },
+            )
+        }
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -1673,6 +1873,63 @@ private fun MaterialPlayerSettings(
             "弹幕区域", areas.map { it.second },
             areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
         ) { state.dmArea = areas[it].first; state.persist() }
+        val speeds = listOf(0.7f to "慢", 1f to "正常", 1.4f to "快")
+        SectionTabs(
+            "弹幕速度", speeds.map { it.second },
+            speeds.indexOfFirst { it.first == state.dmSpeed }.coerceAtLeast(0),
+        ) { state.dmSpeed = speeds[it].first; state.persist() }
+
+        @Composable
+        fun MaterialSwitchRow(title: String, summary: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+            Surface(color = cs.surfaceBright, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                ListItem(
+                    headlineContent = { Text(title) },
+                    supportingContent = { Text(summary) },
+                    trailingContent = {
+                        Switch(
+                            checked = checked,
+                            onCheckedChange = null,
+                            thumbContent = {
+                                Icon(
+                                    imageVector = if (checked) Icons.Filled.Check else Icons.Filled.Close,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(SwitchDefaults.IconSize),
+                                )
+                            },
+                            colors = SwitchDefaults.colors(
+                                checkedIconColor = cs.primary,
+                                uncheckedIconColor = cs.surfaceContainerHighest,
+                            ),
+                        )
+                    },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { onChange(!checked) },
+                )
+            }
+        }
+        Text("弹幕样式", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
+        MaterialSwitchRow("合并重复弹幕", "相同内容合并为一条并显示 ×N", state.dmMerge) { state.dmMerge = it; state.persist() }
+        MaterialSwitchRow("彩色弹幕", "滚动弹幕使用多色文字", state.dmColorful) { state.dmColorful = it; state.persist() }
+        MaterialSwitchRow("弹幕底衬", "滚动弹幕文字后的深色底", state.dmBackdrop) { state.dmBackdrop = it; state.persist() }
+        MaterialSwitchRow("弹幕省电模式", "减少同屏弹幕与列表条数", state.dmPowerSave) { state.dmPowerSave = it; state.persist() }
+        if (state.danmuBlockedUsers.isNotEmpty()) {
+            Text("已屏蔽用户（点按解除）", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(state.danmuBlockedUsers) { user ->
+                    InputChip(
+                        selected = false,
+                        onClick = { state.unblockDanmakuUser(user) },
+                        label = { Text(user) },
+                        trailingIcon = {
+                            Icon(Icons.Filled.Close, contentDescription = "解除屏蔽", modifier = Modifier.size(InputChipDefaults.IconSize))
+                        },
+                    )
+                }
+            }
+        }
+        Text("播放续流", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
+        MaterialSwitchRow("自动续流", "播放出错或卡顿时自动重新取流", state.autoHeal) { state.autoHeal = it; state.persist() }
+        MaterialSwitchRow("自动换台", "续流多次失败后自动换线路、降画质", state.autoSwitchLine) { state.autoSwitchLine = it; state.persist() }
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -1711,6 +1968,26 @@ private fun MaterialExpressiveTabRow(tabs: List<String>, selected: Int, onSelect
 /** Danmaku list dispatcher (signature kept); each style has its own panel
  * implementation below (container, type scale, colours, retry button). */
 @Composable
+/** Common platform emoticon codes -> emoji, so bracket codes render as
+ * pictures instead of raw text. Unknown codes are left untouched. */
+internal fun replaceEmoticonCodes(text: String): String {
+    if (!text.contains('[')) return text
+    var out = text
+    for ((code, emoji) in EMOTICON_CODES) out = out.replace(code, emoji)
+    return out
+}
+
+private val EMOTICON_CODES = mapOf(
+    "[笑哭]" to "😂", "[大笑]" to "😆", "[微笑]" to "🙂", "[哭]" to "😭",
+    "[爱心]" to "❤️", "[比心]" to "🫰", "[点赞]" to "👍", "[鼓掌]" to "👏",
+    "[666]" to "🔥", "[火]" to "🔥", "[吃瓜]" to "🍉", "[狗头]" to "🐶",
+    "[滑稽]" to "🤪", "[doge]" to "🐶", "[妙啊]" to "😏", "[惊讶]" to "😲",
+    "[生气]" to "😡", "[无语]" to "😑", "[困]" to "😴", "[加油]" to "💪",
+    "[玫瑰]" to "🌹", "[礼物]" to "🎁", "[火箭]" to "🚀", "[星星]" to "⭐",
+)
+
+internal val DANMAKU_EMOJIS = listOf("😂", "❤️", "👍", "👏", "🔥", "🍉", "🐶", "🤪", "😲", "💪", "🎁", "🚀")
+
 fun DanmakuListPanel(
     lines: List<Pair<String, String>>,
     state: AppState,
@@ -1719,11 +1996,13 @@ fun DanmakuListPanel(
     error: String?,
     useRealStream: Boolean,
     onRetry: () -> Unit,
+    onSend: (String) -> Unit = {},
+    canSend: Boolean = false,
 ) {
     if (LocalMiuixStyle.current) {
-        MiuixDanmakuListPanel(lines, state, showDanmaku, phase, error, useRealStream, onRetry)
+        MiuixDanmakuListPanel(lines, state, showDanmaku, phase, error, useRealStream, onRetry, onSend, canSend)
     } else {
-        MaterialDanmakuListPanel(lines, state, showDanmaku, phase, error, useRealStream, onRetry)
+        MaterialDanmakuListPanel(lines, state, showDanmaku, phase, error, useRealStream, onRetry, onSend, canSend)
     }
 }
 
@@ -1755,9 +2034,11 @@ private fun MiuixDanmakuListPanel(
     error: String?,
     useRealStream: Boolean,
     onRetry: () -> Unit,
+    onSend: (String) -> Unit = {},
+    canSend: Boolean = false,
 ) {
     val mc = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme
-    val visible = if (state.danmuBlockKeywords.isEmpty()) lines else lines.filter { !state.isBlockedDanmaku(it.second) }
+    val visible = lines.filter { !state.isBlockedDanmaku(it.second, it.first) }
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1806,7 +2087,11 @@ private fun MiuixDanmakuListPanel(
                         androidx.compose.foundation.layout.FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { if (user.isNotBlank()) state.blockDanmakuUser(user) },
+                                ),
                         ) {
                             if (user.isNotBlank()) {
                                 top.yukonga.miuix.kmp.basic.Text(
@@ -1828,6 +2113,32 @@ private fun MiuixDanmakuListPanel(
                 }
             }
         }
+        // Send row (Miuix glass field + emoji strip); long-press a
+        // message above to block its sender.
+        if (showDanmaku) {
+            val sendState = androidx.compose.foundation.text.input.rememberTextFieldState()
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(DANMAKU_EMOJIS) { emoji ->
+                    top.yukonga.miuix.kmp.basic.TextButton(
+                        text = emoji,
+                        onClick = { sendState.setTextAndPlaceCursorAtEnd(sendState.text.toString() + emoji) },
+                    )
+                }
+            }
+            top.yukonga.miuix.kmp.glass.GlassTextField(
+                state = sendState,
+                label = if (canSend) "发送弹幕（需已登录该平台）" else "该平台暂不支持发送弹幕",
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (canSend && sendState.text.isNotBlank()) {
+                        top.yukonga.miuix.kmp.basic.TextButton(text = "发送", onClick = {
+                            onSend(sendState.text.toString())
+                            sendState.setTextAndPlaceCursorAtEnd("")
+                        })
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -1841,9 +2152,11 @@ private fun MaterialDanmakuListPanel(
     error: String?,
     useRealStream: Boolean,
     onRetry: () -> Unit,
+    onSend: (String) -> Unit = {},
+    canSend: Boolean = false,
 ) {
     val cs = MaterialTheme.colorScheme
-    val visible = if (state.danmuBlockKeywords.isEmpty()) lines else lines.filter { !state.isBlockedDanmaku(it.second) }
+    val visible = lines.filter { !state.isBlockedDanmaku(it.second, it.first) }
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1885,6 +2198,11 @@ private fun MaterialDanmakuListPanel(
                         androidx.compose.foundation.layout.FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.fillMaxWidth()
+                                .combinedClickable(
+                                    onClick = {},
+                                    onLongClick = { if (user.isNotBlank()) state.blockDanmakuUser(user) },
+                                ),
                         ) {
                             if (user.isNotBlank()) {
                                 Text(
@@ -1905,6 +2223,28 @@ private fun MaterialDanmakuListPanel(
                     }
                 }
             }
+        }
+        if (showDanmaku) {
+            var sendText by remember { mutableStateOf("") }
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                items(DANMAKU_EMOJIS) { emoji ->
+                    TextButton(onClick = { sendText += emoji }) { Text(emoji) }
+                }
+            }
+            OutlinedTextField(
+                value = sendText,
+                onValueChange = { sendText = it },
+                label = { Text(if (canSend) "发送弹幕（需已登录该平台）" else "该平台暂不支持发送弹幕") },
+                singleLine = true,
+                enabled = canSend,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (canSend && sendText.isNotBlank()) {
+                        TextButton(onClick = { onSend(sendText); sendText = "" }) { Text("发送") }
+                    }
+                },
+            )
         }
     }
 }
@@ -1960,6 +2300,7 @@ private fun rememberDanmakuItems(
     lines: List<Pair<Long, String>>,
     simulated: Boolean,
     clock: DanmakuClock,
+    maxItems: Int = 36,
 ): List<DanmakuRenderItem> {
     if (simulated) {
         return List(12) { i ->
@@ -1974,7 +2315,7 @@ private fun rememberDanmakuItems(
     }
     val spawnBySeq = remember { HashMap<Long, Float>() }
     val now = clock.rawSeconds
-    val recent = lines.takeLast(36)
+    val recent = lines.takeLast(maxItems)
     // First batch after the overlay appears: stagger spawn times into
     // the past so items are already spread across the picture instead
     // of all entering from the right edge at once. Items arriving
@@ -2006,11 +2347,24 @@ private fun rememberDanmakuItems(
 /** Horizontal position as a fraction of the overlay width. Live items
  * start at 1.05 (off the right edge) at spawn and move left at a
  * constant rate; simulated items keep the old endless loop. */
-private fun DanmakuClock.xFraction(item: DanmakuRenderItem, simulated: Boolean): Float =
+private fun DanmakuClock.xFraction(item: DanmakuRenderItem, simulated: Boolean, speedScale: Float = 1f): Float =
     if (simulated) {
-        1.05f - ((seconds.floatValue * 0.22f * item.speed + item.seq * 0.13f) % 1f) * 1.25f
+        1.05f - ((seconds.floatValue * 0.22f * item.speed * speedScale + item.seq * 0.13f) % 1f) * 1.25f
     } else {
-        1.05f - (seconds.floatValue - item.spawnSeconds) * 0.22f * 1.25f * item.speed
+        1.05f - (seconds.floatValue - item.spawnSeconds) * 0.22f * 1.25f * item.speed * speedScale
+    }
+
+private val DANMAKU_COLORS = listOf(
+    Color.White, Color(0xFFFFE082), Color(0xFF81D4FA), Color(0xFFA5D6A7),
+    Color(0xFFF48FB1), Color(0xFFFFAB91), Color(0xFFCE93D8),
+)
+
+private fun danmakuTextColor(state: AppState, seq: Long): Color =
+    if (state.dmColorful) {
+        DANMAKU_COLORS[((seq % DANMAKU_COLORS.size) + DANMAKU_COLORS.size).toInt() % DANMAKU_COLORS.size]
+            .copy(alpha = 0.95f * state.dmOpacity)
+    } else {
+        Color.White.copy(alpha = 0.95f * state.dmOpacity)
     }
 
 @Composable
@@ -2099,7 +2453,7 @@ private fun MaterialDanmakuGate(state: AppState, s: Streamer, logic: PlayerLogic
 @Composable
 private fun MiuixDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState, modifier: Modifier, simulated: Boolean) {
     val clock = rememberDanmakuClock(lines.isNotEmpty())
-    val items = rememberDanmakuItems(lines, simulated, clock)
+    val items = rememberDanmakuItems(lines, simulated, clock, maxItems = if (state.dmPowerSave) 12 else 36)
     val area = (state.dmArea.coerceIn(1, 4)) / 4f
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.clipToBounds()) {
         val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
@@ -2112,16 +2466,16 @@ private fun MiuixDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState
                 Box(
                     Modifier
                         .offset(y = laneTop)
-                        .graphicsLayer { translationX = wPx * clock.xFraction(item, simulated) },
+                        .graphicsLayer { translationX = wPx * clock.xFraction(item, simulated, state.dmSpeed) },
                 ) {
                     top.yukonga.miuix.kmp.basic.Text(
                         item.text,
-                        color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
+                        color = danmakuTextColor(state, item.seq),
                         style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body2.copy(fontSize = state.dmSize.sp),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius / 4))
+                            .background(Color.Black.copy(alpha = if (state.dmBackdrop) 0.22f * state.dmOpacity else 0f), RoundedCornerShape(top.yukonga.miuix.kmp.basic.CardDefaults.CornerRadius / 4))
                             .padding(horizontal = 3.dp),
                     )
                 }
@@ -2135,7 +2489,7 @@ private fun MiuixDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState
 @Composable
 private fun MaterialDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppState, modifier: Modifier, simulated: Boolean) {
     val clock = rememberDanmakuClock(lines.isNotEmpty())
-    val items = rememberDanmakuItems(lines, simulated, clock)
+    val items = rememberDanmakuItems(lines, simulated, clock, maxItems = if (state.dmPowerSave) 12 else 36)
     val area = (state.dmArea.coerceIn(1, 4)) / 4f
     androidx.compose.foundation.layout.BoxWithConstraints(modifier = modifier.clipToBounds()) {
         val wPx = with(androidx.compose.ui.platform.LocalDensity.current) { maxWidth.toPx() }
@@ -2145,16 +2499,16 @@ private fun MaterialDanmakuOverlay(lines: List<Pair<Long, String>>, state: AppSt
                 Box(
                     Modifier
                         .offset(y = laneTop)
-                        .graphicsLayer { translationX = wPx * clock.xFraction(item, simulated) },
+                        .graphicsLayer { translationX = wPx * clock.xFraction(item, simulated, state.dmSpeed) },
                 ) {
                     Text(
                         item.text,
-                        color = Color.White.copy(alpha = 0.95f * state.dmOpacity),
+                        color = danmakuTextColor(state, item.seq),
                         style = MaterialTheme.typography.bodyMedium.copy(fontSize = state.dmSize.sp),
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.22f * state.dmOpacity), MaterialTheme.shapes.extraSmall)
+                            .background(Color.Black.copy(alpha = if (state.dmBackdrop) 0.22f * state.dmOpacity else 0f), MaterialTheme.shapes.extraSmall)
                             .padding(horizontal = 3.dp),
                     )
                 }
