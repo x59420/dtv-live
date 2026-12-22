@@ -9,13 +9,36 @@ import java.security.MessageDigest
 /**
  * WebMsSDK signature generator aligned with `kotlin-danmaku-android`:
  * - Loads `shared/src/androidMain/resources/douyin/webmssdk.js`
- * - Evaluates `getMSSDKSignature(msStub, userAgent)` via QuickJs (same engine as demo)
+ * - Evaluates `getSignature(msStub)` via QuickJs (chenggx/douyin-parse-danmu bin/webmssdk.js)
  */
 internal class DouyinWebMsdkSignatureAndroid(
   private val appContext: Context,
 ) {
   companion object {
     private const val WEB_MSSDK_JS_RESOURCE = "douyin/webmssdk.js"
+
+    // chenggx/douyin-parse-danmu bin/webmssdk.js 入口 getSignature(md5)，需浏览器垫片。
+    private const val JS_SHIM = """
+      var window = this; var self = this; var module = { exports: {} }; var exports = module.exports;
+      var navigator = { userAgent: 'Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.5845.97 Safari/537.36 Core/1.116.567.400 QQBrowser/19.7.6764.400',
+        platform: 'Win32', language: 'zh-CN', languages: ['zh-CN'], cookieEnabled: true,
+        hardwareConcurrency: 8, deviceMemory: 8, maxTouchPoints: 0, vendor: 'Google Inc.',
+        appName: 'Netscape', appVersion: '5.0', product: 'Gecko', onLine: true, plugins: [], mimeTypes: [] };
+      var document = { cookie: '', referrer: 'https://live.douyin.com/', title: '',
+        documentElement: {}, body: {}, head: {},
+        createElement: function() { return { style: {}, getContext: function() { return null; },
+          setAttribute: function() {}, appendChild: function() {} }; },
+        getElementsByTagName: function() { return []; },
+        querySelector: function() { return null; }, addEventListener: function() {} };
+      var location = { href: 'https://live.douyin.com/', protocol: 'https:', host: 'live.douyin.com',
+        hostname: 'live.douyin.com', origin: 'https://live.douyin.com', pathname: '/', search: '', hash: '' };
+      var screen = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24, pixelDepth: 24 };
+      var localStorage = { getItem: function() { return null; }, setItem: function() {}, removeItem: function() {} };
+      var sessionStorage = localStorage;
+      var history = { length: 1 };
+      var performance = { now: function() { return Date.now(); }, timing: {}, getEntriesByType: function() { return []; } };
+      var XMLHttpRequest = function() {};
+    """
 
     private val MS_STUB_KEYS = listOf(
       "live_id",
@@ -72,12 +95,13 @@ internal class DouyinWebMsdkSignatureAndroid(
       val js = loadJs()
 
       QuickJs.create().use { qjs ->
+        qjs.evaluate(JS_SHIM)
         qjs.evaluate(js)
         var out = ""
         var attempt = 0
         while (attempt < 12) {
           attempt += 1
-          val expr = "getMSSDKSignature(${stub.toJsStringLiteral()}, ${userAgent.toJsStringLiteral()})"
+          val expr = "getSignature(${stub.toJsStringLiteral()})"
           val v = qjs.evaluate(expr)
           val sig = (v as? String).orEmpty().trim()
           if (sig.isNotBlank() && !sig.contains('-') && !sig.contains('=')) {

@@ -138,6 +138,15 @@ struct PlayerView: View {
                     }
                 }
             }
+            VStack {
+                Spacer()
+                HStack {
+                    noticeStack
+                    Spacer()
+                }
+                .padding(.leading, 12)
+                .padding(.bottom, controlsVisible ? 64 : 12)
+            }
             if controlsVisible {
                 VStack {
                     Spacer()
@@ -152,8 +161,39 @@ struct PlayerView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             withAnimation { controlsVisible.toggle() }
+            VStack {
+                Spacer()
+                HStack {
+                    noticeStack
+                    Spacer()
+                }
+                .padding(.leading, 12)
+                .padding(.bottom, controlsVisible ? 64 : 12)
+            }
             if controlsVisible { scheduleHideControls() }
         }
+    }
+
+    /// 礼物/进场小提示：视频左下最近 3 条，5 秒后淡出。
+    private var noticeStack: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            VStack(alignment: .leading, spacing: 6) {
+                ForEach(danmakuService.notices.suffix(3)) { notice in
+                    if timeline.date.timeIntervalSince(notice.date) < 5 {
+                        HStack(spacing: 6) {
+                            Image(systemName: notice.kind == .gift ? "gift.fill" : "person.fill.checkmark")
+                                .foregroundStyle(notice.kind == .gift ? .pink : .green)
+                            Text("\(notice.user) \(notice.content)").lineLimit(1)
+                        }
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    }
+                }
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var controlsBar: some View {
@@ -209,6 +249,11 @@ struct PlayerView: View {
         .padding(.horizontal, 12).padding(.bottom, 10)
     }
 
+    private var onlineText: String {
+        danmakuService.onlineCount > 0
+            ? "\(Streamer(platform: current.platform, roomId: current.roomId, name: "", title: "", viewers: danmakuService.onlineCount).viewerText) 在线"
+            : "\(current.viewerText) 人气"
+    }
     private var streamerRow: some View {
         HStack(spacing: 12) {
             AsyncImage(url: current.avatarURL ?? current.coverURL) { image in
@@ -225,7 +270,7 @@ struct PlayerView: View {
                 Text(current.title).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
                 HStack(spacing: 5) {
                     Circle().fill(current.isLive ? .red : .gray).frame(width: 7, height: 7)
-                    Text("\(current.platform.rawValue) · \(current.isLive ? "直播中 · \(current.viewerText) 人气" : "未开播")")
+                    Text("\(current.platform.rawValue) · \(current.isLive ? "直播中 · \(onlineText)" : "未开播")")
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }

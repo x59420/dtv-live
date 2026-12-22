@@ -19,6 +19,10 @@ enum DanmakuPhase: String {
 @Observable
 final class DanmakuService {
     var messages: [DanmakuMessage] = []
+    /// 礼物/进场小提示（最新在后，界面只露最近几条）。
+    var notices: [DanmakuMessage] = []
+    /// 在线人数（弹幕通道推送，0 表示还没拿到）。
+    var onlineCount = 0
     var phase: DanmakuPhase = .connecting
     var lastError: String?
 
@@ -33,6 +37,8 @@ final class DanmakuService {
         generation += 1
         stop()
         messages = []
+        notices = []
+        onlineCount = 0
         phase = .connecting
         lastError = nil
         task = Task { [weak self] in await self?.supervise(streamer) }
@@ -128,6 +134,16 @@ final class DanmakuService {
     fileprivate func onProtocolError() {
         protocolErrors += 1
         if protocolErrors >= 5 { phase = .degraded }
+    }
+    fileprivate func onNotice(user: String, content: String, kind: DanmakuMessage.Kind) {
+        onInbound()
+        guard !content.isEmpty else { return }
+        notices.append(DanmakuMessage(user: user.isEmpty ? "匿名" : user, content: content, kind: kind))
+        if notices.count > 30 { notices.removeFirst(notices.count - 30) }
+    }
+    fileprivate func onOnline(_ count: Int) {
+        onInbound()
+        if count > 0 { onlineCount = count }
     }
     fileprivate func onMessage(user: String, content: String) {
         onInbound()
@@ -342,9 +358,12 @@ extension DanmakuService {
                         guard let inflated = DanmakuInflate.zlib(packet.body) else { continue }
                         for inner in Self.biliParsePackets(inflated) where inner.op == 5 {
                             if let msg = Self.biliDecodeChat(inner.body) { onMessage(user: msg.0, content: msg.1) }
+                            else { biliHandleEvent(inner.body) }
                         }
                     } else if let msg = Self.biliDecodeChat(packet.body) {
                         onMessage(user: msg.0, content: msg.1)
+                    } else {
+                        biliHandleEvent(packet.body)
                     }
                 default: break
                 }
@@ -449,6 +468,22 @@ extension DanmakuService {
         }
         return out
     }
+    fileprivate func biliHandleEvent(_ body: Data) {
+        guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return }
+        let cmd = root.string("cmd")
+        let data = root.dict("data")
+        if cmd.hasPrefix("SEND_GIFT") {
+            let num = max(data.int("num"), 1)
+            onNotice(user: data.string("uname"),
+                     content: "送出 \(data.string("giftName")) ×\(num)", kind: .gift)
+        } else if cmd.hasPrefix("INTERACT_WORD") {
+            onNotice(user: data.string("uname"), content: "进入直播间", kind: .entry)
+        } else if cmd.hasPrefix("WATCHED_CHANGE") {
+            onOnline(data.int("num"))
+        } else if cmd.hasPrefix("ONLINE_RANK_COUNT") {
+            onOnline(data.int("count"))
+        }
+    }
     fileprivate static func biliDecodeChat(_ body: Data) -> (String, String)? {
         guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any],
               root.string("cmd").hasPrefix("DANMU_MSG"),
@@ -483,7 +518,12 @@ extension DanmakuService {
         while !Task.isCancelled {
             let data = try await socket.receive()
             onInbound()
-            for msg in Self.douyuDecode(data) { onMessage(user: msg.0, content: msg.1) }
+            for msg in Self.douyuDecode(data) {
+                switch msg.2 {
+                case .chat: onMessage(user: msg.0, content: msg.1)
+                default: onNotice(user: msg.0, content: msg.1, kind: msg.2)
+                }
+            }
         }
         throw CancellationError()
     }
@@ -502,9 +542,9 @@ extension DanmakuService {
         return data
     }
 
-    fileprivate static func douyuDecode(_ data: Data) -> [(String, String)] {
+    fileprivate static func douyuDecode(_ data: Data) -> [(String, String, DanmakuMessage.Kind)] {
         let bytes = [UInt8](data)
-        var out: [(String, String)] = []
+        var out: [(String, String, DanmakuMessage.Kind)] = []
         var offset = 0
         while offset + 4 <= bytes.count {
             let declared = Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
@@ -520,9 +560,16 @@ extension DanmakuService {
                         .replacingOccurrences(of: "@S", with: "/")
                         .replacingOccurrences(of: "@A", with: "@")
                 }
+                let nick = map["nn"] ?? ""
+                let name = nick.isEmpty ? "匿名" : nick
                 if map["type"] == "chatmsg", let txt = map["txt"], !txt.isEmpty {
-                    let nick = map["nn"] ?? ""
-                    out.append((nick.isEmpty ? "匿名" : nick, txt))
+                    out.append((name, txt, .chat))
+                } else if map["type"] == "dgb" {
+                    let gift = map["gfn"] ?? "礼物"
+                    let hits = map["hits"] ?? "1"
+                    out.append((name, "送出 \(gift) ×\(hits)", .gift))
+                } else if map["type"] == "uenter" {
+                    out.append((name, "进入直播间", .entry))
                 }
             }
             offset += packetSize
@@ -915,9 +962,29 @@ extension DanmakuService {
                                                       payload: Data(response.internalExt.utf8))
                 try? await socket.send(ack)
             }
-            for message in response.messages where message.method == "WebcastChatMessage" {
-                if let chat = DouyinProto.decodeChat(message.payload) {
-                    onMessage(user: chat.0, content: chat.1)
+            for message in response.messages {
+                switch message.method {
+                case "WebcastChatMessage":
+                    if let chat = DouyinProto.decodeChat(message.payload) {
+                        onMessage(user: chat.0, content: chat.1)
+                    }
+                case "WebcastGiftMessage":
+                    if let gift = DouyinProto.decodeGift(message.payload) {
+                        onNotice(user: gift.0, content: gift.1, kind: .gift)
+                    }
+                case "WebcastMemberMessage":
+                    if let member = DouyinProto.decodeMember(message.payload) {
+                        onNotice(user: member.0, content: "进入直播间", kind: .entry)
+                        onOnline(member.1)
+                    }
+                case "WebcastSocialMessage":
+                    if let nick = DouyinProto.decodeSocial(message.payload) {
+                        onNotice(user: nick, content: "关注了主播", kind: .entry)
+                    }
+                case "WebcastRoomUserSeqMessage":
+                    onOnline(DouyinProto.decodeOnline(message.payload))
+                default:
+                    break
                 }
             }
         }
@@ -992,9 +1059,29 @@ extension DanmakuService {
             .replacingOccurrences(of: "%20", with: "+") ?? string
     }
 
-    /// WebMsSDK signature：安卓靠 QuickJs 跑 resources/douyin/webmssdk.js 的 getMSSDKSignature。
-    /// 该 JS 资源安卓仓库里同样缺失（见记忆），iOS 这里用 JavaScriptCore 跑 Bundle 里的
-    /// webmssdk.js；资源没放进包时明确报错，不假装连上。放法：把 webmssdk.js 加进 DTV 资源即可。
+    static let douyinJsShim = """
+    var window = this; var self = this; var module = { exports: {} }; var exports = module.exports;
+    var navigator = { userAgent: '\(douyinUA)', platform: 'Win32', language: 'zh-CN',
+      languages: ['zh-CN'], cookieEnabled: true, hardwareConcurrency: 8, deviceMemory: 8,
+      maxTouchPoints: 0, vendor: 'Google Inc.', appName: 'Netscape', appVersion: '5.0',
+      product: 'Gecko', onLine: true, plugins: [], mimeTypes: [] };
+    var document = { cookie: '', referrer: 'https://live.douyin.com/', title: '',
+      documentElement: {}, body: {}, head: {},
+      createElement: function() { return { style: {}, getContext: function() { return null; },
+        setAttribute: function() {}, appendChild: function() {} }; },
+      getElementsByTagName: function() { return []; },
+      querySelector: function() { return null; }, addEventListener: function() {} };
+    var location = { href: 'https://live.douyin.com/', protocol: 'https:', host: 'live.douyin.com',
+      hostname: 'live.douyin.com', origin: 'https://live.douyin.com', pathname: '/', search: '', hash: '' };
+    var screen = { width: 1920, height: 1080, availWidth: 1920, availHeight: 1040, colorDepth: 24, pixelDepth: 24 };
+    var localStorage = { getItem: function() { return null; }, setItem: function() {}, removeItem: function() {} };
+    var sessionStorage = localStorage;
+    var history = { length: 1 };
+    var performance = { now: function() { return Date.now(); }, timing: {}, getEntriesByType: function() { return []; } };
+    var XMLHttpRequest = function() {};
+    """
+    /// WebMsSDK signature：JavaScriptCore 跑 Bundle 里的 webmssdk.js
+    /// （chenggx/douyin-parse-danmu bin/webmssdk.js，入口 getSignature）。
     private static func douyinSignature(roomId: String, userUniqueId: String) throws -> String {
         let keys = ["live_id", "aid", "version_code", "webcast_sdk_version", "room_id", "sub_room_id",
                     "sub_channel_id", "did_rule", "user_unique_id", "device_platform", "device_type",
@@ -1006,13 +1093,16 @@ extension DanmakuService {
         let stub = DanmakuHTTP.md5Hex(keys.map { "\($0)=\(values[$0] ?? "")" }.joined(separator: ","))
         guard let url = Bundle.main.url(forResource: "webmssdk", withExtension: "js"),
               let js = try? String(contentsOf: url, encoding: .utf8) else {
-            throw APIError.unsupported("抖音弹幕缺 webmssdk.js 签名资源（安卓仓库同样缺失），放进 App Bundle 后可用")
+            throw APIError.unsupported("抖音弹幕缺 webmssdk.js 签名资源")
         }
         guard let context = JSContext() else { throw APIError.unsupported("抖音签名 JSContext 创建失败") }
+        // chenggx/douyin-parse-danmu 的 bin/webmssdk.js 入口是 getSignature(md5)，
+        // 需要浏览器环境垫片（window/navigator/document/module）。
+        context.evaluateScript(Self.douyinJsShim)
         context.evaluateScript(js)
         for _ in 0..<12 {
-            let sig = context.objectForKeyedSubscript("getMSSDKSignature")?
-                .call(withArguments: [stub, douyinUA])?.toString()?
+            let sig = context.objectForKeyedSubscript("getSignature")?
+                .call(withArguments: [stub])?.toString()?
                 .trimmingCharacters(in: .whitespaces) ?? ""
             if !sig.isEmpty, !sig.contains("-"), !sig.contains("="), sig != "undefined" { return sig }
         }
@@ -1153,6 +1243,75 @@ enum DouyinProto {
         return (nick.isEmpty ? "匿名" : nick, content)
     }
 
+    /// 礼物：user=7、gift=15（name 在 gift 子消息里）、repeat_count=5。
+    static func decodeGift(_ data: Data) -> (String, String)? {
+        var reader = Reader(bytes: [UInt8](data))
+        var nick = "", giftName = "", count: Int64 = 1
+        while let (field, wire) = reader.tag() {
+            switch field {
+            case 5: if wire == 0 { count = reader.varint() ?? 1 } else if !reader.skip(wire: wire) { return nil }
+            case 7:
+                if wire == 2, let user = reader.bytesValue() { nick = decodeUserNick(user) }
+                else if wire != 2, !reader.skip(wire: wire) { return nil }
+            case 15:
+                if wire == 2, let gift = reader.bytesValue() { giftName = decodeGiftName(gift) }
+                else if wire != 2, !reader.skip(wire: wire) { return nil }
+            default: if !reader.skip(wire: wire) { return nil }
+            }
+        }
+        guard !nick.isEmpty else { return nil }
+        return (nick, "送出 \(giftName.isEmpty ? "礼物" : giftName) ×\(max(count, 1))")
+    }
+    private static func decodeGiftName(_ data: Data) -> String {
+        var reader = Reader(bytes: [UInt8](data))
+        var best = ""
+        while let (field, wire) = reader.tag() {
+            if wire == 2, let value = reader.stringValue() {
+                if !value.hasPrefix("http"), value.count >= 2, value.count <= 20,
+                   best.isEmpty || field == 16 { best = value }
+            } else if !reader.skip(wire: wire) { return best }
+        }
+        return best
+    }
+    /// 进场：user=2、member_count=3（在线人数）。
+    static func decodeMember(_ data: Data) -> (String, Int)? {
+        var reader = Reader(bytes: [UInt8](data))
+        var nick = "", count: Int64 = 0
+        while let (field, wire) = reader.tag() {
+            switch field {
+            case 2:
+                if wire == 2, let user = reader.bytesValue() { nick = decodeUserNick(user) }
+                else if wire != 2, !reader.skip(wire: wire) { return nil }
+            case 3: if wire == 0 { count = reader.varint() ?? 0 } else if !reader.skip(wire: wire) { return nil }
+            default: if !reader.skip(wire: wire) { return nil }
+            }
+        }
+        guard !nick.isEmpty else { return nil }
+        return (nick, Int(count))
+    }
+    static func decodeSocial(_ data: Data) -> String? {
+        var reader = Reader(bytes: [UInt8](data))
+        while let (field, wire) = reader.tag() {
+            if field == 2, wire == 2, let user = reader.bytesValue() {
+                let nick = decodeUserNick(user)
+                return nick.isEmpty ? nil : nick
+            }
+            if !reader.skip(wire: wire) { return nil }
+        }
+        return nil
+    }
+    /// 在线人数：total=2，popularity=5 兜底。
+    static func decodeOnline(_ data: Data) -> Int {
+        var reader = Reader(bytes: [UInt8](data))
+        var total: Int64 = 0, popularity: Int64 = 0
+        while let (field, wire) = reader.tag() {
+            if wire == 0, field == 2 || field == 5 {
+                let value = reader.varint() ?? 0
+                if field == 2 { total = value } else { popularity = value }
+            } else if !reader.skip(wire: wire) { break }
+        }
+        return Int(total > 0 ? total : popularity)
+    }
     private static func decodeUserNick(_ data: Data) -> String {
         var reader = Reader(bytes: [UInt8](data))
         while let (field, wire) = reader.tag() {

@@ -43,8 +43,10 @@ struct LiveCategory: Identifiable, Hashable {
 }
 
 struct DanmakuMessage: Identifiable {
+    enum Kind { case chat, gift, entry }
     let id = UUID()
     var user: String
     var content: String
+    var kind: Kind = .chat
     var date = Date()
 }
