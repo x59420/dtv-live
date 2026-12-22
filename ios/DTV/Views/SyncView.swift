@@ -319,16 +319,16 @@ final class LanSyncShareServer {
                 switch state {
                 case .ready:
                     let actualPort = Int(listener.port?.rawValue ?? port.rawValue)
-                    shareInfo = LanSync.ShareInfo(port: actualPort, hosts: LanSync.lanHosts(),
+                    self.shareInfo = LanSync.ShareInfo(port: actualPort, hosts: LanSync.lanHosts(),
                                                   token: LanSync.defaultToken)
                 case .failed(let error):
-                    if triedFixedPort {
+                    if self.triedFixedPort {
                         // 固定端口被占就退到随机端口，Bonjour TXT 里带实际端口（照安卓）。
-                        triedFixedPort = false
-                        listen(on: .any)
+                        self.triedFixedPort = false
+                        self.listen(on: .any)
                     } else {
-                        lastError = "开始共享失败：\(error.localizedDescription)"
-                        stop()
+                        self.lastError = "开始共享失败：\(error.localizedDescription)"
+                        self.stop()
                     }
                 default:
                     break
@@ -372,7 +372,7 @@ final class LanSyncShareServer {
                     receiveNext()
                     return
                 }
-                respond(connection, request: String(decoding: buffer, as: UTF8.self))
+                self.respond(connection, request: String(decoding: buffer, as: UTF8.self))
                 }
             }
         }
