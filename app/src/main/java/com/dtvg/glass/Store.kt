@@ -798,10 +798,31 @@ class AppState(context: Context) {
         miniStreamer = null
         recent.remove(s.key)
         recent.add(0, s.key)
+        updateContinueShortcut(currentStreamer ?: s)
         while (recent.size > 20) recent.removeAt(recent.lastIndex)
         persist()
         screen = Screen.PLAYER
     }
+    /** Keep the launcher "继续观看" dynamic shortcut labelled with the
+     * most recent streamer. */
+    private fun updateContinueShortcut(s: Streamer) {
+        runCatching {
+            val manager = localContext.getSystemService(android.content.pm.ShortcutManager::class.java)
+                ?: return
+            val intent = android.content.Intent(localContext, MainActivity::class.java).apply {
+                action = android.content.Intent.ACTION_VIEW
+                putExtra(MainActivity.EXTRA_SHORTCUT_ACTION, "continue")
+            }
+            val shortcut = android.content.pm.ShortcutInfo.Builder(localContext, "continue")
+                .setShortLabel("继续观看")
+                .setLongLabel("继续观看 ${s.displayName}")
+                .setIcon(android.graphics.drawable.Icon.createWithResource(localContext, R.drawable.ic_launcher))
+                .setIntent(intent)
+                .build()
+            manager.dynamicShortcuts = listOf(shortcut)
+        }
+    }
+
     fun backFromPlayer() {
         // Back (top-left arrow or system back) only returns to the previous page.
         currentStreamer = null

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="continue"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="继续观看"
+        android:shortcutLongLabel="继续观看上次直播">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.dtvg.glass"
+            android:targetClass="com.dtvg.glass.MainActivity">
+            <extra android:name="shortcut_action" android:value="continue" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="search"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="搜索主播"
+        android:shortcutLongLabel="搜索主播">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.dtvg.glass"
+            android:targetClass="com.dtvg.glass.MainActivity">
+            <extra android:name="shortcut_action" android:value="search" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="followed"
+        android:enabled="true"
+        android:icon="@drawable/ic_launcher"
+        android:shortcutShortLabel="我的关注"
+        android:shortcutLongLabel="我的关注">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="com.dtvg.glass"
+            android:targetClass="com.dtvg.glass.MainActivity">
+            <extra android:name="shortcut_action" android:value="followed" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

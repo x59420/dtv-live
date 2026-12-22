@@ -138,7 +138,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
     // PlayerLogic / rememberPlayerLogic below (stream loading, exoPlayer
     // lifecycle, danmaku connection; no UI of any kind).
     val s = state.currentStreamer ?: return
-    val logic = rememberPlayerLogic(state, s)
+    val logic = rememberPlayerLogic(state, s, onExit)
     if (LocalMiuixStyle.current) {
         MiuixPlayerScreen(state, s, logic, onExit)
     } else {
@@ -209,6 +209,116 @@ private class PlayerLogic(
     // Merged danmaku counts by overlay sequence.
     val danmakuMergeCounts = mutableMapOf<Long, Int>()
     val danmakuMergeBase = mutableMapOf<Long, String>()
+    var onExit: () -> Unit = {}
+    /** Sleep timer minutes remaining (0 = off). */
+    var sleepMinutes by mutableStateOf(0)
+    private var sleepJob: kotlinx.coroutines.Job? = null
+    /** Audio-only mode: video track disabled, cover shown. */
+    var audioOnly by mutableStateOf(false)
+    /** Loudness boost in dB (0 / 6 / 12). */
+    var volumeBoostDb by mutableStateOf(0)
+    private var loudness: android.media.audiofx.LoudnessEnhancer? = null
+
+    fun setSleepTimer(minutes: Int) {
+        sleepJob?.cancel()
+        sleepMinutes = minutes
+        if (minutes <= 0) {
+            state.toast("定时关闭已取消")
+            return
+        }
+        state.toast("将在 $minutes 分钟后停止播放")
+        sleepJob = scope.launch {
+            var remaining = minutes
+            while (remaining > 0) {
+                kotlinx.coroutines.delay(60_000L)
+                remaining -= 1
+                sleepMinutes = remaining
+            }
+            exoPlayer?.pause()
+            paused = true
+            state.toast("定时关闭：已停止播放")
+            onExit()
+        }
+    }
+
+    fun applyAudioOnly() {
+        val p = exoPlayer as? androidx.media3.exoplayer.ExoPlayer ?: return
+        runCatching {
+            p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
+                .setTrackTypeDisabled(androidx.media3.common.C.TRACK_TYPE_VIDEO, audioOnly)
+                .build()
+        }
+    }
+
+    fun applyVolumeBoost() {
+        val p = exoPlayer as? androidx.media3.exoplayer.ExoPlayer ?: return
+        runCatching {
+            if (volumeBoostDb <= 0) {
+                loudness?.enabled = false
+                loudness?.release()
+                loudness = null
+            } else {
+                val fx = loudness ?: android.media.audiofx.LoudnessEnhancer(p.audioSessionId)
+                    .also { loudness = it }
+                fx.setTargetGain(volumeBoostDb * 100)
+                fx.enabled = true
+            }
+        }
+    }
+
+    /** Capture the current video frame into Pictures/DTV. */
+    fun screenshot() {
+        val activity = ctx as? android.app.Activity
+        if (activity == null) {
+            state.toast("截图失败")
+            return
+        }
+        scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val bitmap = runCatching {
+                var best: android.view.TextureView? = null
+                fun walk(v: android.view.View) {
+                    if (v is android.view.TextureView && v.width > 0) best = v
+                    if (v is android.view.ViewGroup) {
+                        for (i in 0 until v.childCount) walk(v.getChildAt(i))
+                    }
+                }
+                walk(activity.window.decorView)
+                best?.bitmap
+            }.getOrNull()
+            if (bitmap == null) {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                    state.toast("截图失败：没有可截取的画面")
+                }
+                return@launch
+            }
+            val saved = runCatching {
+                val name = "DTV_${System.currentTimeMillis()}.jpg"
+                val values = android.content.ContentValues().apply {
+                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, name)
+                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(
+                        android.provider.MediaStore.Images.Media.RELATIVE_PATH,
+                        android.os.Environment.DIRECTORY_PICTURES + "/DTV",
+                    )
+                    put(android.provider.MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val resolver = ctx.contentResolver
+                val uri = resolver.insert(
+                    android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values,
+                ) ?: error("insert failed")
+                resolver.openOutputStream(uri)?.use { out ->
+                    bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 92, out)
+                }
+                values.clear()
+                values.put(android.provider.MediaStore.Images.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            }.getOrDefault(false)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                state.toast(if (saved) "截图已保存到相册 Pictures/DTV" else "截图保存失败")
+            }
+        }
+    }
 
     fun sanitizeStreamError(msg: String?): String {
         val m = msg?.trim().orEmpty()
@@ -372,11 +482,12 @@ private class PlayerLogic(
  * exoPlayer foreground/background lifecycle, danmaku connection, control
  * auto-hide timing and the fullscreen system effect. Renders nothing. */
 @Composable
-private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
+private fun rememberPlayerLogic(state: AppState, s: Streamer, onExit: () -> Unit = {}): PlayerLogic {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val sysControls = remember(ctx) { SystemControls(ctx) }
     val scope = rememberCoroutineScope()
     val logic = remember(s.key) { PlayerLogic(state, s, scope, ctx, sysControls) }
+    logic.onExit = onExit
     logic.inPip = state.inPiP || (ctx as? android.app.Activity)?.isInPictureInPictureMode == true
     LaunchedEffect(s.key) { state.layoutSeg = state.defaultRatio; state.dmArea = state.defaultDmArea }
     LaunchedEffect(logic.controlsVisible, logic.controlsTick) {
@@ -487,6 +598,8 @@ private fun rememberPlayerLogic(state: AppState, s: Streamer): PlayerLogic {
             }
         }
     }
+    LaunchedEffect(logic.audioOnly, logic.exoPlayer) { logic.applyAudioOnly() }
+    LaunchedEffect(logic.volumeBoostDb, logic.exoPlayer) { logic.applyVolumeBoost() }
     androidx.compose.runtime.DisposableEffect(s.key) {
         onDispose { PlaybackBridge.player = null }
     }
@@ -779,6 +892,14 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                 }
             }
             }
+            if (logic.audioOnly && !logic.inPip) {
+                Box(Modifier.fillMaxSize()) {
+                    RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                        top.yukonga.miuix.kmp.basic.Text("纯音频模式", color = Color.White, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline2, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
             MiuixDanmakuGate(state, s, logic, splitLayout)
         }
         }
@@ -1038,6 +1159,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                 MiuixPlayerSettings(
                     state, { logic.showSheet = false }, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
                     streamer = s,
+                    logic = logic,
                     capDp = sheetCapDp,
                     backdrop = playerBackdrop,
                     showDanmaku = logic.showDanmaku,
@@ -1221,6 +1343,14 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                     }
                 }
             }
+            }
+            if (logic.audioOnly && !logic.inPip) {
+                Box(Modifier.fillMaxSize()) {
+                    RemoteImage(s.cover ?: s.avatar, s.key, s.name, Modifier.fillMaxSize())
+                    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)), contentAlignment = Alignment.Center) {
+                        Text("纯音频模式", color = Color.White, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
             MaterialDanmakuGate(state, s, logic, splitLayout)
         }
@@ -1410,6 +1540,7 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                 MaterialPlayerSettings(
                     state, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
                     streamer = s,
+                    logic = logic,
                     showDanmaku = logic.showDanmaku,
                     onShowDanmakuChange = { on ->
                         logic.showDanmaku = on
@@ -1531,6 +1662,7 @@ private fun MiuixPlayerSettings(
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     capDp: androidx.compose.runtime.MutableFloatState,
     streamer: Streamer? = null,
+    logic: PlayerLogic? = null,
     showDanmaku: Boolean = true,
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
@@ -1735,6 +1867,41 @@ private fun MiuixPlayerSettings(
                 },
             )
         }
+        if (logic != null) {
+            top.yukonga.miuix.kmp.basic.SmallTitle("定时关闭")
+            val sleepTabs = listOf(0 to "关闭", 15 to "15分钟", 30 to "30分钟", 60 to "60分钟", 90 to "90分钟")
+            MiuixOptionTabs(
+                tabs = sleepTabs.map { it.second },
+                selected = sleepTabs.indexOfFirst { it.first == logic.sleepMinutes }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { logic.setSleepTimer(sleepTabs[it].first) }
+            top.yukonga.miuix.kmp.basic.SmallTitle("音量增强")
+            val boostTabs = listOf(0 to "关闭", 6 to "+6dB", 12 to "+12dB")
+            MiuixOptionTabs(
+                tabs = boostTabs.map { it.second },
+                selected = boostTabs.indexOfFirst { it.first == logic.volumeBoostDb }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { logic.volumeBoostDb = boostTabs[it].first; logic.applyVolumeBoost() }
+            top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "纯音频模式",
+                    summary = "关闭视频画面，只播放声音（省流量）",
+                    checked = logic.audioOnly,
+                    onCheckedChange = { logic.audioOnly = it; logic.applyAudioOnly() },
+                )
+            }
+            top.yukonga.miuix.kmp.basic.Card(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = { logic.screenshot() },
+            ) {
+                top.yukonga.miuix.kmp.basic.Text(
+                    "截取当前画面",
+                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1,
+                    color = c.onSurface,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+        }
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -1785,6 +1952,7 @@ private fun MaterialPlayerSettings(
     selectedQuality: String?,
     reload: (String?, String?) -> Unit,
     streamer: Streamer? = null,
+    logic: PlayerLogic? = null,
     showDanmaku: Boolean = true,
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
@@ -1974,6 +2142,29 @@ private fun MaterialPlayerSettings(
                     TextButton(onClick = { state.setRemark(streamer, remarkText) }) { Text("保存") }
                 },
             )
+        }
+        if (logic != null) {
+            val sleepTabs = listOf(0 to "关闭", 15 to "15分钟", 30 to "30分钟", 60 to "60分钟", 90 to "90分钟")
+            SectionTabs(
+                "定时关闭", sleepTabs.map { it.second },
+                sleepTabs.indexOfFirst { it.first == logic.sleepMinutes }.coerceAtLeast(0),
+            ) { logic.setSleepTimer(sleepTabs[it].first) }
+            val boostTabs = listOf(0 to "关闭", 6 to "+6dB", 12 to "+12dB")
+            SectionTabs(
+                "音量增强", boostTabs.map { it.second },
+                boostTabs.indexOfFirst { it.first == logic.volumeBoostDb }.coerceAtLeast(0),
+            ) { logic.volumeBoostDb = boostTabs[it].first; logic.applyVolumeBoost() }
+            MaterialSwitchRow("纯音频模式", "关闭视频画面，只播放声音（省流量）", logic.audioOnly) {
+                logic.audioOnly = it; logic.applyAudioOnly()
+            }
+            Surface(color = cs.surfaceBright, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+                ListItem(
+                    headlineContent = { Text("截取当前画面") },
+                    supportingContent = { Text("保存到相册 Pictures/DTV") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable { logic.screenshot() },
+                )
+            }
         }
         Spacer(Modifier.height(16.dp))
     }
