@@ -11,6 +11,7 @@ struct PlayerView: View {
     @State private var error: String?
     @State private var switching = false
     @State private var showSettings = false
+    @State private var stopTask: Task<Void, Never>?
     @AppStorage("danmakuEnabled") private var danmakuEnabled = true
     @AppStorage("blockWords") private var blockWords = ""
 
@@ -42,7 +43,7 @@ struct PlayerView: View {
                 case .vlc:
                     #if canImport(VLCKit)
                     if let player = engine.vlcPlayer {
-                        VLCPlayerView(player: player)
+                        VLCPlayerView(player: player, engine: engine)
                     } else {
                         ProgressView().tint(.white)
                     }
@@ -51,6 +52,10 @@ struct PlayerView: View {
                     #endif
                 }
                 if switching { ProgressView().tint(.white) }
+                if let failure = engine.failure {
+                    ContentUnavailableView("播放失败", systemImage: "play.slash", description: Text(failure))
+                        .foregroundStyle(.white)
+                }
                 if danmakuEnabled { DanmakuOverlay(messages: visibleDanmaku) }
             }
             .aspectRatio(16 / 9, contentMode: .fit)
@@ -130,9 +135,15 @@ struct PlayerView: View {
         .onChange(of: danmakuEnabled) { _, enabled in
             if enabled { danmakuService.start(streamer) } else { danmakuService.stop() }
         }
+        .onAppear { stopTask?.cancel() }
         .onDisappear {
             danmakuService.stop()
-            engine.stop()
+            // 全屏模态也会触发 onDisappear：延迟停播，回来（onAppear）就取消。
+            stopTask?.cancel()
+            stopTask = Task {
+                try? await Task.sleep(for: .seconds(1))
+                if !Task.isCancelled { engine.stop() }
+            }
         }
     }
 
@@ -168,8 +179,15 @@ struct PlayerView: View {
         switching = true
         defer { switching = false }
         do {
-            let resolved = try await PlaybackService.shared.resolve(
-                streamer, qualityId: newQualityId, lineId: newLineId)
+            let resolved: ResolvedPlayback
+            do {
+                resolved = try await PlaybackService.shared.resolve(
+                    streamer, qualityId: newQualityId, lineId: newLineId)
+            } catch {
+                // 线路/画质两次请求间轮换时以默认重试一次再报错。
+                resolved = try await PlaybackService.shared.resolve(
+                    streamer, qualityId: nil, lineId: nil)
+            }
             qualityId = resolved.qualityId ?? newQualityId
             lineId = resolved.lineId ?? newLineId
             error = nil
@@ -186,14 +204,23 @@ struct DanmakuOverlay: View {
     @AppStorage("danmakuFontSize") private var fontSize = 15.0
     var body: some View {
         GeometryReader { proxy in
-            ForEach(Array(messages.suffix(12).enumerated()), id: \.element.id) { index, message in
-                Text(message.content)
-                    .font(.system(size: fontSize, weight: .semibold))
-                    .foregroundStyle(.white.opacity(opacity))
-                    .shadow(radius: 2)
-                    .position(x: proxy.size.width * 0.72, y: 24 + CGFloat(index % 6) * 26)
+            TimelineView(.animation) { timeline in
+                ForEach(Array(messages.suffix(18).enumerated()), id: \.element.id) { index, message in
+                    let age = timeline.date.timeIntervalSince(message.date)
+                    let progress = min(max(age / 8, 0), 1)
+                    Text(message.content)
+                        .font(.system(size: fontSize, weight: .semibold))
+                        .foregroundStyle(.white.opacity(opacity))
+                        .shadow(radius: 2)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .position(x: proxy.size.width * (1.1 - 1.2 * progress),
+                                  y: 20 + CGFloat(index % 6) * (fontSize + 8))
+                        .opacity(age > 8 ? 0 : 1)
+                }
             }
         }
         .allowsHitTesting(false)
+        .clipped()
     }
 }

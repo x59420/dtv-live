@@ -36,7 +36,11 @@ struct ResolvedPlayback {
     var lineId: String?
     /// 播放内核要带的请求头（Referer / User-Agent / Cookie），各平台照安卓取流请求。
     var headers: [String: String] = [:]
-    var isFLV: Bool { url.absoluteString.lowercased().contains(".flv") }
+    /// 显式协议（不靠 URL 猜）：flv 走 VLCKit，hls 走 AVPlayer。
+    var format: String = ""
+    var isFLV: Bool {
+        format.isEmpty ? url.absoluteString.lowercased().contains(".flv") : format == "flv"
+    }
 }
 
 /// 抖音 enter 接口拿到的真实 roomId，供弹幕 WS 用（安卓是 prime() 内存传，这里落 UserDefaults）。
@@ -177,7 +181,7 @@ extension PlaybackService {
         async throws -> (options: PlaybackOptions, candidates: [BiliCandidate], actualQualityId: String?) {
         let quality = qn ?? 10000
         let root = try await PlaybackHTTP.json(
-            "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=\(roomId)&protocol=0,1&format=0,1,2&codec=0,1&qn=\(quality)&platform=web",
+            "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=\(roomId)&protocol=0,1&format=0,1,2&codec=0&qn=\(quality)&platform=web",
             headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"])
         guard root.int("code") == 0 else { throw APIError.unsupported("B站播放地址获取失败: code=\(root.int("code"))") }
         let playurl = root.dict("data").dict("playurl_info").dict("playurl")
@@ -252,7 +256,7 @@ extension PlaybackService {
         guard let url = URL(string: selected.urlString) else { throw APIError.badURL }
         return ResolvedPlayback(url: url, qualityId: selected.currentQualityId ?? qualityId ?? data.actualQualityId,
                                 lineId: selected.lineId,
-                                headers: ["Referer": "https://live.bilibili.com/", "User-Agent": "Mozilla/5.0"])
+                                headers: ["Referer": "https://live.bilibili.com/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"], format: selected.lineId.hasPrefix("HLS") ? "hls" : "flv")
     }
 
     fileprivate static func biliFriendlyHost(_ host: String) -> String {
@@ -324,7 +328,8 @@ extension PlaybackService {
         }
         guard let final = URL(string: Self.enforceHttp(url)) else { throw APIError.badURL }
         return ResolvedPlayback(url: final, qualityId: nil, lineId: selected.id,
-                                headers: ["User-Agent": Self.huyaDesktopUA, "Referer": "https://www.huya.com/"])
+                                headers: ["User-Agent": Self.huyaDesktopUA, "Referer": "https://www.huya.com/"],
+                                format: "flv")
     }
 
     fileprivate static func huyaBest(_ candidates: [HuyaCandidate]) -> HuyaCandidate? {
@@ -490,7 +495,7 @@ extension PlaybackService {
         guard isLive else { throw APIError.unsupported("主播未开播") }
         let sign = try await douyuSignParams(realRoomId: realRoomId)
         let data = try await douyuH5Play(realRoomId: realRoomId,
-                                         payload: "\(sign)&cdn=\(canonicalLine)&rate=\(rate)")
+                                         payload: "\(sign)&cdn=\(canonicalLine)&rate=\(rate)&ver=\(Self.douyuWebVer)&iar=1&ive=1&hevc=0&fa=0")
         let rtmpUrl = data.string("rtmp_url")
         let rtmpLive = data.string("rtmp_live")
             .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&lt;", with: "<")
@@ -500,7 +505,8 @@ extension PlaybackService {
             throw APIError.unsupported("斗鱼未拿到播放地址")
         }
         return ResolvedPlayback(url: url, qualityId: String(rate), lineId: canonicalLine,
-                                headers: ["Referer": "https://www.douyu.com/\(realRoomId)", "User-Agent": Self.douyuUA])
+                                headers: ["Referer": "https://www.douyu.com/\(realRoomId)", "User-Agent": Self.douyuUA],
+                                format: "flv")
     }
 
     fileprivate static func douyuLineLabel(_ cdn: String) -> String {
@@ -561,7 +567,7 @@ extension PlaybackService {
         }
         guard !map.isEmpty else { throw APIError.unsupported("当前直播不提供所选线路") }
         func canonical(_ key: String) -> String? { map.keys.first { $0.lowercased() == key.lowercased() } }
-        let actualQuality = qualityId ?? canonical("ORIGIN")
+        let actualQuality = qualityId ?? canonical("FULL_HD1") ?? canonical("ORIGIN")
             ?? map.keys.sorted { (Self.douyinQualityRank($0), $0) < (Self.douyinQualityRank($1), $1) }.first
         guard let actualQuality else { throw APIError.unsupported("未找到抖音播放地址") }
         guard let canonicalQuality = canonical(actualQuality) else {
@@ -570,7 +576,7 @@ extension PlaybackService {
         guard let url = URL(string: map[canonicalQuality] ?? "") else { throw APIError.badURL }
         return ResolvedPlayback(url: url, qualityId: canonicalQuality, lineId: actualProtocol, headers: [
             "User-Agent": Self.douyinUA, "Referer": "https://live.douyin.com/\(webRid)", "Cookie": Self.douyinCookie,
-        ])
+        ], format: actualProtocol)
     }
 
     fileprivate static func douyinQualities(_ map: [String: String]) -> [PlaybackQuality] {

@@ -1,6 +1,7 @@
 import AVFoundation
 import AVKit
 import Observation
+import Combine
 import SwiftUI
 #if canImport(VLCKit)
 import VLCKit
@@ -20,6 +21,10 @@ final class PlayerEngine {
     private(set) var kind: Kind = .avPlayer
     private(set) var avPlayer: AVPlayer?
     private(set) var note: String?
+    private(set) var failure: String?
+    private var statusTask: Task<Void, Never>?
+    private var pendingVLC: ResolvedPlayback?
+    private var watchdogTask: Task<Void, Never>?
     #if canImport(VLCKit)
     private(set) var vlcPlayer: VLCMediaPlayer?
     #endif
@@ -57,7 +62,17 @@ final class PlayerEngine {
         let asset = AVURLAsset(url: resolved.url, options: [
             "AVURLAssetHTTPHeaderFieldsKey": resolved.headers,
         ])
+        failure = nil
         let item = AVPlayerItem(asset: asset)
+        statusTask?.cancel()
+        statusTask = Task { [weak self] in
+            for await status in item.publisher(for: \.status).values {
+                if status == .failed {
+                    self?.failure = item.error?.localizedDescription ?? "播放失败（解码或线路问题）"
+                    self?.note = "播放失败，可在播放设置换线路/画质"
+                }
+            }
+        }
         if let avPlayer {
             avPlayer.replaceCurrentItem(with: item)
         } else {
@@ -71,15 +86,81 @@ final class PlayerEngine {
         avPlayer?.pause()
         kind = .vlc
         note = nil
+        failure = nil
         let player = vlcPlayer ?? VLCMediaPlayer()
         vlcPlayer = player
+        player.delegate = vlcDelegate
+        // 两段式：drawable 还没绑时先存 pending，视图绑好再真正 play，
+        // 否则 libVLC 无 drawable 启动 vout，斗鱼/虎牙 FLV 有声无画。
+        if player.drawable == nil {
+            pendingVLC = resolved
+            return
+        }
+        startVLC(resolved)
+        #endif
+    }
+
+    #if canImport(VLCKit)
+    private lazy var vlcDelegate = VLCDelegate(engine: self)
+    final class VLCDelegate: NSObject, VLCMediaPlayerDelegate {
+        weak var engine: PlayerEngine?
+        init(engine: PlayerEngine) { self.engine = engine }
+        func mediaPlayerStateChanged(_ aNotification: Notification) {
+            guard let player = aNotification.object as? VLCMediaPlayer else { return }
+            if player.state == .error {
+                Task { @MainActor in
+                    self.engine?.reportFailure("播放失败（线路或解码问题），可在播放设置换线路")
+                }
+            }
+        }
+    }
+    func reportFailure(_ message: String) { failure = message; note = message }
+
+    private func startVLC(_ resolved: ResolvedPlayback) {
+        guard let player = vlcPlayer else { return }
         guard let media = VLCMedia(url: resolved.url) else { note = "FLV 地址无效"; return }
         if let ua = resolved.headers["User-Agent"] { media.addOption(":http-user-agent=\(ua)") }
         if let referer = resolved.headers["Referer"] { media.addOption(":http-referrer=\(referer)") }
         if let cookie = resolved.headers["Cookie"] { media.addOption(":http-cookie=\(cookie)") }
         media.addOption(":network-caching=1500")
+        player.stop()
         player.media = media
         player.play()
+        startWatchdog()
+    }
+
+    /// 无画面看门狗：play 后 10 秒仍无视频尺寸判定黑屏并提示换线。
+    private func startWatchdog() {
+        watchdogTask?.cancel()
+        watchdogTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(10))
+            guard let self, !Task.isCancelled, self.kind == .vlc,
+                  let player = self.vlcPlayer, player.isPlaying,
+                  player.videoSize == .zero else { return }
+            self.failure = "长时间无画面，可在播放设置换线路"
+            self.note = self.failure
+        }
+    }
+    #endif
+
+    /// VLC 必须先有 drawable 再 play；视图晚于 play 创建时在这里补绑定并重播，
+    /// 否则斗鱼/虎牙 FLV 只有声音没画面（黑屏）。
+    func attachVLC(_ view: UIView) {
+        #if canImport(VLCKit)
+        guard let player = vlcPlayer else { return }
+        let isNewDrawable = (player.drawable as? UIView) !== view
+        if isNewDrawable { player.drawable = view }
+        if let pending = pendingVLC {
+            pendingVLC = nil
+            startVLC(pending)
+        } else if isNewDrawable, player.media != nil {
+            // drawable 换了新 view：强制重播让 vout 建在新 view 上。
+            let media = player.media
+            player.stop()
+            player.media = media
+            player.play()
+            startWatchdog()
+        }
         #endif
     }
 
@@ -118,6 +199,7 @@ struct AVPlayerControllerView: UIViewControllerRepresentable {
 #if canImport(VLCKit)
 struct VLCPlayerView: UIViewRepresentable {
     let player: VLCMediaPlayer
+    let engine: PlayerEngine
 
     final class Coordinator {
         weak var boundPlayer: VLCMediaPlayer?
@@ -127,18 +209,16 @@ struct VLCPlayerView: UIViewRepresentable {
     func makeUIView(context: Context) -> UIView {
         let view = UIView()
         view.backgroundColor = .black
-        player.drawable = view
         context.coordinator.boundPlayer = player
+        DispatchQueue.main.async { engine.attachVLC(view) }
         return view
     }
     func updateUIView(_ view: UIView, context: Context) {
-        if context.coordinator.boundPlayer !== player {
-            player.drawable = view
-            context.coordinator.boundPlayer = player
-        }
+        context.coordinator.boundPlayer = player
+        engine.attachVLC(view)
     }
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
-        coordinator.boundPlayer?.drawable = nil
+        if (coordinator.boundPlayer?.drawable as? UIView) === view { coordinator.boundPlayer?.drawable = nil }
     }
 }
 #endif
