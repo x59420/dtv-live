@@ -4,6 +4,7 @@ import Network
 import Observation
 import SwiftUI
 import UniformTypeIdentifiers
+import VisionKit
 
 /// 局域网导入/共享，协议与安卓 LanSync.kt（上游 dtv_mobile / 桌面 DTV）一致：
 /// 同 kind、version、固定端口、HTTP 路径、Bonjour 服务类型与 payload entries，
@@ -517,6 +518,7 @@ struct SyncView: View {
     @State private var peers: [LanSync.Peer] = []
     @State private var searching = false
     @State private var importing = false
+    @State private var scanning = false
     private var server: LanSyncShareServer { .shared }
 
     var body: some View {
@@ -533,13 +535,27 @@ struct SyncView: View {
                     importSection
                 }
                 if let message {
-                    Text(message)
-                        .foregroundStyle(messageIsError ? .red : .secondary)
+                    Section {
+                        Label(message, systemImage: messageIsError ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                            .foregroundStyle(messageIsError ? .red : .green)
+                    }
                 }
             }
             .navigationTitle("数据同步")
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("完成") { self.dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("关闭") { self.dismiss() } }
+            }
+            .sheet(isPresented: $scanning) {
+                QRScannerView { code in
+                    scanning = false
+                    target = code
+                    Task {
+                        do {
+                            let normalized = try LanSync.normalizeImportTarget(code)
+                            await importFrom(baseUrl: normalized.baseUrl, token: normalized.token)
+                        } catch { show("扫到的内容不是共享链接", isError: true) }
+                    }
+                }
             }
             .fileImporter(isPresented: $importingFile, allowedContentTypes: [.json]) { result in
                 switch result {
@@ -556,26 +572,25 @@ struct SyncView: View {
     @ViewBuilder
     private var exportSection: some View {
         Section {
-            ShareLink(item: LanSync.jsonText(LanSync.buildPayload(library: library))) {
+            ShareLink(item: exportFileURL) {
                 Label("共享数据文件", systemImage: "square.and.arrow.up")
             }
-            Text("关注 \(library.follows.count) 个、屏蔽词 \(library.currentBlockKeywords().count) 个。")
-                .font(.footnote).foregroundStyle(.secondary)
+        } header: {
+            Text("文件")
+        } footer: {
+            Text("关注 \(library.follows.count) 个、屏蔽词 \(library.currentBlockKeywords().count) 个。分享出去的是数据文件，对方可在本应用里导入。")
         }
         Section("局域网共享") {
             if let info = server.shareInfo {
                 if let host = info.lanHost {
-                    Text(info.shareUrl(host: host))
-                        .font(.footnote).textSelection(.enabled)
                     ShareLink(item: info.shareUrl(host: host)) {
                         Label("共享链接", systemImage: "link")
                     }
+                    LabeledContent("共享状态", value: "进行中")
                 } else {
                     Text("没找到局域网地址，确认已连 Wi-Fi。")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                Text("端口 \(info.port)，地址 \(info.hosts.joined(separator: "、"))。共享期间保持应用在前台，数据是开始共享那一刻的。")
-                    .font(.footnote).foregroundStyle(.secondary)
                 Button("停止共享", role: .destructive) { self.server.stop() }
             } else {
                 Button {
@@ -584,8 +599,7 @@ struct SyncView: View {
                 } label: {
                     Label("开始局域网共享", systemImage: "wifi")
                 }
-                Text("对方在同一局域网搜索设备，或输入本机 IP 即可导入。")
-                    .font(.footnote).foregroundStyle(.secondary)
+                EmptyView()
             }
         }
     }
@@ -607,18 +621,24 @@ struct SyncView: View {
                 Button {
                     Task { await self.importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
                 } label: {
-                    VStack(alignment: .leading) {
-                        Text(peer.name)
-                        Text("\(peer.host):\(peer.port)")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
+                    Label(peer.name, systemImage: "iphone")
                 }
                 .disabled(importing)
             }
         }
         Section {
+            Button { scanning = true } label: {
+                Label("扫码导入", systemImage: "qrcode.viewfinder")
+            }
+            .disabled(importing || !DataScannerViewController.isSupported)
+            Button("从文件导入") { self.importingFile = true }
+                .disabled(importing)
+        } footer: {
+            Text("导入只新增本地没有的关注和屏蔽词，不会删除已有数据。")
+        }
+        Section("手动输入地址") {
             HStack {
-                TextField("共享端 IP 或地址", text: $target)
+                TextField("共享端地址", text: $target)
                     .keyboardType(.asciiCapable)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
@@ -634,11 +654,13 @@ struct SyncView: View {
                 }
                 .disabled(importing || target.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Button("从文件导入") { self.importingFile = true }
-                .disabled(importing)
-            Text("导入只新增本地没有的关注和屏蔽词，不会删除已有数据。")
-                .font(.footnote).foregroundStyle(.secondary)
         }
+    }
+
+    private var exportFileURL: URL {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("dtv-sync.json")
+        try? LanSync.jsonText(LanSync.buildPayload(library: library)).write(to: url, atomically: true, encoding: .utf8)
+        return url
     }
 
     private func show(_ text: String, isError: Bool = false) {
@@ -696,5 +718,57 @@ struct SyncView: View {
     private func apply(_ data: LanSync.ImportData) {
         let result = library.mergeImported(streamers: data.streamers, keywords: data.keywords)
         show("导入成功：新增关注 \(result.addedFollows)，新增屏蔽词 \(result.addedKeywords)（重复的已跳过）")
+    }
+}
+
+
+/// 扫码导入：系统 DataScanner 识别二维码（共享链接）。
+struct QRScannerView: UIViewControllerRepresentable {
+    let onCode: (String) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    func makeUIViewController(context: Context) -> UIViewController {
+        guard DataScannerViewController.isSupported, DataScannerViewController.isAvailable else {
+            let controller = UIViewController()
+            controller.view.backgroundColor = .systemBackground
+            let label = UILabel()
+            label.text = "此设备不支持扫码"
+            label.textAlignment = .center
+            label.translatesAutoresizingMaskIntoConstraints = false
+            controller.view.addSubview(label)
+            NSLayoutConstraint.activate([
+                label.centerXAnchor.constraint(equalTo: controller.view.centerXAnchor),
+                label.centerYAnchor.constraint(equalTo: controller.view.centerYAnchor),
+            ])
+            return controller
+        }
+        let scanner = DataScannerViewController(
+            recognizedDataTypes: [.barcode(symbologies: [.qr])],
+            qualityLevel: .balanced, recognizesMultipleItems: false,
+            isHighFrameRateTrackingEnabled: false, isPinchToZoomEnabled: true,
+            isGuidanceEnabled: true, isHighlightingEnabled: true)
+        scanner.delegate = context.coordinator
+        try? scanner.startScanning()
+        return scanner
+    }
+    func updateUIViewController(_ controller: UIViewController, context: Context) { }
+    func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
+
+    final class Coordinator: NSObject, DataScannerViewControllerDelegate {
+        let onCode: (String) -> Void
+        private var delivered = false
+        init(onCode: @escaping (String) -> Void) { self.onCode = onCode }
+        func dataScanner(_ dataScanner: DataScannerViewController,
+                         didAdd addedItems: [RecognizedItem], allItems: [RecognizedItem]) {
+            guard !delivered else { return }
+            for item in addedItems {
+                if case .barcode(let barcode) = item, let payload = barcode.payloadStringValue {
+                    delivered = true
+                    dataScanner.stopScanning()
+                    onCode(payload)
+                    return
+                }
+            }
+        }
     }
 }

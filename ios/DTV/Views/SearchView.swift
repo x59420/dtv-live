@@ -1,13 +1,14 @@
 import SwiftUI
 
 struct SearchView: View {
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var platform: Platform = .bilibili
     @State private var keyword = ""
     @State private var items: [Streamer] = []
     @State private var error: String?
     @State private var loading = false
     @State private var searched = false
-    /// 搜索历史照安卓：持久化、点按重搜、单删、清空。
     @AppStorage("searchHistory") private var historyRaw = ""
     @State private var confirmClearHistory = false
 
@@ -17,56 +18,77 @@ struct SearchView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if items.isEmpty && !searched && !history.isEmpty {
-                    Section {
-                        ForEach(history, id: \.self) { entry in
-                            Button {
-                                keyword = entry
-                                Task { await search() }
-                            } label: {
-                                Label(entry, systemImage: "clock.arrow.circlepath")
-                            }
-                            .foregroundStyle(.primary)
-                            .swipeActions {
-                                Button("删除", role: .destructive) { removeHistory(entry) }
+            Group {
+                if !items.isEmpty {
+                    ScrollView {
+                        LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), spacing: 20) {
+                            ForEach(items) { streamer in
+                                NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
+                                    .buttonStyle(.plain)
+                                    .streamerContextMenu(streamer)
                             }
                         }
-                    } header: {
-                        HStack {
-                            Text("搜索历史")
-                            Spacer()
-                            Button("清空") { confirmClearHistory = true }
-                                .font(.footnote)
+                        .padding(.horizontal).padding(.top, 8).padding(.bottom, 24)
+                    }
+                } else if !searched && !history.isEmpty {
+                    List {
+                        Section("搜索历史") {
+                            ForEach(history, id: \.self) { entry in
+                                Button {
+                                    keyword = entry
+                                    Task { await search() }
+                                } label: {
+                                    Label(entry, systemImage: "clock.arrow.circlepath")
+                                }
+                                .foregroundStyle(.primary)
+                                .swipeActions {
+                                    Button("删除", role: .destructive) { removeHistory(entry) }
+                                }
+                            }
                         }
                     }
-                }
-                ForEach(items) { streamer in
-                    NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+                } else {
+                    Color.clear
                 }
             }
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .searchable(text: $keyword, prompt: platform == .douyin ? "输入房间号" : "搜索主播")
+            .searchSuggestions {
+                ForEach(history.filter { keyword.isEmpty || $0.localizedStandardContains(keyword) }, id: \.self) { entry in
+                    Label(entry, systemImage: "clock.arrow.circlepath").searchCompletion(entry)
+                }
+            }
             .onSubmit(of: .search) { Task { await search() } }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("平台", selection: $platform) {
-                            ForEach(Platform.allCases) { item in
-                                Label(item.rawValue, systemImage: item.symbol).tag(item)
-                            }
+                            ForEach(Platform.allCases) { item in Text(item.rawValue).tag(item) }
                         }
                     } label: {
-                        Label(platform.rawValue, systemImage: platform.symbol)
+                        Label("切换平台", systemImage: "rectangle.stack")
+                    }
+                    .accessibilityLabel("切换平台，当前\(platform.rawValue)")
+                }
+                if !history.isEmpty && items.isEmpty && !searched {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button("清空历史", systemImage: "trash") { confirmClearHistory = true }
+                            .labelStyle(.iconOnly)
                     }
                 }
             }
             .overlay {
                 if loading {
                     ProgressView()
-                } else if let error, items.isEmpty {
-                    ContentUnavailableView("搜索失败", systemImage: "magnifyingglass", description: Text(error))
+                } else if error != nil, items.isEmpty {
+                    ContentUnavailableView {
+                        Label("搜索失败", systemImage: "magnifyingglass")
+                    } description: {
+                        Text("暂时搜不到，检查网络后重试。")
+                    } actions: {
+                        Button("重试") { Task { await search() } }.buttonStyle(.glassProminent)
+                    }
                 } else if items.isEmpty && searched {
                     ContentUnavailableView.search(text: keyword)
                 } else if items.isEmpty && history.isEmpty {
@@ -74,9 +96,9 @@ struct SearchView: View {
                                            description: Text("输入关键词后点按搜索"))
                 }
             }
-            .alert("清空搜索历史？", isPresented: $confirmClearHistory) {
-                Button("取消", role: .cancel) { }
+            .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory, titleVisibility: .visible) {
                 Button("清空", role: .destructive) { historyRaw = "" }
+                Button("取消", role: .cancel) { }
             }
             .onChange(of: platform) {
                 if searched && !keyword.isEmpty { Task { await search() } }
@@ -84,7 +106,7 @@ struct SearchView: View {
             .onChange(of: keyword) { _, value in
                 if value.isEmpty { items = []; searched = false; error = nil }
             }
-            // 离开搜索页清掉关键词与结果（用户定：返回后搜索记录不在），历史保留。
+            // 离开搜索页清掉关键词与结果（用户定），历史保留。
             .onDisappear {
                 keyword = ""
                 items = []
@@ -125,10 +147,15 @@ struct LibraryView: View {
     enum Kind { case recent, follows }
     let kind: Kind
     @Environment(LibraryStore.self) private var library
+    @State private var confirmClearRecent = false
+    @State private var clearedRecent: [Streamer] = []
+    @State private var showUndo = false
 
-    /// 关注列表直播优先：直播中的排前面，组内保持原顺序；置顶保持手动排序不动。
+    /// 置顶是排序不是复制：关注列表去掉已置顶的，同一人只出现一次。
     private var sortedFollows: [Streamer] {
-        library.follows.filter(\.isLive) + library.follows.filter { !$0.isLive }
+        let pinnedIds = Set(library.pinned.map(\.id))
+        let rest = library.follows.filter { !pinnedIds.contains($0.id) }
+        return rest.filter(\.isLive) + rest.filter { !$0.isLive }
     }
     private var visibleItems: [Streamer] { kind == .recent ? library.recent : sortedFollows }
 
@@ -139,6 +166,7 @@ struct LibraryView: View {
                     Section("置顶") {
                         ForEach(library.pinned) { streamer in
                             NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+                                .streamerContextMenu(streamer)
                                 .swipeActions {
                                     Button("取消置顶") { library.togglePin(streamer) }
                                 }
@@ -146,27 +174,45 @@ struct LibraryView: View {
                         .onMove { library.movePinned(from: $0, to: $1) }
                     }
                 }
-                Section(kind == .recent ? "最近" : "关注") {
-                    ForEach(visibleItems) { streamer in
-                        NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
-                            .swipeActions {
-                                if kind == .recent {
-                                    Button("删除", role: .destructive) { library.deleteRecent(streamer) }
-                                } else {
-                                    Button("取消关注", role: .destructive) { library.toggleFollow(streamer) }
+                if !visibleItems.isEmpty {
+                    Section(kind == .recent ? "最近观看" : "全部关注") {
+                        ForEach(visibleItems) { streamer in
+                            NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+                                .streamerContextMenu(streamer)
+                                .swipeActions {
+                                    if kind == .recent {
+                                        Button("删除", role: .destructive) { library.deleteRecent(streamer) }
+                                    } else {
+                                        Button("取消关注", role: .destructive) { library.toggleFollow(streamer) }
+                                    }
+                                    Button(library.isPinned(streamer) ? "取消置顶" : "置顶") { library.togglePin(streamer) }
                                 }
-                                Button(library.isPinned(streamer) ? "取消置顶" : "置顶") { library.togglePin(streamer) }
+                        }
+                        .onMove { offsets, destination in
+                            if kind == .follows {
+                                library.moveFollows(from: offsets, to: destination, ordered: visibleItems)
                             }
+                        }
+                        .onDelete { offsets in
+                            if kind == .recent {
+                                offsets.map { visibleItems[$0] }.forEach { library.deleteRecent($0) }
+                            } else {
+                                library.deleteFollows(at: offsets, ordered: visibleItems)
+                            }
+                        }
                     }
                 }
             }
             .navigationTitle(kind == .recent ? "最近" : "关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
-                if kind == .recent && !library.recent.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) { Button("清空") { library.clearRecent() } }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if kind == .recent && !library.recent.isEmpty {
+                        Button("清空", systemImage: "trash") { confirmClearRecent = true }
+                            .labelStyle(.iconOnly)
+                    }
+                    EditButton()
                 }
-                if kind == .follows { ToolbarItem(placement: .topBarTrailing) { EditButton() } }
             }
             .overlay {
                 let isEmpty = kind == .recent
@@ -177,8 +223,18 @@ struct LibraryView: View {
                                            systemImage: kind == .recent ? "clock" : "heart")
                 }
             }
-            // 关注页下拉刷新直播状态（force，绕过 2 分钟节流），刷完直播优先排序；
-            // 进页也刷一次（非 force，节流内不重复请求）。
+            .confirmationDialog("清空最近观看？", isPresented: $confirmClearRecent, titleVisibility: .visible) {
+                Button("清空", role: .destructive) {
+                    clearedRecent = library.recent
+                    library.clearRecent()
+                    showUndo = true
+                }
+                Button("取消", role: .cancel) { }
+            }
+            .alert("已清空最近观看", isPresented: $showUndo) {
+                Button("撤销") { library.restoreRecent(clearedRecent) }
+                Button("好", role: .cancel) { }
+            }
             .refreshable {
                 if kind == .follows { await library.refreshFollows(force: true) }
             }

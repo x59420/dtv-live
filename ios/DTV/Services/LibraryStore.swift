@@ -42,6 +42,19 @@ final class LibraryStore {
         save(pinned, "pinned")
     }
     func movePinned(from: IndexSet, to: Int) { pinned.move(fromOffsets: from, toOffset: to); save(pinned, "pinned") }
+    func moveFollows(from: IndexSet, to: Int, ordered: [Streamer]) {
+        var list = ordered
+        list.move(fromOffsets: from, toOffset: to)
+        follows = list
+        save(follows, "follows")
+    }
+    func deleteFollows(at offsets: IndexSet, ordered: [Streamer]) {
+        let ids = Set(offsets.map { ordered[$0].id })
+        follows.removeAll { ids.contains($0.id) }
+        pinned.removeAll { ids.contains($0.id) }
+        save(follows, "follows"); save(pinned, "pinned")
+    }
+    func restoreRecent(_ items: [Streamer]) { recent = items; save(recent, "recent") }
     func isPinned(_ streamer: Streamer) -> Bool { pinned.contains { $0.id == streamer.id } }
     func deleteRecent(_ streamer: Streamer) { recent.removeAll { $0.id == streamer.id }; save(recent, "recent") }
     func clearRecent() { recent = []; save(recent, "recent") }

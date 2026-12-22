@@ -1,15 +1,21 @@
 import SwiftUI
+import UIKit
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    static var orientationMask: UIInterfaceOrientationMask = .portrait
+    func application(_ application: UIApplication,
+                     supportedInterfaceOrientationsFor window: UIWindow?) -> UIInterfaceOrientationMask {
+        Self.orientationMask
+    }
+}
 
 @main
 struct DTVApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var library = LibraryStore()
-    @AppStorage("appearance") private var appearance = "system"
-    @AppStorage("accent") private var accent = "blue"
     var body: some Scene {
         WindowGroup {
-            RootView().environment(library)
-                .preferredColorScheme(appearance == "light" ? .light : appearance == "dark" ? .dark : nil)
-                .tint(accent == "green" ? .green : accent == "orange" ? .orange : accent == "pink" ? .pink : .blue)
+            RootView().environment(library).tint(.blue)
         }
     }
 }
@@ -20,10 +26,10 @@ struct RootView: View {
             Tab("首页", systemImage: "house.fill") { HomeView() }
             Tab("关注", systemImage: "heart.fill") { LibraryView(kind: .follows) }
             Tab("最近", systemImage: "clock.fill") { LibraryView(kind: .recent) }
-            Tab("搜索", systemImage: "magnifyingglass", role: .search) { SearchView() }
             Tab("设置", systemImage: "gearshape.fill") { SettingsView() }
+            Tab("搜索", systemImage: "magnifyingglass", role: .search) { SearchView() }
         }
-        // 启动续期斗鱼登录态（safeAuth，约 7 天），照安卓版启动调一次；未登录直接返回。
+        .tabViewStyle(.sidebarAdaptable)
         .task { await LoginService.shared.refreshDouyuCookie() }
     }
 }

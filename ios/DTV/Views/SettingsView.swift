@@ -1,15 +1,54 @@
 import SwiftUI
 
+/// 屏蔽词逐条添加删除（存储仍是逗号分隔字符串，与同步协议兼容）。
+struct BlockWordsEditor: View {
+    @AppStorage("blockWords") private var blockWords = ""
+    @State private var newWord = ""
+    private var words: [String] {
+        blockWords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    var body: some View {
+        Section {
+            ForEach(words, id: \.self) { word in
+                Text(word)
+                    .swipeActions {
+                        Button("删除", role: .destructive) { remove(word) }
+                    }
+            }
+            .onDelete { offsets in
+                var list = words
+                list.remove(atOffsets: offsets)
+                blockWords = list.joined(separator: ",")
+            }
+            HStack {
+                TextField("添加屏蔽词", text: $newWord)
+                    .onSubmit { add() }
+                Button("添加") { add() }
+                    .disabled(newWord.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: {
+            Text("弹幕屏蔽词")
+        } footer: {
+            Text("含这些词的弹幕不会显示。")
+        }
+    }
+    private func add() {
+        let word = newWord.trimmingCharacters(in: .whitespaces)
+        guard !word.isEmpty, !words.contains(word) else { newWord = ""; return }
+        blockWords = (words + [word]).joined(separator: ",")
+        newWord = ""
+    }
+    private func remove(_ word: String) {
+        blockWords = words.filter { $0 != word }.joined(separator: ",")
+    }
+}
+
 struct SettingsView: View {
     @AppStorage("danmakuEnabled") private var danmakuEnabled = true
     @AppStorage("danmakuOpacity") private var danmakuOpacity = 0.9
     @AppStorage("danmakuFontSize") private var danmakuFontSize = 15.0
-    @AppStorage("blockWords") private var blockWords = ""
-    @AppStorage("appearance") private var appearance = "system"
-    @AppStorage("accent") private var accent = "blue"
     @AppStorage("autoPiP") private var autoPiP = true
     @State private var loginPlatform: Platform?
-    /// 登录 sheet 关掉后递增，账号行状态重读 Keychain。
     @State private var loginStateVersion = 0
     @State private var showSync = false
     @State private var confirmClearCache = false
@@ -18,60 +57,127 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("账号") {
-                    Button { loginPlatform = .bilibili } label: {
-                        LabeledContent("哔哩哔哩账号",
-                                       value: LoginService.shared.hasBilibiliLogin() ? "已登录" : "未登录")
+                    accountRow(title: "哔哩哔哩账号", icon: "play.tv.fill", color: .pink,
+                               status: LoginService.shared.hasBilibiliLogin() ? "已登录" : "未登录") {
+                        loginPlatform = .bilibili
                     }
                     .id("bilibili-\(loginStateVersion)")
-                    Button { loginPlatform = .douyu } label: {
-                        LabeledContent("斗鱼账号", value: douyuAccountStatus)
+                    accountRow(title: "斗鱼账号", icon: "fish.fill", color: .orange,
+                               status: douyuAccountStatus) {
+                        loginPlatform = .douyu
                     }
                     .id("douyu-\(loginStateVersion)")
                 }
-                Section("外观") {
-                    Picker("主题模式", selection: $appearance) {
-                        Text("跟随系统").tag("system")
-                        Text("浅色").tag("light")
-                        Text("深色").tag("dark")
+                Section {
+                    Toggle(isOn: $danmakuEnabled) {
+                        Label("显示弹幕", systemImage: "captions.bubble")
                     }
-                    Picker("强调色", selection: $accent) {
-                        Text("蓝").tag("blue"); Text("绿").tag("green")
-                        Text("橙").tag("orange"); Text("粉").tag("pink")
-                    }
-                }
-                Section("播放") {
-                    Toggle("显示弹幕", isOn: $danmakuEnabled)
-                    // 标准 Slider 整行宽度（不固定 150pt，免小屏/Dynamic Type 挤压），带数值。
                     VStack(alignment: .leading) {
                         LabeledContent("弹幕不透明度", value: "\(Int(danmakuOpacity * 100))%")
                         Slider(value: $danmakuOpacity, in: 0.2...1)
+                            .accessibilityLabel("弹幕不透明度")
                     }
                     VStack(alignment: .leading) {
                         LabeledContent("弹幕字号", value: "\(Int(danmakuFontSize))")
                         Slider(value: $danmakuFontSize, in: 11...24, step: 1)
+                            .accessibilityLabel("弹幕字号")
                     }
-                    TextField("屏蔽词（逗号分隔）", text: $blockWords)
-                    Toggle("自动小窗", isOn: $autoPiP)
+                    Toggle(isOn: $autoPiP) {
+                        Label("自动小窗", systemImage: "pip")
+                    }
+                } header: {
+                    Text("播放")
+                } footer: {
+                    Text("自动小窗在离开应用时把画面缩小悬浮；FLV 线路（斗鱼、虎牙）受内核限制不支持小窗，HLS 线路支持。外观跟随系统深浅色。")
                 }
+                BlockWordsEditor()
                 Section("数据") {
-                    Button("导入 / 共享") { showSync = true }
-                    Button("清理缓存", role: .destructive) { confirmClearCache = true }
+                    Button { showSync = true } label: {
+                        HStack {
+                            Label("导入 / 共享", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                    Button(role: .destructive) { confirmClearCache = true } label: {
+                        Label("清理缓存", systemImage: "trash")
+                    }
                 }
-                Section("关于") { LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0") }
+                Section("关于") {
+                    LabeledContent("版本", value: versionText)
+                    LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
+                    NavigationLink("开源许可") { LicensesView() }
+                    NavigationLink("隐私说明") { PrivacyView() }
+                }
             }
             .navigationTitle("设置")
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
             .sheet(isPresented: $showSync) { SyncView() }
-            .alert("清理缓存？", isPresented: $confirmClearCache) {
-                Button("取消", role: .cancel) { }
+            .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
                 Button("清理", role: .destructive) { URLCache.shared.removeAllCachedResponses() }
+                Button("取消", role: .cancel) { }
+            } message: {
+                Text("只清图片等网络缓存，不影响关注和设置。")
             }
         }
+    }
+
+    private var versionText: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+    }
+
+    private func accountRow(title: String, icon: String, color: Color,
+                            status: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.body.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(color, in: RoundedRectangle(cornerRadius: 7))
+                    .accessibilityHidden(true)
+                Text(title)
+                Spacer()
+                Text(status).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+        .foregroundStyle(.primary)
     }
 
     private var douyuAccountStatus: String {
         guard LoginService.shared.hasDouyuLogin() else { return "未登录" }
         let name = LoginService.shared.douyuUserName()
         return name.isEmpty ? "已登录" : name
+    }
+}
+
+struct LicensesView: View {
+    var body: some View {
+        List {
+            Section("VLCKit") {
+                Text("FLV 播放内核，VideoLAN 出品，LGPL-2.1 许可。源码：github.com/videolan/vlckit")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+            Section("致谢") {
+                Text("直播数据来自各平台公开接口；局域网同步协议与桌面/安卓 DTV 兼容。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("开源许可")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct PrivacyView: View {
+    var body: some View {
+        List {
+            Section {
+                Text("关注、最近、搜索历史和设置只存在本机。登录凭据存在系统钥匙串。应用不收集、不上传个人数据；局域网共享只在你主动开始时、同一局域网内传输关注数据。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .navigationTitle("隐私说明")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

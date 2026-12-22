@@ -2,22 +2,28 @@ import SwiftUI
 
 struct StreamerRow: View {
     let streamer: Streamer
+    @ScaledMetric(relativeTo: .body) private var coverWidth: CGFloat = 112
     var body: some View {
         HStack(spacing: 12) {
             CoverImage(streamer: streamer)
-                .frame(width: 112, height: 63)
+                .frame(width: coverWidth, height: coverWidth * 9 / 16)
                 .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
-                Text(streamer.title.isEmpty ? streamer.name : streamer.title).lineLimit(2)
-                Text(streamer.name).font(.subheadline).foregroundStyle(.secondary)
-                Text("\(streamer.platform.rawValue) · \(streamer.isLive ? "直播中" : "未开播") · \(streamer.viewerText) 人气")
-                    .font(.caption).foregroundStyle(.secondary)
+                Text(streamer.title.isEmpty ? streamer.name : streamer.title)
+                    .font(.body.weight(.semibold)).lineLimit(2)
+                Text(streamer.name).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 5) {
+                    Circle().fill(streamer.isLive ? .red : .gray).frame(width: 7, height: 7)
+                    Text("\(streamer.platform.rawValue) · \(streamer.isLive ? "直播中 · \(streamer.viewerText) 人气" : "未开播")")
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(streamer.accessibilityText)
     }
 }
 
-/// 封面缺失时回退头像，再缺失才占位（搜索结果常只有头像）。
 struct CoverImage: View {
     let streamer: Streamer
     var body: some View {
@@ -27,41 +33,84 @@ struct CoverImage: View {
             Rectangle().fill(.quaternary)
                 .overlay { Image(systemName: "play.tv").foregroundStyle(.secondary) }
         }
+        .accessibilityHidden(true)
     }
 }
 
-/// 首页两列卡片（照安卓两列列表）：封面 16:9、人气胶囊、标题、主播+平台。
 struct StreamerCard: View {
     let streamer: Streamer
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             CoverImage(streamer: streamer)
                 .aspectRatio(16 / 9, contentMode: .fill)
                 .frame(maxWidth: .infinity)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(alignment: .topLeading) {
-                    Text(streamer.isLive ? "\(streamer.viewerText) 人气" : "未开播")
-                        .font(.caption2.weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(.black.opacity(0.55), in: Capsule())
-                        .foregroundStyle(.white)
-                        .padding(6)
+                    HStack(spacing: 4) {
+                        Circle().fill(streamer.isLive ? .red : .gray).frame(width: 6, height: 6)
+                        Text(streamer.isLive ? "\(streamer.viewerText) 人气" : "未开播")
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(8)
                 }
             Text(streamer.title.isEmpty ? streamer.name : streamer.title)
-                .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
-            HStack {
-                Text(streamer.name).lineLimit(1)
-                Spacer()
-                Text(streamer.platform.rawValue)
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(2, reservesSpace: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            HStack(spacing: 6) {
+                Text(streamer.name).lineLimit(1).layoutPriority(1)
+                Spacer(minLength: 4)
+                Text(streamer.platform.rawValue).lineLimit(1).fixedSize()
             }
             .font(.caption).foregroundStyle(.secondary)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(streamer.accessibilityText)
     }
+}
+
+/// 卡片/行长按菜单：关注、置顶、分享。
+struct StreamerContextMenu: ViewModifier {
+    let streamer: Streamer
+    @Environment(LibraryStore.self) private var library
+    func body(content: Content) -> some View {
+        content.contextMenu {
+            Button(library.isFollowing(streamer) ? "取消关注" : "关注",
+                   systemImage: library.isFollowing(streamer) ? "heart.slash" : "heart") {
+                library.toggleFollow(streamer)
+            }
+            Button(library.isPinned(streamer) ? "取消置顶" : "置顶",
+                   systemImage: library.isPinned(streamer) ? "pin.slash" : "pin") {
+                library.togglePin(streamer)
+            }
+            ShareLink(item: "\(streamer.platform.rawValue) · \(streamer.name) · \(streamer.title)") {
+                Label("分享", systemImage: "square.and.arrow.up")
+            }
+        }
+    }
+}
+extension View {
+    func streamerContextMenu(_ streamer: Streamer) -> some View {
+        modifier(StreamerContextMenu(streamer: streamer))
+    }
+}
+
+/// 自适应列数：iPad 多列、大字体少列。
+func streamerColumns(sizeClass: UserInterfaceSizeClass?, dynamicType: DynamicTypeSize) -> [GridItem] {
+    let count: Int
+    if dynamicType.isAccessibilitySize { count = 1 }
+    else if sizeClass == .regular { count = dynamicType >= .xxLarge ? 3 : 4 }
+    else { count = dynamicType >= .xxLarge ? 1 : 2 }
+    return Array(repeating: GridItem(.flexible(), spacing: 12), count: count)
 }
 
 struct HomeView: View {
     @Environment(LibraryStore.self) private var library
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var platform: Platform = .bilibili
     @State private var items: [Streamer] = []
     @State private var error: String?
@@ -72,53 +121,50 @@ struct HomeView: View {
     @State private var hasMore = true
     @State private var generation = 0
     @State private var showCategories = false
-    /// 分类弹层选中（nil 为平台首页）；斗鱼三级 subId 一并带。
     @State private var selectedCategory: CategorySelection?
 
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
-                                    GridItem(.flexible(), spacing: 12)], spacing: 16) {
+                LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), spacing: 20) {
                     ForEach(items) { streamer in
                         NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
                             .buttonStyle(.plain)
+                            .streamerContextMenu(streamer)
                             .onAppear {
                                 if streamer.id == items.last?.id { Task { await loadMore() } }
                             }
                     }
                 }
-                .padding(.horizontal)
+                .padding(.horizontal).padding(.top, 8).padding(.bottom, 24)
                 if loadingMore {
                     ProgressView().padding()
-                } else if let loadMoreError, !items.isEmpty {
-                    Button("加载更多失败，点按重试：\(loadMoreError)") { Task { await loadMore() } }
+                } else if loadMoreError != nil, !items.isEmpty {
+                    Button("加载更多失败，点按重试") { Task { await loadMore() } }
                         .font(.footnote).padding()
                 }
             }
+            .safeAreaInset(edge: .bottom) { Color.clear.frame(height: 8) }
             .navigationTitle(selectedCategory?.name ?? platform.rawValue)
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("平台", selection: $platform) {
-                            ForEach(Platform.allCases) { item in
-                                Label(item.rawValue, systemImage: item.symbol).tag(item)
-                            }
+                            ForEach(Platform.allCases) { item in Text(item.rawValue).tag(item) }
                         }
                     } label: {
-                        Label(platform.rawValue, systemImage: platform.symbol)
+                        Label("切换平台", systemImage: "rectangle.stack")
                     }
+                    .accessibilityLabel("切换平台，当前\(platform.rawValue)")
                 }
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if selectedCategory != nil {
-                        Button("清除分类", systemImage: "xmark.circle") { selectedCategory = nil }
-                    }
+                ToolbarItem(placement: .topBarTrailing) {
                     Button("分类", systemImage: "square.grid.2x2") { showCategories = true }
+                        .labelStyle(.iconOnly)
                 }
             }
             .sheet(isPresented: $showCategories) {
-                CategorySheet(platform: platform) { selection in
+                CategorySheet(platform: platform, current: selectedCategory) { selection in
                     selectedCategory = selection
                     showCategories = false
                 }
@@ -126,8 +172,14 @@ struct HomeView: View {
             .overlay {
                 if loading && items.isEmpty {
                     ProgressView()
-                } else if let error, items.isEmpty {
-                    ContentUnavailableView("加载失败", systemImage: "wifi.exclamationmark", description: Text(error))
+                } else if error != nil, items.isEmpty {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "wifi.exclamationmark")
+                    } description: {
+                        Text("暂时拿不到直播列表，检查网络后重试。")
+                    } actions: {
+                        Button("重试") { Task { await load() } }.buttonStyle(.glassProminent)
+                    }
                 } else if !loading && items.isEmpty {
                     ContentUnavailableView("暂无直播", systemImage: "play.slash")
                 }

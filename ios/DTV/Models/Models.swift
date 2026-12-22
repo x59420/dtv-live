@@ -3,14 +3,8 @@ import Foundation
 enum Platform: String, CaseIterable, Codable, Identifiable, Sendable {
     case bilibili = "哔哩哔哩", douyin = "抖音", douyu = "斗鱼", huya = "虎牙"
     var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .bilibili: "play.tv.fill"
-        case .douyin: "music.note"
-        case .douyu: "fish.fill"
-        case .huya: "pawprint.fill"
-        }
-    }
+    /// 平台识别用文字，不用猜配的符号冒充品牌标识。
+    var symbol: String { "rectangle.stack" }
 }
 
 struct Streamer: Identifiable, Codable, Hashable, Sendable {
@@ -24,6 +18,9 @@ struct Streamer: Identifiable, Codable, Hashable, Sendable {
     var isLive: Bool = true
     var id: String { "\(platform.rawValue)-\(roomId)" }
     /// 人气照安卓 ViewerCountFormatter：过万显示 x.x万。
+    var accessibilityText: String {
+        "\(name)，\(title)，\(platform.rawValue)，\(isLive ? "直播中，人气 \(viewerText)" : "未开播")"
+    }
     var viewerText: String {
         viewers >= 10000 ? String(format: "%.1f万", Double(viewers) / 10000) : "\(viewers)"
     }

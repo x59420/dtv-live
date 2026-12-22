@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// 分类弹层选中结果：一级 parentId + 二级 childId + 斗鱼三级 subId。
 struct CategorySelection: Equatable {
     var parentId: String
     var childId: String
@@ -9,37 +8,72 @@ struct CategorySelection: Equatable {
     var id: String { "\(parentId)-\(childId)-\(subId ?? "")" }
 }
 
-/// 分类入口：平台页右上角按钮弹出 sheet（用户定），多级在弹层内钻取：
-/// 一级 Section、二级列表，斗鱼二级再钻三级（全部 + 三级），选完关弹层刷新首页。
+/// 分类弹层：可搜索、选中打勾、顶部全部清除；斗鱼钻三级，其余直选，行尾标记区分。
 struct CategorySheet: View {
     let platform: Platform
-    let onSelect: (CategorySelection) -> Void
+    let current: CategorySelection?
+    let onSelect: (CategorySelection?) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var categories: [LiveCategory] = []
     @State private var error: String?
     @State private var loading = false
+    @State private var query = ""
+
+    private var filtered: [LiveCategory] {
+        guard !query.isEmpty else { return categories }
+        return categories.compactMap { category in
+            let children = category.children.filter { $0.name.localizedStandardContains(query) }
+            return children.isEmpty ? nil : LiveCategory(id: category.id, name: category.name, children: children)
+        }
+    }
 
     var body: some View {
         NavigationStack {
             List {
-                ForEach(categories) { category in
+                Section {
+                    Button { onSelect(nil) } label: {
+                        HStack {
+                            Text("全部").foregroundStyle(.primary)
+                            Spacer()
+                            if current == nil { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                        }
+                    }
+                }
+                ForEach(filtered) { category in
                     Section(category.name) {
                         ForEach(category.children) { child in
                             if platform == .douyu {
-                                NavigationLink(child.name) {
-                                    DouyuSubCategoryList(parent: category, child: child, onSelect: onSelect)
+                                NavigationLink {
+                                    DouyuSubCategoryList(parent: category, child: child,
+                                                         current: current, onSelect: onSelect)
+                                } label: {
+                                    HStack {
+                                        Text(child.name)
+                                        Spacer()
+                                        if current?.childId == child.id {
+                                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        }
+                                    }
                                 }
                             } else {
-                                Button(child.name) {
+                                Button {
                                     onSelect(CategorySelection(parentId: category.id, childId: child.id,
                                                                subId: nil, name: child.name))
+                                } label: {
+                                    HStack {
+                                        Text(child.name).foregroundStyle(.primary)
+                                        Spacer()
+                                        if current?.childId == child.id && current?.parentId == category.id {
+                                            Image(systemName: "checkmark").foregroundStyle(.tint)
+                                        }
+                                    }
                                 }
-                                .foregroundStyle(.primary)
                             }
                         }
                     }
                 }
             }
+            .searchable(text: $query, prompt: "搜索分类")
             .navigationTitle("\(platform.rawValue)分类")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -48,10 +82,18 @@ struct CategorySheet: View {
             .overlay {
                 if loading && categories.isEmpty {
                     ProgressView()
-                } else if let error, categories.isEmpty {
-                    ContentUnavailableView("加载失败", systemImage: "square.grid.2x2", description: Text(error))
-                } else if categories.isEmpty {
+                } else if error != nil, categories.isEmpty {
+                    ContentUnavailableView {
+                        Label("加载失败", systemImage: "square.grid.2x2")
+                    } description: {
+                        Text("暂时拿不到分类，检查网络后重试。")
+                    } actions: {
+                        Button("重试") { Task { await load() } }.buttonStyle(.glassProminent)
+                    }
+                } else if categories.isEmpty && !loading {
                     ContentUnavailableView("暂无分类", systemImage: "square.grid.2x2")
+                } else if filtered.isEmpty {
+                    ContentUnavailableView.search(text: query)
                 }
             }
             .task { await load() }
@@ -71,29 +113,39 @@ struct CategorySheet: View {
     }
 }
 
-/// 斗鱼三级分类：全部（二级本身）+ 三级列表。
 struct DouyuSubCategoryList: View {
     let parent: LiveCategory
     let child: LiveCategory
-    let onSelect: (CategorySelection) -> Void
+    let current: CategorySelection?
+    let onSelect: (CategorySelection?) -> Void
     @State private var subs: [LiveCategory] = []
     @State private var loading = true
+    @State private var query = ""
 
     var body: some View {
         List {
-            Button("全部") {
-                onSelect(CategorySelection(parentId: parent.id, childId: child.id,
-                                           subId: nil, name: child.name))
-            }
-            .foregroundStyle(.primary)
-            ForEach(subs) { sub in
-                Button(sub.name) {
-                    onSelect(CategorySelection(parentId: parent.id, childId: child.id,
-                                               subId: sub.id, name: sub.name))
+            Button { onSelect(CategorySelection(parentId: parent.id, childId: child.id, subId: nil, name: child.name)) } label: {
+                HStack {
+                    Text("全部").foregroundStyle(.primary)
+                    Spacer()
+                    if current?.childId == child.id && current?.subId == nil {
+                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                    }
                 }
-                .foregroundStyle(.primary)
+            }
+            ForEach(subs.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { sub in
+                Button {
+                    onSelect(CategorySelection(parentId: parent.id, childId: child.id, subId: sub.id, name: sub.name))
+                } label: {
+                    HStack {
+                        Text(sub.name).foregroundStyle(.primary)
+                        Spacer()
+                        if current?.subId == sub.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
+                    }
+                }
             }
         }
+        .searchable(text: $query, prompt: "搜索分类")
         .navigationTitle(child.name)
         .navigationBarTitleDisplayMode(.inline)
         .overlay { if loading { ProgressView() } }
