@@ -1,0 +1,309 @@
+import Foundation
+import Observation
+
+@Observable
+final class LibraryStore {
+    var recent: [Streamer] = []
+    var follows: [Streamer] = []
+    var pinned: [Streamer] = []
+    /// 弹幕屏蔽词，与设置页/播放页共用 UserDefaults 的 "blockWords"（逗号分隔）。
+    var blockKeywords: [String] = []
+    private(set) var refreshingFollows = false
+    private let defaults = UserDefaults.standard
+    private var snapshotRefreshedAt: [String: Date] = [:]
+    private var lastRefreshCompletedAt: Date?
+
+    init() {
+        recent = load("recent")
+        follows = load("follows")
+        pinned = load("pinned")
+        blockKeywords = Self.parseBlockWords(defaults.string(forKey: "blockWords") ?? "")
+    }
+
+    func record(_ streamer: Streamer) {
+        recent.removeAll { $0.id == streamer.id }
+        recent.insert(streamer, at: 0)
+        recent = Array(recent.prefix(50))
+        save(recent, "recent")
+    }
+
+    func toggleFollow(_ streamer: Streamer) {
+        if follows.contains(where: { $0.id == streamer.id }) {
+            follows.removeAll { $0.id == streamer.id }
+        } else {
+            follows.insert(streamer, at: 0)
+        }
+        save(follows, "follows")
+    }
+
+    func togglePin(_ streamer: Streamer) {
+        if pinned.contains(where: { $0.id == streamer.id }) { pinned.removeAll { $0.id == streamer.id } }
+        else { pinned.insert(streamer, at: 0) }
+        save(pinned, "pinned")
+    }
+    func movePinned(from: IndexSet, to: Int) { pinned.move(fromOffsets: from, toOffset: to); save(pinned, "pinned") }
+    func isPinned(_ streamer: Streamer) -> Bool { pinned.contains { $0.id == streamer.id } }
+    func deleteRecent(_ streamer: Streamer) { recent.removeAll { $0.id == streamer.id }; save(recent, "recent") }
+    func clearRecent() { recent = []; save(recent, "recent") }
+    func isFollowing(_ streamer: Streamer) -> Bool { follows.contains { $0.id == streamer.id } }
+
+    // MARK: - 局域网同步合并（照安卓 LanSync/Store.mergeImportedSync）
+
+    /// 导出前现读一遍，设置页刚改的屏蔽词也能带上。
+    func currentBlockKeywords() -> [String] {
+        blockKeywords = Self.parseBlockWords(defaults.string(forKey: "blockWords") ?? "")
+        return blockKeywords
+    }
+
+    /// 增量合并：只加本地没有的关注和屏蔽词，永不删除；已有的只更新快照字段。
+    /// 返回（新增关注数，新增屏蔽词数）。
+    @MainActor
+    func mergeImported(streamers: [Streamer], keywords: [String]) -> (addedFollows: Int, addedKeywords: Int) {
+        var addedFollows = 0
+        for streamer in streamers where !streamer.roomId.isEmpty {
+            applySnapshot(streamer)
+            if !follows.contains(where: { $0.id == streamer.id }) {
+                follows.append(streamer)
+                addedFollows += 1
+            }
+        }
+        var merged = currentBlockKeywords()
+        var addedKeywords = 0
+        for keyword in keywords {
+            let value = keyword.trimmingCharacters(in: .whitespaces)
+            if !value.isEmpty && !merged.contains(value) {
+                merged.append(value)
+                addedKeywords += 1
+            }
+        }
+        if addedKeywords > 0 {
+            blockKeywords = merged
+            defaults.set(merged.joined(separator: ","), forKey: "blockWords")
+        }
+        if addedFollows > 0 { save(follows, "follows") }
+        if addedFollows > 0 || addedKeywords > 0 {
+            Task { await refreshFollows(force: false) }
+        }
+        return (addedFollows, addedKeywords)
+    }
+
+    private static func parseBlockWords(_ raw: String) -> [String] {
+        raw.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+    }
+
+    // MARK: - 关注状态刷新（照安卓 Store.refreshSnapshots）
+
+    /// 刷新关注/置顶/最近的直播状态与快照。force=false 时 2 分钟内刷过的不重复刷，
+    /// 名字/头像/封面缺失的除外；force=true 为下拉刷新。四平台都刷，抖音走 enter 接口。
+    @MainActor
+    func refreshFollows(force: Bool) async {
+        guard !refreshingFollows else { return }
+        let requestedAt = Date()
+        let effectiveForce = force && (lastRefreshCompletedAt.map { requestedAt > $0 } ?? true)
+        let ttl: TimeInterval = 2 * 60
+        var seen = Set<String>()
+        var targets: [Streamer] = []
+        for streamer in pinned + follows + recent where seen.insert(streamer.id).inserted {
+            let stale = snapshotRefreshedAt[streamer.id].map { requestedAt.timeIntervalSince($0) >= ttl } ?? true
+            if effectiveForce || stale || streamer.name.isEmpty || streamer.name == streamer.roomId
+                || streamer.avatarURL == nil || streamer.coverURL == nil {
+                targets.append(streamer)
+            }
+        }
+        guard !targets.isEmpty else {
+            lastRefreshCompletedAt = requestedAt
+            return
+        }
+        // 置顶优先，其次直播中的，其次关注的，屏幕上的先更新（安卓 snapshotPriorityOrder）。
+        let pinnedIndex = Dictionary(uniqueKeysWithValues: pinned.enumerated().map { ($1.id, $0) })
+        let followedIds = Set(follows.map(\.id))
+        targets.sort {
+            let leftPin = pinnedIndex[$0.id] ?? Int.max
+            let rightPin = pinnedIndex[$1.id] ?? Int.max
+            if leftPin != rightPin { return leftPin < rightPin }
+            if $0.isLive != $1.isLive { return $0.isLive }
+            return followedIds.contains($0.id) && !followedIds.contains($1.id)
+        }
+
+        refreshingFollows = true
+        defer {
+            refreshingFollows = false
+            lastRefreshCompletedAt = Date()
+        }
+        var changed = false
+        // 每家详情接口都是单主播的，8 路并发、单个 8 秒封顶，结果到一个应用一个。
+        await withTaskGroup(of: (String, Streamer?).self) { group in
+            var iterator = targets.makeIterator()
+            func enqueueNext() {
+                guard let target = iterator.next() else { return }
+                group.addTask { (target.id, await Self.fetchSnapshot(target)) }
+            }
+            for _ in 0..<min(8, targets.count) { enqueueNext() }
+            for await (id, snapshot) in group {
+                snapshotRefreshedAt[id] = Date()
+                if let snapshot {
+                    applySnapshot(snapshot)
+                    changed = true
+                }
+                enqueueNext()
+            }
+        }
+        if changed {
+            save(follows, "follows")
+            save(pinned, "pinned")
+            save(recent, "recent")
+        }
+    }
+
+    /// 把新快照并进关注/置顶/最近三处已有条目，空字段不覆盖旧值。
+    @MainActor
+    private func applySnapshot(_ snapshot: Streamer) {
+        func merge(_ list: inout [Streamer]) {
+            guard let index = list.firstIndex(where: { $0.id == snapshot.id }) else { return }
+            var current = list[index]
+            if !snapshot.name.isEmpty { current.name = snapshot.name }
+            if !snapshot.title.isEmpty { current.title = snapshot.title }
+            if let cover = snapshot.coverURL { current.coverURL = cover }
+            if let avatar = snapshot.avatarURL { current.avatarURL = avatar }
+            if snapshot.viewers > 0 { current.viewers = snapshot.viewers }
+            current.isLive = snapshot.isLive
+            list[index] = current
+        }
+        merge(&follows)
+        merge(&pinned)
+        merge(&recent)
+    }
+
+    /// 单主播详情快照，接口照安卓 AndroidDtvRepository.fetchFollowedStreamerSnapshot。
+    /// 拿不到或状态不明时返回 nil，保留卡片原状态。
+    private static func fetchSnapshot(_ streamer: Streamer) async -> Streamer? {
+        await withTaskGroup(of: Streamer?.self) { group in
+            group.addTask { await fetchSnapshotUncapped(streamer) }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(8))
+                return nil
+            }
+            let result = await group.next() ?? nil
+            group.cancelAll()
+            return result
+        }
+    }
+
+    private static func fetchSnapshotUncapped(_ streamer: Streamer) async -> Streamer? {
+        let api = APIClient.shared
+        var updated = streamer
+        do {
+            switch streamer.platform {
+            case .bilibili:
+                let root = try await api.json(
+                    "https://api.live.bilibili.com/xlive/web-room/v1/index/getH5InfoByRoom?room_id=\(streamer.roomId)",
+                    headers: ["Referer": "https://live.bilibili.com/"]
+                ) as? [String: Any] ?? [:]
+                let data = root.dict("data")
+                let room = data.dict("room_info")
+                let anchor = data.dict("anchor_info").dict("base_info")
+                if !anchor.string("uname").isEmpty { updated.name = anchor.string("uname") }
+                if !room.string("title").isEmpty { updated.title = room.string("title") }
+                if let avatar = anchor.url("face") { updated.avatarURL = avatar }
+                let live: Bool? = room["live_status"] != nil ? room.int("live_status") == 1 : nil
+                if let live { updated.isLive = live }
+                // 未开播用稳定的 user_cover，直播中用 keyframe（照安卓）。
+                let coverKeys = live == true ? ["keyframe", "cover", "user_cover"] : ["user_cover", "cover", "keyframe"]
+                for key in coverKeys {
+                    if let cover = room.url(key) { updated.coverURL = cover; break }
+                }
+                if room.int("online") > 0 { updated.viewers = room.int("online") }
+            case .douyu:
+                let root = try await api.json(
+                    "https://www.douyu.com/betard/\(streamer.roomId)",
+                    headers: ["Referer": "https://www.douyu.com/\(streamer.roomId)"]
+                ) as? [String: Any] ?? [:]
+                let data = root.dict("data")
+                let room = !data.dict("room").isEmpty ? data.dict("room")
+                    : !root.dict("room").isEmpty ? root.dict("room")
+                    : !data.isEmpty ? data : root
+                if !room.string("room_name").isEmpty { updated.title = room.string("room_name") }
+                if !room.string("nickname").isEmpty { updated.name = room.string("nickname") }
+                for key in ["avatar_mid", "avatarMid", "avatar"] {
+                    if let avatar = room.url(key) { updated.avatarURL = avatar; break }
+                }
+                for key in ["coverSrc", "room_pic", "roomPic", "room_src", "roomSrc", "room_thumb", "roomThumb"] {
+                    if let cover = douyuCover(room.string(key)) { updated.coverURL = cover; break }
+                }
+                if room.int("videoLoop") == 1 || room.int("isLoop") == 1 || room.int("is_loop") == 1 {
+                    updated.isLive = false
+                } else if room["show_status"] != nil {
+                    switch room.int("show_status") {
+                    case 1: updated.isLive = true
+                    case 0, 2: updated.isLive = false
+                    default: break
+                    }
+                }
+                let online = ["iol", "ol", "online", "hn"].map { room.string($0) }.first { !$0.isEmpty } ?? ""
+                if let viewers = parseViewers(online), viewers > 0 { updated.viewers = viewers }
+            case .huya:
+                let root = try await api.json(
+                    "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=\(streamer.roomId)"
+                ) as? [String: Any] ?? [:]
+                let data = root.dict("data")
+                guard !data.isEmpty else { return nil }
+                let profile = data.dict("profileInfo")
+                let liveData = data.dict("liveData")
+                if !profile.string("nick").isEmpty { updated.name = profile.string("nick") }
+                if let avatar = profile.url("avatar180") ?? liveData.url("avatar180") { updated.avatarURL = avatar }
+                if !liveData.string("introduction").isEmpty { updated.title = liveData.string("introduction") }
+                if let cover = liveData.url("screenshot") ?? liveData.url("sScreenshot") { updated.coverURL = cover }
+                switch data.string("liveStatus").uppercased() {
+                case "ON": updated.isLive = true
+                case "OFF": updated.isLive = false
+                default: break
+                }
+                if liveData.int("totalCount") > 0 { updated.viewers = liveData.int("totalCount") }
+            case .douyin:
+                let info = try await DouyinService.shared.fetchEnter(
+                    webRid: streamer.roomId, retryWhenNoStream: false)
+                guard info.hasRoomInfo else { return nil }
+                if let name = info.anchorName, !name.isEmpty { updated.name = name }
+                if let title = info.title, !title.isEmpty { updated.title = title }
+                if let avatar = info.avatarURL.flatMap(URL.init(string:)) { updated.avatarURL = avatar }
+                if let cover = info.coverURL.flatMap(URL.init(string:)) { updated.coverURL = cover }
+                if let viewers = info.viewerCountStr {
+                    let count = DouyinService.parseViewerCount(viewers)
+                    if count > 0 { updated.viewers = count }
+                }
+                updated.isLive = info.isLive
+            }
+        } catch {
+            return nil
+        }
+        return updated
+    }
+
+    private static func douyuCover(_ raw: String) -> URL? {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        guard !value.isEmpty else { return nil }
+        if value.hasPrefix("http://") || value.hasPrefix("https://") { return URL(string: value) }
+        if value.hasPrefix("//") { return URL(string: "https:" + value) }
+        if value.hasPrefix("/") { return URL(string: "https://rpic.douyucdn.cn" + value) }
+        return URL(string: "https://rpic.douyucdn.cn/" + value)
+    }
+
+    private static func parseViewers(_ raw: String) -> Int? {
+        let value = raw.trimmingCharacters(in: .whitespaces)
+        if value.hasSuffix("万"), let number = Double(value.dropLast()) {
+            return Int(number * 10_000)
+        }
+        return Int(value)
+    }
+
+    private func load(_ key: String) -> [Streamer] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([Streamer].self, from: data)) ?? []
+    }
+
+    private func save(_ value: [Streamer], _ key: String) {
+        defaults.set(try? JSONEncoder().encode(value), forKey: key)
+    }
+}

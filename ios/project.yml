@@ -1,0 +1,35 @@
+name: DTV
+options:
+  bundleIdPrefix: com.dtvg
+  deploymentTarget:
+    iOS: "27.0"
+packages:
+  # FLV 内核：VLCKit 官方 SPM（LGPL-2.1）。KSPlayer 默认 GPL 且二进制版不含 iOS 真机切片，故不用。
+  # 4.0.0-a22 起官方包才有完整 SPM manifest；product 名 VLCKit。未编译验证，首编若解析失败先查此 tag。
+  VLCKit:
+    url: https://github.com/videolan/vlckit
+    exactVersion: 4.0.0-a22
+targets:
+  DTV:
+    type: application
+    platform: iOS
+    sources: [DTV]
+    dependencies:
+      - package: VLCKit
+        product: VLCKit
+    info:
+      path: DTV/Info.plist
+      properties:
+        CFBundleDisplayName: DTV Live
+        UILaunchStoryboardName: ""
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dtvg.dtv
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO

@@ -1,0 +1,117 @@
+import Foundation
+import CoreImage.CIFilterBuiltins
+import SwiftUI
+
+enum LoginStatus: String { case waiting = "等待扫码", scanned = "已扫码，请确认", confirmed = "登录成功", expired = "二维码已过期", failed = "登录失败" }
+
+/// 扫码登录 + 登录 Cookie 持久化，照安卓版移植：
+/// 哔哩哔哩 BilibiliAuthApiAndroid + BilibiliCookieStoreAndroid（确认后收
+/// Set-Cookie 合并持久化），斗鱼 DouyuAuthApiAndroid + DouyuCookieStoreAndroid
+/// （实现在 DouyuService.swift，含 safeAuth 续期）。Cookie 存 Keychain，
+/// 不可用时回退 UserDefaults（见 DouyuService.swift 的 KeychainStore）。
+struct LoginService {
+    static let shared = LoginService()
+
+    func qrImage(_ text: String) -> Image? {
+        let filter = CIFilter.qrCodeGenerator()
+        filter.message = Data(text.utf8)
+        guard let output = filter.outputImage?.transformed(by: CGAffineTransform(scaleX: 10, y: 10)),
+              let cg = CIContext().createCGImage(output, from: output.extent) else { return nil }
+        return Image(decorative: cg, scale: 1)
+    }
+
+    // MARK: 哔哩哔哩
+
+    private static let bilibiliKeychainService = "com.dtvg.dtv.bilibili"
+
+    /// 已持久化的哔哩哔哩登录 Cookie（SESSDATA 等）。带登录态请求已接线：
+    /// APIClient/PlaybackHTTP/DanmakuHTTP 对 bilibili.com 域名自动拼此 Cookie 头
+    /// （见 URLRequest.applyBilibiliLoginCookie），弹幕 WS 握手手动带。
+    func bilibiliCookieHeader() -> String? {
+        KeychainStore.get(service: Self.bilibiliKeychainService, account: "cookie")?.takeIfNonBlank
+    }
+
+    func hasBilibiliLogin() -> Bool {
+        let fields = DouyuCookieStore.parseCookieFields(bilibiliCookieHeader() ?? "")
+        return fields["SESSDATA"]?.takeIfNonBlank != nil
+    }
+
+    func clearBilibiliLogin() {
+        KeychainStore.delete(service: Self.bilibiliKeychainService, account: "cookie")
+    }
+
+    func bilibiliQR() async throws -> (url: String, key: String) {
+        let url = URL(string: "https://passport.bilibili.com/x/passport-login/web/qrcode/generate")!
+        let (data, response) = try await DouyuService.shared.request(
+            url: url, headers: ["User-Agent": "Mozilla/5.0"])
+        // 生成二维码时下发的 buvid3/buvid4 先收下，确认后与 SESSDATA 合并。
+        mergeBilibiliCookies(DouyuService.setCookieFields(response, url: url))
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let payload = root.dict("data")
+        let qrUrl = payload.string("url")
+        let key = payload.string("qrcode_key")
+        guard !qrUrl.isEmpty, !key.isEmpty else {
+            throw APIError.unsupported("B站二维码生成失败")
+        }
+        return (qrUrl, key)
+    }
+
+    func pollBilibili(key: String) async throws -> LoginStatus {
+        var components = URLComponents(
+            string: "https://passport.bilibili.com/x/passport-login/web/qrcode/poll")!
+        components.queryItems = [URLQueryItem(name: "qrcode_key", value: key)]
+        let url = components.url!
+        let (data, response) = try await DouyuService.shared.request(
+            url: url, headers: ["User-Agent": "Mozilla/5.0"])
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        switch (root.dict("data")["code"] as? NSNumber)?.intValue ?? -1 {
+        case 0:
+            // 确认登录：收 Set-Cookie（SESSDATA/bili_jct/DedeUserID 等）合并持久化。
+            mergeBilibiliCookies(DouyuService.setCookieFields(response, url: url))
+            return .confirmed
+        case 86090: return .scanned
+        case 86038: return .expired
+        case 86101: return .waiting
+        default: return .failed
+        }
+    }
+
+    private func mergeBilibiliCookies(_ newFields: [String: String]) {
+        let usable = newFields.filter { !$0.key.isEmpty && $0.value.takeIfNonBlank != nil }
+        guard !usable.isEmpty else { return }
+        var fields = DouyuCookieStore.parseCookieFields(bilibiliCookieHeader() ?? "")
+        for (name, value) in usable { fields[name] = value }
+        let cookie = fields.sorted(by: { $0.key < $1.key })
+            .map { "\($0.key)=\($0.value)" }
+            .joined(separator: "; ")
+        KeychainStore.set(cookie, service: Self.bilibiliKeychainService, account: "cookie")
+    }
+
+    // MARK: 斗鱼（实现见 DouyuService.swift）
+
+    func douyuQR() async throws -> (url: String, code: String) {
+        try await DouyuService.shared.generateQrCode()
+    }
+
+    func pollDouyu(code: String) async throws -> LoginStatus {
+        let result = try await DouyuService.shared.pollQrCode(code: code)
+        switch result.status {
+        case .waiting: return .waiting
+        case .scanned: return .scanned
+        case .confirmed: return .confirmed
+        case .expired: return .expired
+        case .failed: return .failed
+        }
+    }
+
+    func hasDouyuLogin() -> Bool { DouyuCookieStore.shared.hasLogin() }
+
+    func douyuUserName() -> String { DouyuCookieStore.shared.userName() }
+
+    func clearDouyuLogin() { DouyuCookieStore.shared.clear() }
+
+    /// safeAuth 续期斗鱼登录态（约 7 天），RootView 启动 .task 调一次（照安卓版）。
+    func refreshDouyuCookie() async {
+        _ = try? await DouyuService.shared.refreshCookie()
+    }
+}

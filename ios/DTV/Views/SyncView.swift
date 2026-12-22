@@ -1,0 +1,695 @@
+import Darwin
+import Foundation
+import Network
+import Observation
+import SwiftUI
+import UniformTypeIdentifiers
+
+/// 局域网导入/共享，协议与安卓 LanSync.kt（上游 dtv_mobile / 桌面 DTV）一致：
+/// 同 kind、version、固定端口、HTTP 路径、Bonjour 服务类型与 payload entries，
+/// 可与安卓端互导。导入只增量合并关注与弹幕屏蔽词，永不删除。
+enum LanSync {
+    static let kind = "dtv-lan-sync"
+    static let version = 1
+    static let fixedPort = 38999
+    static let httpPath = "/dtv-sync"
+    static let payloadPath = "/dtv-sync/payload"
+    static let defaultToken = "dtv"
+    static let serviceType = "_dtv-lan-sync._tcp"
+    private static let maxPayloadChars = 5_000_000
+
+    struct ImportData {
+        var streamers: [Streamer]
+        var keywords: [String]
+    }
+
+    struct Peer: Identifiable, Hashable {
+        var name: String
+        var host: String
+        var port: Int
+        var token: String?
+        var id: String { "\(name)-\(host)-\(port)" }
+        var baseUrl: String { "http://\(host):\(port)" }
+    }
+
+    struct ShareInfo {
+        var port: Int
+        var hosts: [String]
+        var token: String
+        /// 别的设备真正能连上的第一个局域网地址。
+        var lanHost: String? { hosts.first { $0 != "127.0.0.1" && $0 != "localhost" } }
+        func shareUrl(host: String) -> String { "http://\(host):\(port)\(httpPath)?token=\(token)" }
+    }
+
+    struct SyncError: LocalizedError {
+        var message: String
+        var errorDescription: String? { message }
+    }
+
+    // MARK: payload 构建 / 解析
+
+    @MainActor
+    static func buildPayload(library: LibraryStore) -> [String: Any] {
+        let followed: [[String: Any]] = library.follows.map { streamer in
+            [
+                "id": streamer.roomId,
+                "platform": platformName(streamer.platform),
+                "nickname": streamer.name,
+                "avatarUrl": streamer.avatarURL?.absoluteString ?? "",
+                "roomTitle": streamer.title.isEmpty ? NSNull() : streamer.title,
+                "currentRoomId": streamer.roomId,
+                "liveStatus": streamer.isLive ? "LIVE" : "OFFLINE",
+            ]
+        }
+        let entries: [String: Any] = [
+            "followedStreamers": jsonText(followed),
+            "danmu_block_keywords": jsonText(library.currentBlockKeywords()),
+        ]
+        let appVersion = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
+        return [
+            "kind": kind,
+            "version": version,
+            "exportedAt": isoTimestamp(),
+            "source": ["client": "mobile", "appVersion": appVersion],
+            "entries": entries,
+        ]
+    }
+
+    static func buildManifest(payload: [String: Any]) -> [String: Any] {
+        let entries = payload["entries"] as? [String: Any] ?? [:]
+        func count(_ key: String) -> Int {
+            guard let raw = entries[key] as? String, !raw.isEmpty,
+                  let array = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [Any]
+            else { return 0 }
+            return array.count
+        }
+        let total = entries.reduce(0) { $0 + $1.key.count + (($1.value as? String)?.count ?? 0) }
+        return [
+            "kind": payload["kind"] as? String ?? kind,
+            "version": payload["version"] as? Int ?? version,
+            "exportedAt": payload["exportedAt"] as? String ?? "",
+            "source": payload["source"] as? [String: Any] ?? ["client": "mobile"],
+            "summary": [
+                "followedStreamers": count("followedStreamers"),
+                "followFolders": count("followFolders"),
+                "followListOrder": count("followListOrder"),
+                "customCategories": count("dtv_custom_categories_v1"),
+                "totalBytes": total,
+            ],
+        ]
+    }
+
+    /// 解析并校验对方 payload，失败抛人话错误（照安卓 parseLanSyncPayload）。
+    static func parsePayload(_ data: Data) throws -> ImportData {
+        guard let payload = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+            throw SyncError(message: "对方返回的数据看不懂，不是 DTV 的共享数据")
+        }
+        let payloadKind = payload["kind"] as? String ?? ""
+        guard payloadKind == kind else { throw SyncError(message: "不支持的同步数据类型：\(payloadKind)") }
+        let payloadVersion = payload["version"] as? Int ?? -1
+        guard payloadVersion == version else { throw SyncError(message: "不支持的同步协议版本：\(payloadVersion)") }
+        let entries = payload["entries"] as? [String: Any] ?? [:]
+        let chars = entries.reduce(0) { $0 + $1.key.count + (($1.value as? String)?.count ?? 0) }
+        guard chars <= maxPayloadChars else { throw SyncError(message: "同步数据过大：\(chars) 字符") }
+
+        var streamers: [Streamer] = []
+        let followed = jsonArray(entries["followedStreamers"] as? String)
+        if !followed.isEmpty {
+            for object in followed {
+                guard let platform = platform(named: object.string("platform")) else { continue }
+                let roomId = [object.string("currentRoomId"), object.string("id")]
+                    .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }?
+                    .trimmingCharacters(in: .whitespaces) ?? ""
+                guard !roomId.isEmpty else { continue }
+                let nickname = object.string("nickname")
+                streamers.append(Streamer(
+                    platform: platform, roomId: roomId,
+                    name: nickname.isEmpty ? roomId : nickname,
+                    title: object.string("roomTitle"),
+                    avatarURL: object.url("avatarUrl"),
+                    isLive: object.string("liveStatus").uppercased() == "LIVE"
+                ))
+            }
+        } else {
+            // 桌面端 payload 没有 followedStreamers 时，关注键在分组/排序里，照安卓一并导入。
+            var seen = Set<String>()
+            func addKey(platformRaw: String, idRaw: String) {
+                guard let platform = platform(named: platformRaw) else { return }
+                let id = idRaw.trimmingCharacters(in: .whitespaces)
+                guard !id.isEmpty, seen.insert("\(platformName(platform)):\(id)").inserted else { return }
+                streamers.append(Streamer(platform: platform, roomId: id, name: id, title: "", isLive: true))
+            }
+            for folder in jsonArray(entries["followFolders"] as? String) {
+                for key in folder["streamerIds"] as? [String] ?? [] {
+                    let parts = key.split(separator: ":", maxSplits: 1).map(String.init)
+                    if parts.count >= 2 { addKey(platformRaw: parts[0], idRaw: parts[1]) }
+                }
+            }
+            for item in jsonArray(entries["followListOrder"] as? String) where item.string("type") == "streamer" {
+                let data = item.dict("data")
+                addKey(platformRaw: data.string("platform"), idRaw: data.string("id"))
+            }
+        }
+        let keywords = (jsonValue(entries["danmu_block_keywords"] as? String) as? [String]) ?? []
+        return ImportData(streamers: streamers, keywords: keywords)
+    }
+
+    // MARK: 导入客户端
+
+    /// 接受裸 IP、host:port 或完整共享链接，返回 base URL 与 token（照安卓 normalizeImportTarget）。
+    static func normalizeImportTarget(_ input: String) throws -> (baseUrl: String, token: String) {
+        let raw = input.trimmingCharacters(in: .whitespaces)
+        guard !raw.isEmpty else { throw SyncError(message: "请输入共享端 IP 或地址") }
+        let withScheme: String
+        if raw.contains("://") {
+            withScheme = raw
+        } else if raw.contains("/") || raw.contains("?") || raw.contains(":") {
+            withScheme = "http://" + raw
+        } else {
+            withScheme = "http://\(raw):\(fixedPort)"
+        }
+        guard let components = URLComponents(string: withScheme), let host = components.host else {
+            throw SyncError(message: "地址看不懂，请输入共享端 IP 或完整链接")
+        }
+        let token = components.queryItems?.first { $0.name == "token" }?.value.flatMap {
+            $0.isEmpty ? nil : $0
+        } ?? defaultToken
+        return ("http://\(host):\(components.port ?? fixedPort)", token)
+    }
+
+    static func fetchPayload(baseUrl: String, token: String) async throws -> ImportData {
+        guard let url = URL(string: "\(baseUrl)\(payloadPath)?token=\(token)") else {
+            throw SyncError(message: "地址看不懂，请输入共享端 IP 或完整链接")
+        }
+        var request = URLRequest(url: url, timeoutInterval: 10)
+        request.httpMethod = "GET"
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, http.statusCode != 200 {
+            throw SyncError(message: "对方共享端返回了 \(http.statusCode)，确认对方已开始共享")
+        }
+        return try parsePayload(data)
+    }
+
+    // MARK: 工具
+
+    static func platformName(_ platform: Platform) -> String {
+        switch platform {
+        case .douyu: "DOUYU"
+        case .huya: "HUYA"
+        case .douyin: "DOUYIN"
+        case .bilibili: "BILIBILI"
+        }
+    }
+
+    private static func platform(named raw: String) -> Platform? {
+        switch raw.trimmingCharacters(in: .whitespaces).uppercased() {
+        case "DOUYU": .douyu
+        case "HUYA": .huya
+        case "DOUYIN": .douyin
+        case "BILIBILI": .bilibili
+        default: Platform(rawValue: raw.trimmingCharacters(in: .whitespaces))
+        }
+    }
+
+    static func jsonText(_ object: Any) -> String {
+        guard let data = try? JSONSerialization.data(withJSONObject: object),
+              let text = String(data: data, encoding: .utf8) else { return "{}" }
+        return text
+    }
+
+    private static func jsonValue(_ raw: String?) -> Any? {
+        guard let raw, !raw.isEmpty else { return nil }
+        return try? JSONSerialization.jsonObject(with: Data(raw.utf8))
+    }
+
+    private static func jsonArray(_ raw: String?) -> [[String: Any]] {
+        jsonValue(raw) as? [[String: Any]] ?? []
+    }
+
+    private static func isoTimestamp() -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: Date())
+    }
+
+    /// 本机局域网 IPv4 地址（照安卓 lanHosts，含回环）。
+    static func lanHosts() -> [String] {
+        var hosts = ["127.0.0.1", "localhost"]
+        var interfaces: UnsafeMutablePointer<ifaddrs>?
+        guard getifaddrs(&interfaces) == 0, let first = interfaces else { return hosts }
+        defer { freeifaddrs(interfaces) }
+        var pointer: UnsafeMutablePointer<ifaddrs>? = first
+        while let current = pointer {
+            defer { pointer = current.pointee.ifa_next }
+            guard let address = current.pointee.ifa_addr,
+                  address.pointee.sa_family == UInt8(AF_INET) else { continue }
+            var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+            if getnameinfo(address, socklen_t(address.pointee.sa_len),
+                           &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
+                let ip = String(cString: hostname)
+                if ip != "127.0.0.1" { hosts.append(ip) }
+            }
+        }
+        return Array(Set(hosts)).sorted()
+    }
+
+    /// 只接受私有网段来源（照安卓 isPrivateIp）。
+    static func isPrivateIp(_ host: String) -> Bool {
+        let value = host.lowercased()
+        if value == "localhost" || value == "::1" { return true }
+        if value.hasPrefix("fe80:") || value.hasPrefix("fc") || value.hasPrefix("fd") { return true }
+        let parts = value.split(separator: ".").compactMap { Int($0) }
+        guard parts.count == 4 else { return false }
+        return parts[0] == 127 || parts[0] == 10
+            || (parts[0] == 172 && (16...31).contains(parts[1]))
+            || (parts[0] == 192 && parts[1] == 168)
+            || (parts[0] == 169 && parts[1] == 254)
+    }
+}
+
+// MARK: - 共享服务端（Bonjour 广播 + HTTP，照安卓 LanSyncShareServer）
+
+@MainActor
+@Observable
+final class LanSyncShareServer {
+    static let shared = LanSyncShareServer()
+    private(set) var shareInfo: LanSync.ShareInfo?
+    private(set) var lastError: String?
+    private var listener: NWListener?
+    private var manifestText = ""
+    private var payloadText = ""
+    private var triedFixedPort = false
+
+    var isRunning: Bool { shareInfo != nil }
+
+    /// payload 在开始共享时定格，再次开始会按当前数据重建（照安卓）。
+    func start(library: LibraryStore) {
+        stop()
+        lastError = nil
+        let payload = LanSync.buildPayload(library: library)
+        manifestText = LanSync.jsonText(LanSync.buildManifest(payload: payload))
+        payloadText = LanSync.jsonText(payload)
+        triedFixedPort = true
+        listen(on: NWEndpoint.Port(integerLiteral: UInt16(LanSync.fixedPort)))
+    }
+
+    func stop() {
+        listener?.cancel()
+        listener = nil
+        shareInfo = nil
+    }
+
+    private func listen(on port: NWEndpoint.Port) {
+        do {
+            let listener = try NWListener(using: .tcp, on: port)
+            self.listener = listener
+            listener.service = NWListener.Service(
+                name: Self.serviceName(port: Int(port.rawValue)),
+                type: LanSync.serviceType,
+                txtRecord: NWTXTRecord([
+                    "kind": LanSync.kind,
+                    "ver": String(LanSync.version),
+                    "path": LanSync.httpPath,
+                    "token": LanSync.defaultToken,
+                ])
+            )
+            listener.stateUpdateHandler = { [weak self] state in
+                guard let self else { return }
+                switch state {
+                case .ready:
+                    let actualPort = Int(listener.port?.rawValue ?? port.rawValue)
+                    shareInfo = LanSync.ShareInfo(port: actualPort, hosts: LanSync.lanHosts(),
+                                                  token: LanSync.defaultToken)
+                case .failed(let error):
+                    if triedFixedPort {
+                        // 固定端口被占就退到随机端口，Bonjour TXT 里带实际端口（照安卓）。
+                        triedFixedPort = false
+                        listen(on: .any)
+                    } else {
+                        lastError = "开始共享失败：\(error.localizedDescription)"
+                        stop()
+                    }
+                default:
+                    break
+                }
+            }
+            listener.newConnectionHandler = { [weak self] connection in
+                self?.handle(connection)
+            }
+            listener.start(queue: .main)
+        } catch {
+            if triedFixedPort {
+                triedFixedPort = false
+                listen(on: .any)
+            } else {
+                lastError = "开始共享失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    private static func serviceName(port: Int) -> String {
+        let model = ProcessInfo.processInfo.hostName.lowercased()
+        let sanitized = model.map { character -> Character in
+            character.isLetter || character.isNumber || character == "-" || character == "_"
+                ? character : "-"
+        }
+        return "dtv-sync-\(String(sanitized))-\(port)"
+    }
+
+    private func handle(_ connection: NWConnection) {
+        connection.start(queue: .main)
+        var buffer = Data()
+        var receiveNext: (() -> Void)!
+        receiveNext = { [weak self] in
+            connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { data, _, isComplete, _ in
+                guard let self else { connection.cancel(); return }
+                if let data { buffer.append(data) }
+                let headerEnd = buffer.range(of: Data("\r\n\r\n".utf8))
+                if headerEnd == nil && !isComplete && buffer.count < 65536 {
+                    receiveNext()
+                    return
+                }
+                respond(connection, request: String(decoding: buffer, as: UTF8.self))
+            }
+        }
+        receiveNext()
+    }
+
+    private func respond(_ connection: NWConnection, request: String) {
+        let requestLine = request.split(separator: "\r\n", maxSplits: 1).first.map(String.init) ?? ""
+        let parts = requestLine.split(separator: " ").map(String.init)
+        let target = parts.count > 1 ? parts[1] : ""
+        let path = target.split(separator: "?", maxSplits: 1).first.map(String.init) ?? ""
+        let query = target.split(separator: "?", maxSplits: 1).dropFirst().first.map(String.init) ?? ""
+        let providedToken = query.split(separator: "&").compactMap { pair -> String? in
+            let kv = pair.split(separator: "=", maxSplits: 1).map(String.init)
+            guard kv.count == 2, kv[0] == "token" else { return nil }
+            return kv[1].removingPercentEncoding ?? kv[1]
+        }.first ?? ""
+        let remoteHost = Self.remoteHost(connection)
+
+        let code: Int
+        let body: String
+        let type: String
+        if parts.first != "GET" {
+            (code, body, type) = (405, "Method Not Allowed", "text/plain")
+        } else if providedToken != LanSync.defaultToken {
+            (code, body, type) = (401, "Unauthorized.", "text/plain")
+        } else if !LanSync.isPrivateIp(remoteHost) {
+            (code, body, type) = (403, "Forbidden: non-private network.", "text/plain")
+        } else if path == LanSync.httpPath {
+            (code, body, type) = (200, manifestText, "application/json; charset=utf-8")
+        } else if path == LanSync.payloadPath {
+            (code, body, type) = (200, payloadText, "application/json; charset=utf-8")
+        } else {
+            (code, body, type) = (404, "Not Found", "text/plain")
+        }
+        let bodyData = Data(body.utf8)
+        let head = "HTTP/1.1 \(code) \(code == 200 ? "OK" : "Error")\r\n"
+            + "Content-Type: \(type)\r\nContent-Length: \(bodyData.count)\r\nConnection: close\r\n\r\n"
+        connection.send(content: Data(head.utf8) + bodyData, completion: .contentProcessed { _ in
+            connection.cancel()
+        })
+    }
+
+    private static func remoteHost(_ connection: NWConnection) -> String {
+        guard case .hostPort(let host, _) = connection.currentPath?.remoteEndpoint else { return "" }
+        switch host {
+        case .ipv4(let address): return address.debugDescription
+        case .ipv6(let address): return address.debugDescription
+        case .name(let name, _): return name
+        @unknown default: return "\(host)"
+        }
+    }
+}
+
+// MARK: - Bonjour 发现（照安卓 discoverLanSyncPeers）
+
+/// NetServiceBrowser 委托都在主运行循环回调，状态只在主线程碰。
+private final class LanSyncDiscovery: NSObject, NetServiceBrowserDelegate, NetServiceDelegate {
+    private let browser = NetServiceBrowser()
+    private var services: [String: NetService] = [:]
+    private var peers: [String: LanSync.Peer] = [:]
+    private var continuation: CheckedContinuation<[LanSync.Peer], Error>?
+    private var finished = false
+
+    func discover(timeout: TimeInterval = 3) async throws -> [LanSync.Peer] {
+        try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            browser.delegate = self
+            browser.searchForServices(ofType: LanSync.serviceType + ".", inDomain: "local.")
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
+                self?.finish(with: .success(self?.sortedPeers ?? []))
+            }
+        }
+    }
+
+    private var sortedPeers: [LanSync.Peer] { peers.values.sorted { $0.name < $1.name } }
+
+    private func finish(with result: Result<[LanSync.Peer], Error>) {
+        guard !finished else { return }
+        finished = true
+        browser.stop()
+        services.values.forEach { $0.stop() }
+        continuation?.resume(with: result)
+        continuation = nil
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didNotSearch errorDict: [String: NSNumber]) {
+        let code = errorDict[NetService.errorCode]?.intValue ?? -1
+        finish(with: .failure(LanSync.SyncError(message: "局域网搜索失败：\(code)")))
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didFind service: NetService, moreComing: Bool) {
+        guard services[service.name] == nil else { return }
+        services[service.name] = service
+        service.delegate = self
+        service.resolve(withTimeout: 2)
+    }
+
+    func netServiceBrowser(_ browser: NetServiceBrowser, didRemove service: NetService, moreComing: Bool) {
+        services[service.name]?.stop()
+        services[service.name] = nil
+        peers[service.name] = nil
+    }
+
+    func netServiceDidResolveAddress(_ sender: NetService) {
+        guard var host = sender.hostName, sender.port > 0 else { return }
+        if host.hasSuffix(".") { host.removeLast() }
+        var txt: [String: String] = [:]
+        if let data = sender.txtRecordData() {
+            for (key, value) in NetService.dictionary(fromTXTRecord: data) {
+                txt[key] = String(decoding: value, as: UTF8.self)
+            }
+        }
+        guard txt["kind"] == LanSync.kind, txt["path"] == LanSync.httpPath else { return }
+        peers[sender.name] = LanSync.Peer(name: sender.name, host: host, port: sender.port,
+                                          token: txt["token"])
+    }
+
+    func netService(_ sender: NetService, didNotResolve errorDict: [String: NSNumber]) {
+        services[sender.name] = nil
+    }
+}
+
+// MARK: - 界面
+
+/// 旧版 iOS 导出格式，文件导入时兼容。
+private struct LegacySyncPayload: Codable {
+    var follows: [Streamer]
+    var pinned: [Streamer]
+    var recent: [Streamer]
+}
+
+struct SyncView: View {
+    @Environment(LibraryStore.self) private var library
+    @Environment(\.dismiss) private var dismiss
+    @State private var tab = 0
+    @State private var target = ""
+    @State private var message: String?
+    @State private var messageIsError = false
+    @State private var importingFile = false
+    @State private var peers: [LanSync.Peer] = []
+    @State private var searching = false
+    @State private var importing = false
+    @MainActor private var server: LanSyncShareServer { .shared }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("方式", selection: $tab) {
+                    Text("导出共享").tag(0)
+                    Text("导入").tag(1)
+                }
+                .pickerStyle(.segmented)
+                if tab == 0 {
+                    exportSection
+                } else {
+                    importSection
+                }
+                if let message {
+                    Text(message)
+                        .foregroundStyle(messageIsError ? .red : .secondary)
+                }
+            }
+            .navigationTitle("数据同步")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() } }
+            }
+            .fileImporter(isPresented: $importingFile, allowedContentTypes: [.json]) { result in
+                switch result {
+                case .success(let url):
+                    importFile(url)
+                case .failure(let error):
+                    show("导入失败：\(error.localizedDescription)", isError: true)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @MainActor @ViewBuilder
+    private var exportSection: some View {
+        Section {
+            ShareLink(item: LanSync.jsonText(LanSync.buildPayload(library: library))) {
+                Label("共享数据文件", systemImage: "square.and.arrow.up")
+            }
+            Text("关注 \(library.follows.count) 个、屏蔽词 \(library.currentBlockKeywords().count) 个。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+        Section("局域网共享") {
+            if let info = server.shareInfo {
+                if let host = info.lanHost {
+                    Text(info.shareUrl(host: host))
+                        .font(.footnote).textSelection(.enabled)
+                    ShareLink(item: info.shareUrl(host: host)) {
+                        Label("共享链接", systemImage: "link")
+                    }
+                } else {
+                    Text("没找到局域网地址，确认已连 Wi-Fi。")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Text("端口 \(info.port)，地址 \(info.hosts.joined(separator: "、"))。共享期间保持应用在前台，数据是开始共享那一刻的。")
+                    .font(.footnote).foregroundStyle(.secondary)
+                Button("停止共享", role: .destructive) { server.stop() }
+            } else {
+                Button {
+                    server.start(library: library)
+                    if let error = server.lastError { show(error, isError: true) }
+                } label: {
+                    Label("开始局域网共享", systemImage: "wifi")
+                }
+                Text("对方在同一局域网搜索设备，或输入本机 IP 即可导入。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    @MainActor @ViewBuilder
+    private var importSection: some View {
+        Section {
+            Button {
+                Task { await searchDevices() }
+            } label: {
+                if searching {
+                    HStack { ProgressView(); Text("正在搜索局域网设备…") }
+                } else {
+                    Label("搜索局域网设备", systemImage: "magnifyingglass")
+                }
+            }
+            .disabled(searching || importing)
+            ForEach(peers) { peer in
+                Button {
+                    Task { await importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
+                } label: {
+                    VStack(alignment: .leading) {
+                        Text(peer.name)
+                        Text("\(peer.host):\(peer.port)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .disabled(importing)
+            }
+        }
+        Section {
+            HStack {
+                TextField("共享端 IP 或地址", text: $target)
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                Button("导入") {
+                    Task {
+                        do {
+                            let normalized = try LanSync.normalizeImportTarget(target)
+                            await importFrom(baseUrl: normalized.baseUrl, token: normalized.token)
+                        } catch {
+                            show(error.localizedDescription, isError: true)
+                        }
+                    }
+                }
+                .disabled(importing || target.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+            Button("从文件导入") { importingFile = true }
+                .disabled(importing)
+            Text("导入只新增本地没有的关注和屏蔽词，不会删除已有数据。")
+                .font(.footnote).foregroundStyle(.secondary)
+        }
+    }
+
+    @MainActor private func show(_ text: String, isError: Bool = false) {
+        message = text
+        messageIsError = isError
+    }
+
+    @MainActor private func searchDevices() async {
+        guard !searching else { return }
+        searching = true
+        defer { searching = false }
+        do {
+            peers = try await LanSyncDiscovery().discover()
+            show(peers.isEmpty ? "没搜到共享设备，确认对方已开始共享且在同一局域网" : "搜到 \(peers.count) 台共享设备")
+        } catch {
+            show(error.localizedDescription, isError: true)
+        }
+    }
+
+    @MainActor private func importFrom(baseUrl: String, token: String) async {
+        guard !importing else { return }
+        importing = true
+        defer { importing = false }
+        do {
+            let data = try await LanSync.fetchPayload(baseUrl: baseUrl, token: token)
+            apply(data)
+        } catch {
+            show("导入失败：\(error.localizedDescription)，确认对方已开始共享且在同一局域网", isError: true)
+        }
+    }
+
+    @MainActor private func importFile(_ url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url) else {
+            show("导入失败：文件读不出来", isError: true)
+            return
+        }
+        if let payload = try? LanSync.parsePayload(data) {
+            apply(payload)
+        } else if let legacy = try? JSONDecoder().decode(LegacySyncPayload.self, from: data) {
+            let result = library.mergeImported(streamers: legacy.follows, keywords: [])
+            for streamer in legacy.pinned.reversed() where !library.isPinned(streamer) {
+                library.togglePin(streamer)
+            }
+            for streamer in legacy.recent.reversed() {
+                library.record(streamer)
+            }
+            show("导入成功：新增关注 \(result.addedFollows)（重复的已跳过）")
+        } else {
+            show("导入失败：文件不是 DTV 的共享数据", isError: true)
+        }
+    }
+
+    @MainActor private func apply(_ data: LanSync.ImportData) {
+        let result = library.mergeImported(streamers: data.streamers, keywords: data.keywords)
+        show("导入成功：新增关注 \(result.addedFollows)，新增屏蔽词 \(result.addedKeywords)（重复的已跳过）")
+    }
+}

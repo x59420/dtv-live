@@ -1,0 +1,26 @@
+# DTV iOS
+
+SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/workflows/ios.yml`（xcode-27 runner，未签名 IPA），本地未推送、未编译。
+
+## iOS 27 规范（审计结论）
+- 标准组件优先：TabView（搜索 tab 用 `role: .search`）/ NavigationStack / List / Form / sheet / Menu / toolbar / searchable / refreshable / swipeActions / Picker / Toggle / Slider / ShareLink / fileImporter / ContentUnavailableView / ProgressView，均为系统组件。
+- 液态玻璃只在功能层：底栏、导航栏、工具栏、菜单、弹层全靠系统组件自带玻璃；代码里只有登录页刷新按钮一处 `.glassProminent`。无手搓毛玻璃（无 Material/blur/glassEffect）、无自定义底栏、无自定义弹层、无自定义卡片玻璃。
+- 全平台入口在平台页（首页/分类/搜索）导航栏左上角：toolbar `topBarLeading` 按钮，Menu 里 Picker 选平台（带选中勾）。
+- 内容层保留的非玻璃自绘：直播封面圆角缩略图、视频区 ZStack + 弹幕文字层、登录二维码图——都是内容本身，不是界面框架。
+- 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController。
+
+## 已做
+- 首页四平台切换 + 分页加载 + 下拉刷新；哔哩哔哩、斗鱼、虎牙、抖音列表接口照安卓版移植（抖音 a_bogus 签名已移植）。
+- 分类：斗鱼一二三级、哔哩哔哩一二级、虎牙/抖音内置分类；四平台分类点进列表（虎牙 gid、抖音 partition、斗鱼 cate2/cate3、哔哩哔哩 area）+ 分页。
+- 搜索：四平台接口（抖音按房间号进房查，照安卓）；最近/关注/置顶本地持久化、置顶拖动排序、最近删除/清空、关注取消关注。
+- 关注页下拉刷新直播状态（force 绕过节流）、进页非 force 刷新、列表直播优先排序（置顶保持手动序）；四平台快照刷新含抖音 enter 接口。
+- 播放页 AVPlayer（HLS，系统 PiP）+ VLCKit（FLV，SPM 官方包）；关注/置顶、画质/线路真实切换、弹幕开关/屏蔽词；四平台弹幕 WebSocket + 弹幕层与屏蔽过滤。
+- 设置：主题模式、强调色、弹幕开关/不透明度/字号/屏蔽词、自动小窗、清缓存、账号登录状态显示。
+- 登录：哔哩哔哩、斗鱼扫码二维码生成与轮询，Cookie 存 Keychain 持久化；启动时 safeAuth 续期斗鱼登录态；B站请求（列表/分类/搜索/取流/快照/弹幕参数与 WS 握手）自动带登录 Cookie，只发 bilibili.com 域名、不进播放 CDN 头。
+- 导入共享：JSON 导出共享、文件导入、局域网 Bonjour 发现 + HTTP 共享服务端/导入端（38999，协议照安卓 LanSync）。
+
+## 缺 / 待联调
+- 未编译验证：Tab role .search、glassProminent、VLCKit SPM tag 等 iOS 27 API 与依赖需 CI 首编确认；本地无 Swift 工具链，只做了代码审计。
+- 与安卓端局域网协议、扫码登录、safeAuth 续期、B站登录态画质、四平台取流/弹幕均待真机联调。
+- 抖音登录态/WebView 刷新 Cookie 未接（用安卓同款默认 ttwid + Set-Cookie 收集）；虎牙/抖音无账号登录（照安卓）。
+- Tab 共 6 个（含搜索 role .search），iPhone 上底栏呈现待真机确认是否符合预期。
