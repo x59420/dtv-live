@@ -2201,9 +2201,6 @@ private fun MaterialExpressiveTabRow(tabs: List<String>, selected: Int, onSelect
     }
 }
 
-/** Danmaku list dispatcher (signature kept); each style has its own panel
- * implementation below (container, type scale, colours, retry button). */
-@Composable
 /** Common platform emoticon codes -> emoji, so bracket codes render as
  * pictures instead of raw text. Unknown codes are left untouched. */
 internal fun replaceEmoticonCodes(text: String): String {
@@ -2224,6 +2221,9 @@ private val EMOTICON_CODES = mapOf(
 
 internal val DANMAKU_EMOJIS = listOf("😂", "❤️", "👍", "👏", "🔥", "🍉", "🐶", "🤪", "😲", "💪", "🎁", "🚀")
 
+/** Danmaku list dispatcher (signature kept); each style has its own panel
+ * implementation below (container, type scale, colours, retry button). */
+@Composable
 fun DanmakuListPanel(
     lines: List<Pair<String, String>>,
     state: AppState,

@@ -91,13 +91,11 @@ class LiveCheckWorker(
         // stampede the platform APIs from the background.
         val ordered = followed.sortedByDescending { it in special }.take(40)
         for (key in ordered) {
-            val base = snapshots[key] ?: run {
-                val platform = Platform.entries.firstOrNull { it.name == key.substringBefore(":") }
-                    ?: continue
-                val roomId = key.substringAfter(":", "")
-                if (roomId.isBlank()) continue
-                Streamer(platform, roomId, roomId, "", "", false, "")
-            }
+            val platform = Platform.entries.firstOrNull { it.name == key.substringBefore(":") }
+                ?: continue
+            val roomId = key.substringAfter(":", "")
+            if (roomId.isBlank()) continue
+            val base = snapshots[key] ?: Streamer(platform, roomId, roomId, "", "", false, "")
             val fresh = runCatching { api.fetchFollowedSnapshot(base) }.getOrNull() ?: continue
             if (!fresh.isLive) continue
             nowLive.add(key)
