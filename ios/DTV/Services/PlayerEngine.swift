@@ -114,8 +114,11 @@ final class PlayerEngine {
         func mediaPlayerStateChanged(_ aNotification: Notification) {
             guard let player = aNotification.object as? VLCMediaPlayer else { return }
             if player.state == .error {
+                // 先取出 engine 再进 Task，避免把非 Sendable 的 delegate(self)
+                // 发送进 @MainActor 闭包（sending 'self' risks data races）。
+                let engine = engine
                 Task { @MainActor in
-                    self.engine?.reportFailure("播放失败（线路或解码问题），可在播放设置换线路")
+                    engine?.reportFailure("播放失败（线路或解码问题），可在播放设置换线路")
                 }
             }
         }
