@@ -1105,7 +1105,7 @@ private fun MiuixAppContent(state: AppState) {
                                 liquidReboundOffsetX = offsetX
                                 liquidReboundOffsetY = offsetY
                                 if ((boundsValue < 0f || boundsVelocity < 0f) && (scaleX > 0f || scaleY > 0f)) {
-                                    liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    liquidScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                         liquidReboundBounds.snapTo(boundsValue)
                                         liquidReboundBounds.animateTo(
                                             0f,
@@ -1115,7 +1115,7 @@ private fun MiuixAppContent(state: AppState) {
                                     }
                                 }
                                 if ((centerValue < 0f || centerVelocity < 0f) && (offsetX != 0f || offsetY != 0f)) {
-                                    liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                    liquidScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                         liquidReboundCenter.snapTo(centerValue)
                                         liquidReboundCenter.animateTo(
                                             0f,
@@ -1126,10 +1126,10 @@ private fun MiuixAppContent(state: AppState) {
                                 }
                             },
                             onCancelRebound = {
-                                liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                liquidScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                     liquidReboundBounds.snapTo(0f)
                                 }
-                                liquidScope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                                liquidScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                                     liquidReboundCenter.snapTo(0f)
                                 }
                             },
@@ -1625,28 +1625,28 @@ private fun LiquidPlatformMorphPanel(
             lastShow = show
             if (show) {
                 onCancelRebound()
-                scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                     backProgress.snapTo(0f)
                 }
             }
-            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 boundsProgress.animateTo(
                     if (show) 1f else 0f,
                     GlassMotion.transformBounds(show),
                     initialVelocity = boundsProgress.velocity,
                 )
             }
-            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 centerProgress.animateTo(
                     if (show) 1f else 0f,
                     GlassMotion.transformCenter(show),
                     initialVelocity = centerProgress.velocity,
                 )
             }
-            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 iconMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformIconMaterial(show))
             }
-            scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                 contentMaterial.animateTo(if (show) 1f else 0f, GlassMotion.transformContentMaterial(show))
             }
         }
@@ -1814,7 +1814,7 @@ private fun LiquidPlatformMorphPanel(
                     if (travel.btnWidth > 0f) travel.endCenterX - travel.btnCenterX else 0f,
                     if (travel.btnHeight > 0f) travel.endCenterY - travel.btnCenterY else 0f,
                 )
-                scope.launch(kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                scope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
                     backProgress.snapTo(0f)
                 }
             }
