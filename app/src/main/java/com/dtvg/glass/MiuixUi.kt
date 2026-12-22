@@ -2021,7 +2021,8 @@ private fun LiquidPlatformMorphPanel(
                             ),
                         )
                     }
-                    clipPath(clip) { drawContent() }
+                    val contentScope = this
+                    clipPath(clip) { with(contentScope) { drawContent() } }
                     // Official bloom edge stroke (Small light/dark),
                     // approximated as its base rim fading in with
                     // progress over the Liquid lens edge.
