@@ -2190,7 +2190,7 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
                 Text(s.title, color = c.onSurface, style = MiuixTheme.textStyles.body2, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     RemoteImage(s.avatar, s.key, s.name, Modifier.size(18.dp).clip(CircleShape))
-                    Text(s.name, color = c.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(if (s.special) "★ " + s.displayName else s.displayName, color = c.onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (showPlatform) {
                         Text(s.platform.title, color = c.primary, style = MiuixTheme.textStyles.footnote1, maxLines = 1, softWrap = false)
                     }
@@ -2242,7 +2242,7 @@ fun MiuixListRow(
                 Text(s.title, style = MiuixTheme.textStyles.body1, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        if (s.isLive) s.name else "${s.name} · 未开播",
+                        if (s.isLive) (if (s.special) "★ " + s.displayName else s.displayName) else "${s.displayName} · 未开播",
                         style = MiuixTheme.textStyles.body2,
                         color = c.onSurfaceVariantSummary,
                         maxLines = 1,
@@ -2267,8 +2267,19 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val followedRooms = state.rooms.filter { it.key in state.followed }
-    val filtered = followedRooms.filter { state.homeFilter == null || it.platform == state.homeFilter }
-    val sorted = filtered.sortedWith(compareByDescending<Streamer> { it.isLive })
+    val filtered = followedRooms.filter { s ->
+        (state.homeFilter == null || s.platform == state.homeFilter) &&
+            (state.homeStateFilter != 1 || s.isLive) &&
+            (state.homeStateFilter != 2 || s.key in state.specialFollowed) &&
+            (state.homeQuery.isBlank() ||
+                s.name.contains(state.homeQuery.trim(), ignoreCase = true) ||
+                s.displayName.contains(state.homeQuery.trim(), ignoreCase = true) ||
+                s.title.contains(state.homeQuery.trim(), ignoreCase = true))
+    }
+    val sorted = filtered.sortedWith(
+        compareByDescending<Streamer> { it.key in state.specialFollowed }
+            .thenByDescending { it.isLive },
+    )
     val pinnedRooms = state.pinned.mapNotNull { key -> filtered.firstOrNull { it.key == key } }
     val rest = sorted.filterNot { it.key in state.pinned }
     val live = rest.filter { it.isLive }
@@ -2323,6 +2334,22 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     selectedIndex = state.homeFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
                     onSelect = { idx -> state.homeFilter = if (idx == 0) null else Platform.entries[idx - 1] },
                 )
+            }
+            item(span = { GridItemSpan(2) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    CategoryTabs(
+                        tabs = listOf("全部", "直播中", "特别关注"),
+                        selectedIndex = state.homeStateFilter,
+                        onSelect = { state.homeStateFilter = it },
+                    )
+                    val homeQueryState = androidx.compose.foundation.text.input.rememberTextFieldState(state.homeQuery)
+                    LaunchedEffect(homeQueryState.text) { state.homeQuery = homeQueryState.text.toString() }
+                    top.yukonga.miuix.kmp.glass.GlassTextField(
+                        state = homeQueryState,
+                        label = "过滤关注（主播 / 备注 / 标题）",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             item(span = { GridItemSpan(2) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -3162,6 +3189,22 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                         checked = state.useRealStream,
                         onCheckedChange = { state.useRealStream = it; state.persist(); state.toast("真实直播流" + if (it) "已开启" else "已关闭") },
                     )
+                    SwitchPreference(
+                        title = "开播提醒",
+                        summary = "关注的主播开播时通知（约每30分钟检查）",
+                        checked = state.liveNotify,
+                        onCheckedChange = {
+                            state.liveNotify = it; state.persist()
+                            LiveNotifyScheduler.schedule(state.localContext, it)
+                            state.toast("开播提醒" + if (it) "已开启" else "已关闭")
+                        },
+                    )
+                    SwitchPreference(
+                        title = "仅特别关注提醒",
+                        summary = "只提醒特别关注的主播开播",
+                        checked = state.liveNotifySpecialOnly,
+                        onCheckedChange = { state.liveNotifySpecialOnly = it; state.persist() },
+                    )
                 }
             }
         }
@@ -3187,7 +3230,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 SmallTitle("关于")
                 Card(Modifier.fillMaxWidth()) {
                     BasicComponent(title = "DTV", summary = "1.0.0", endActions = { Text(state.uiMode.name, style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary) })
-                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 接口")
+                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 / 快手 接口")
                     BasicComponent(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示")
                 }
             }

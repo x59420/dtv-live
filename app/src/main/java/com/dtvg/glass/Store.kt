@@ -161,6 +161,18 @@ class AppState(context: Context) {
     val pinned = mutableStateListOf<String>().apply {
         addAll(prefs.getStringSet("pinned", emptySet())!!.filter { !isLegacyDemoKey(it) }.sorted())
     }
+    /** 特别关注 keys (subset of followed). */
+    val specialFollowed = mutableStateListOf<String>().apply {
+        addAll(prefs.getStringSet("special_followed", emptySet())!!.filter { !isLegacyDemoKey(it) })
+    }
+    /** Remark names by streamer key. */
+    val remarks = mutableStateMapOf<String, String>()
+    /** Home filter: 0 all / 1 live only / 2 special only. */
+    var homeStateFilter by mutableStateOf(0)
+    var homeQuery by mutableStateOf("")
+    /** Notify when a followed (or special-only) streamer goes live. */
+    var liveNotify by mutableStateOf(false)
+    var liveNotifySpecialOnly by mutableStateOf(false)
     val recent = mutableStateListOf<String>().apply {
         addAll(prefs.getString("recent", "")!!.split(",").filter { it.isNotBlank() && !isLegacyDemoKey(it) })
     }
@@ -289,6 +301,12 @@ class AppState(context: Context) {
         dmBackdrop = prefs.getBoolean("dm_backdrop", true)
         autoHeal = prefs.getBoolean("auto_heal", true)
         autoSwitchLine = prefs.getBoolean("auto_switch_line", true)
+        liveNotify = prefs.getBoolean("live_notify", false)
+        liveNotifySpecialOnly = prefs.getBoolean("live_notify_special_only", false)
+        runCatching {
+            val obj = JSONObject(prefs.getString("remarks", "{}")!!)
+            for (k in obj.keys()) remarks[k] = obj.optString(k)
+        }
         useRealStream = prefs.getBoolean("use_real_stream", true)
         // Cards first, network second: restore the last known streamer
         // snapshots (name/title/platform/live state/avatar/cover) and the
@@ -320,6 +338,10 @@ class AppState(context: Context) {
             .putBoolean("enable_swipe_dismiss", enableSwipeDismiss)
             .putInt("pager_interception_mode", pagerInterceptionMode)
             .putStringSet("followed", followed.toSet())
+            .putStringSet("special_followed", specialFollowed.toSet())
+            .putString("remarks", JSONObject(remarks as Map<*, *>).toString())
+            .putBoolean("live_notify", liveNotify)
+            .putBoolean("live_notify_special_only", liveNotifySpecialOnly)
             .putStringSet("pinned", pinned.toSet())
             .putString("recent", recent.joinToString(","))
             .putString("history", searchHistory.joinToString("|"))
@@ -424,8 +446,12 @@ class AppState(context: Context) {
     private fun mergeStreamer(fresh: Streamer): Streamer {
         val idx = rooms.indexOfFirst { it.key == fresh.key }
         if (idx < 0) {
-            rooms.add(fresh)
-            return fresh
+            val withMeta = fresh.copy(
+                remark = remarks[fresh.key].orEmpty(),
+                special = fresh.key in specialFollowed,
+            )
+            rooms.add(withMeta)
+            return withMeta
         }
         val old = rooms[idx]
         val merged = fresh.copy(
@@ -435,6 +461,8 @@ class AppState(context: Context) {
             tag = fresh.tag.ifBlank { old.tag },
             avatar = fresh.avatar?.takeIf { it.isNotBlank() } ?: old.avatar,
             cover = fresh.cover?.takeIf { it.isNotBlank() } ?: old.cover,
+            remark = remarks[fresh.key].orEmpty(),
+            special = fresh.key in specialFollowed,
         )
         if (merged != old) rooms[idx] = merged
         return merged
@@ -639,6 +667,7 @@ class AppState(context: Context) {
         if (s.key in followed) {
             followed.remove(s.key)
             pinned.remove(s.key)
+            specialFollowed.remove(s.key)
             toast("已取消关注")
         } else {
             followed.add(s.key)
@@ -649,6 +678,72 @@ class AppState(context: Context) {
         }
         persist()
     }
+    fun followState(s: Streamer): FollowState = when {
+        s.key in specialFollowed -> FollowState.SPECIAL
+        s.key in followed -> FollowState.FOLLOWED
+        else -> FollowState.NONE
+    }
+
+    fun setFollowState(s: Streamer, target: FollowState) {
+        when (target) {
+            FollowState.NONE -> {
+                followed.remove(s.key); pinned.remove(s.key); specialFollowed.remove(s.key)
+                toast("已取消关注")
+            }
+            FollowState.FOLLOWED -> {
+                if (s.key !in followed) followed.add(s.key)
+                specialFollowed.remove(s.key)
+                mergeStreamer(s)
+                toast("已关注")
+            }
+            FollowState.SPECIAL -> {
+                if (s.key !in followed) followed.add(s.key)
+                if (s.key !in specialFollowed) specialFollowed.add(s.key)
+                mergeStreamer(s)
+                toast("已设为特别关注")
+            }
+        }
+        // Refresh the pooled card so star/remark state shows at once.
+        val idx = rooms.indexOfFirst { it.key == s.key }
+        if (idx >= 0) rooms[idx] = rooms[idx].copy(special = s.key in specialFollowed)
+        if (currentStreamer?.key == s.key) {
+            currentStreamer = currentStreamer?.copy(special = s.key in specialFollowed)
+        }
+        persist()
+    }
+
+    fun setRemark(s: Streamer, remark: String) {
+        val v = remark.trim()
+        if (v.isEmpty()) remarks.remove(s.key) else remarks[s.key] = v
+        val idx = rooms.indexOfFirst { it.key == s.key }
+        if (idx >= 0) rooms[idx] = rooms[idx].copy(remark = v)
+        if (currentStreamer?.key == s.key) currentStreamer = currentStreamer?.copy(remark = v)
+        persist()
+        toast(if (v.isEmpty()) "已清除备注" else "备注已保存")
+    }
+
+    /** Parse a live-room link from any of the five platforms and open it.
+     * Returns true when the link was recognised. */
+    fun openLink(raw: String): Boolean {
+        val parsed = parseLiveLink(raw) ?: return false
+        val (platform, roomId) = parsed
+        val known = rooms.firstOrNull { it.platform == platform && it.roomId == roomId }
+        val streamer = known ?: Streamer(
+            platform = platform, roomId = roomId, name = roomId,
+            title = "", viewer = "", isLive = true, tag = "",
+        )
+        openPlayer(streamer)
+        // Fill in name/title/avatar behind the player.
+        appScope.launch {
+            runCatching { api.fetchFollowedSnapshot(streamer) }.getOrNull()?.let { fresh ->
+                val merged = mergeStreamer(fresh)
+                if (currentStreamer?.key == merged.key) currentStreamer = merged
+                persist()
+            }
+        }
+        return true
+    }
+
     fun setPinnedOrder(list: List<String>) {
         pinned.clear(); pinned.addAll(list); persist()
     }
@@ -1004,4 +1099,25 @@ class AppState(context: Context) {
                 (group.name == "推荐分区" || r.tag == cate.name || r.tag == activeTag)
         }
     }
+}
+
+/** Recognise live-room URLs: douyu.com/{id}, huya.com/{id},
+ * live.douyin.com/{id}, live.bilibili.com/{id}, live.kuaishou.com/u/{id}
+ * (also bare host/path text pasted from share sheets). */
+fun parseLiveLink(raw: String): Pair<Platform, String>? {
+    val text = raw.trim()
+    if (text.isEmpty()) return null
+    val patterns = listOf(
+        Platform.KUAISHOU to Regex("""(?:live\.)?kuaishou\.com/u/([A-Za-z0-9_\-]+)"""),
+        Platform.BILIBILI to Regex("""live\.bilibili\.com/(\d+)"""),
+        Platform.DOUYIN to Regex("""live\.douyin\.com/([A-Za-z0-9_\-]+)"""),
+        Platform.DOUYU to Regex("""(?:www\.|m\.)?douyu\.com/(\d+)"""),
+        Platform.HUYA to Regex("""(?:www\.|m\.)?huya\.com/([A-Za-z0-9_\-]+)"""),
+    )
+    for ((platform, regex) in patterns) {
+        val m = regex.find(text) ?: continue
+        val roomId = m.groupValues[1].trim()
+        if (roomId.isNotBlank()) return platform to roomId
+    }
+    return null
 }

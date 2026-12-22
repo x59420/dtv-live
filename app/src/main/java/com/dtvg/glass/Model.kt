@@ -19,9 +19,17 @@ data class Streamer(
     val tag: String,
     val avatar: String? = null,
     val cover: String? = null,
+    /** User remark (备注名); shown instead of [name] when set. */
+    val remark: String = "",
+    /** 特别关注 (third follow state, above plain follow). */
+    val special: Boolean = false,
 ) {
     val key: String get() = "${platform.name}:$roomId"
+    val displayName: String get() = remark.ifBlank { name }
 }
+
+/** Three-state follow: not followed / followed / special （特别关注）. */
+enum class FollowState { NONE, FOLLOWED, SPECIAL }
 
 object DemoData {
 

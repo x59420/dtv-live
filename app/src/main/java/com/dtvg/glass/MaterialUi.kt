@@ -91,6 +91,7 @@ import androidx.compose.material.icons.outlined.Home as OutlinedHome
 import androidx.compose.material.icons.outlined.Settings as OutlinedSettings
 import androidx.compose.material.icons.outlined.SmartDisplay as OutlinedSmartDisplay
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Badge
 import androidx.compose.material3.ButtonGroupDefaults
 import androidx.compose.material3.Card
@@ -1037,7 +1038,7 @@ fun MaterialCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, m
                 Text(s.title, color = c.onSurface, style = MaterialTheme.typography.titleSmallEmphasized, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     RemoteImage(s.avatar, s.key, s.name, Modifier.size(20.dp).clip(CircleShape))
-                    Text(s.name, color = c.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text(if (s.special) "★ " + s.displayName else s.displayName, color = c.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     if (showPlatform) {
                         Text(s.platform.title, color = c.primary, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                     }
@@ -1092,7 +1093,7 @@ fun MaterialListRow(
                 Text(s.title, style = MaterialTheme.typography.titleMedium, color = c.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        if (s.isLive) s.name else "${s.name} · 未开播",
+                        if (s.isLive) (if (s.special) "★ " + s.displayName else s.displayName) else "${s.displayName} · 未开播",
                         style = MaterialTheme.typography.bodyMedium,
                         color = c.onSurfaceVariant,
                         maxLines = 1,
@@ -1264,8 +1265,19 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: T
     val scope = rememberCoroutineScope()
     var refreshing by remember { mutableStateOf(false) }
     val followedRooms = state.rooms.filter { it.key in state.followed }
-    val filtered = followedRooms.filter { state.homeFilter == null || it.platform == state.homeFilter }
-    val sorted = filtered.sortedWith(compareByDescending<Streamer> { it.isLive })
+    val filtered = followedRooms.filter { s ->
+        (state.homeFilter == null || s.platform == state.homeFilter) &&
+            (state.homeStateFilter != 1 || s.isLive) &&
+            (state.homeStateFilter != 2 || s.key in state.specialFollowed) &&
+            (state.homeQuery.isBlank() ||
+                s.name.contains(state.homeQuery.trim(), ignoreCase = true) ||
+                s.displayName.contains(state.homeQuery.trim(), ignoreCase = true) ||
+                s.title.contains(state.homeQuery.trim(), ignoreCase = true))
+    }
+    val sorted = filtered.sortedWith(
+        compareByDescending<Streamer> { it.key in state.specialFollowed }
+            .thenByDescending { it.isLive },
+    )
     val pinnedRooms = state.pinned.mapNotNull { key -> filtered.firstOrNull { it.key == key } }
     val rest = sorted.filterNot { it.key in state.pinned }
     val live = rest.filter { it.isLive }
@@ -1317,6 +1329,23 @@ fun MaterialHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: T
                     selected = state.homeFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
                     onSelect = { idx -> state.homeFilter = if (idx == 0) null else Platform.entries[idx - 1] },
                 )
+            }
+            item(span = { GridItemSpan(2) }) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MaterialFilterChipRow(
+                        tabs = listOf("全部", "直播中", "特别关注"),
+                        selected = state.homeStateFilter,
+                        onSelect = { state.homeStateFilter = it },
+                    )
+                    OutlinedTextField(
+                        value = state.homeQuery,
+                        onValueChange = { state.homeQuery = it },
+                        label = { Text("过滤关注（主播 / 备注 / 标题）") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.large,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
             }
             item(span = { GridItemSpan(2) }) {
                 Column {
@@ -2252,6 +2281,24 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
                         onCheckedChange = { state.useRealStream = it; state.persist(); state.toast("真实直播流" + if (it) "已开启" else "已关闭") },
                     )
                 },
+                {
+                    MaterialSwitchRow(
+                        title = "开播提醒",
+                        checked = state.liveNotify,
+                        onCheckedChange = {
+                            state.liveNotify = it; state.persist()
+                            LiveNotifyScheduler.schedule(state.localContext, it)
+                            state.toast("开播提醒" + if (it) "已开启" else "已关闭")
+                        },
+                    )
+                },
+                {
+                    MaterialSwitchRow(
+                        title = "仅特别关注提醒",
+                        checked = state.liveNotifySpecialOnly,
+                        onCheckedChange = { state.liveNotifySpecialOnly = it; state.persist() },
+                    )
+                },
             ))
         }
         item {
@@ -2283,7 +2330,7 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
                         trailing = { Text(state.uiMode.name, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) },
                     )
                 },
-                { MaterialInfoRow(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 接口") },
+                { MaterialInfoRow(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 / 快手 接口") },
                 { MaterialInfoRow(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示") },
             ))
         }

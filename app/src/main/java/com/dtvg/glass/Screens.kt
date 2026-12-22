@@ -1037,6 +1037,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             ) {
                 MiuixPlayerSettings(
                     state, { logic.showSheet = false }, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
+                    streamer = s,
                     capDp = sheetCapDp,
                     backdrop = playerBackdrop,
                     showDanmaku = logic.showDanmaku,
@@ -1408,6 +1409,7 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
                 )
                 MaterialPlayerSettings(
                     state, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
+                    streamer = s,
                     showDanmaku = logic.showDanmaku,
                     onShowDanmakuChange = { on ->
                         logic.showDanmaku = on
@@ -1528,6 +1530,7 @@ private fun MiuixPlayerSettings(
     reload: (String?, String?) -> Unit,
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     capDp: androidx.compose.runtime.MutableFloatState,
+    streamer: Streamer? = null,
     showDanmaku: Boolean = true,
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
@@ -1711,6 +1714,27 @@ private fun MiuixPlayerSettings(
                 onCheckedChange = { state.autoSwitchLine = it; state.persist() },
             )
         }
+        if (streamer != null) {
+            top.yukonga.miuix.kmp.basic.SmallTitle("关注状态")
+            val followTabs = listOf("未关注", "关注", "特别关注")
+            MiuixOptionTabs(
+                tabs = followTabs,
+                selected = state.followState(streamer).ordinal,
+                backdrop = backdrop,
+            ) { state.setFollowState(streamer, FollowState.entries[it]) }
+            top.yukonga.miuix.kmp.basic.SmallTitle("备注名")
+            val remarkState = androidx.compose.foundation.text.input.rememberTextFieldState(streamer.remark)
+            top.yukonga.miuix.kmp.glass.GlassTextField(
+                state = remarkState,
+                label = "给 ${streamer.name} 起个备注名",
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    top.yukonga.miuix.kmp.basic.TextButton(text = "保存", onClick = {
+                        state.setRemark(streamer, remarkState.text.toString())
+                    })
+                },
+            )
+        }
         Spacer(Modifier.height(16.dp))
     }
 }
@@ -1760,6 +1784,7 @@ private fun MaterialPlayerSettings(
     selectedLine: String?,
     selectedQuality: String?,
     reload: (String?, String?) -> Unit,
+    streamer: Streamer? = null,
     showDanmaku: Boolean = true,
     onShowDanmakuChange: (Boolean) -> Unit = {},
 ) {
@@ -1930,6 +1955,26 @@ private fun MaterialPlayerSettings(
         Text("播放续流", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
         MaterialSwitchRow("自动续流", "播放出错或卡顿时自动重新取流", state.autoHeal) { state.autoHeal = it; state.persist() }
         MaterialSwitchRow("自动换台", "续流多次失败后自动换线路、降画质", state.autoSwitchLine) { state.autoSwitchLine = it; state.persist() }
+        if (streamer != null) {
+            val followTabs = listOf("未关注", "关注", "特别关注")
+            SectionTabs(
+                "关注状态", followTabs,
+                state.followState(streamer).ordinal,
+            ) { state.setFollowState(streamer, FollowState.entries[it]) }
+            Text("备注名", style = MaterialTheme.typography.titleSmallEmphasized, color = cs.primary)
+            var remarkText by remember(streamer.key) { mutableStateOf(streamer.remark) }
+            OutlinedTextField(
+                value = remarkText,
+                onValueChange = { remarkText = it },
+                label = { Text("给 ${streamer.name} 起个备注名") },
+                singleLine = true,
+                shape = MaterialTheme.shapes.large,
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    TextButton(onClick = { state.setRemark(streamer, remarkText) }) { Text("保存") }
+                },
+            )
+        }
         Spacer(Modifier.height(16.dp))
     }
 }

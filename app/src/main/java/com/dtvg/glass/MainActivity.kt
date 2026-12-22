@@ -57,6 +57,64 @@ private var appStateHolder: AppState? = null
 private var crashHandlerInstalled = false
 
 class MainActivity : ComponentActivity() {
+    /** Link/key from VIEW intents, notifications and shortcuts, applied
+     * once the AppState exists (cold start) or immediately (warm). */
+    private var pendingOpen: String? = null
+
+    private fun handleOpenIntent(intent: android.content.Intent?) {
+        val link = intent?.dataString
+        val key = intent?.getStringExtra(LiveCheckWorker.EXTRA_OPEN_KEY)
+        val action = intent?.getStringExtra(EXTRA_SHORTCUT_ACTION)
+        val target = when {
+            !link.isNullOrBlank() -> link
+            !key.isNullOrBlank() -> "key:$key"
+            !action.isNullOrBlank() -> "action:$action"
+            else -> null
+        } ?: return
+        val state = appStateHolder
+        if (state == null) {
+            pendingOpen = target
+        } else {
+            applyOpenTarget(state, target)
+        }
+    }
+
+    private fun applyOpenTarget(state: AppState, target: String) {
+        when {
+            target.startsWith("key:") -> {
+                val key = target.removePrefix("key:")
+                val s = state.rooms.firstOrNull { it.key == key }
+                    ?: state.followedSnapshots().firstOrNull { it.key == key }
+                if (s != null) state.openPlayer(s)
+            }
+            target.startsWith("action:") -> {
+                when (target.removePrefix("action:")) {
+                    "search" -> state.navigate(Screen.SEARCH)
+                    "followed" -> state.navigate(Screen.HOME)
+                    "continue" -> {
+                        val key = state.recent.firstOrNull()
+                        val s = key?.let { k ->
+                            state.rooms.firstOrNull { it.key == k }
+                                ?: state.followedSnapshots().firstOrNull { it.key == k }
+                        }
+                        if (s != null) state.openPlayer(s) else state.navigate(Screen.RECENT)
+                    }
+                }
+            }
+            else -> state.openLink(target)
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleOpenIntent(intent)
+    }
+
+    companion object {
+        const val EXTRA_SHORTCUT_ACTION = "shortcut_action"
+    }
+
     override fun onPictureInPictureModeChanged(isInPiP: Boolean, newConfig: android.content.res.Configuration) {
         super.onPictureInPictureModeChanged(isInPiP, newConfig)
         appStateHolder?.inPiP = isInPiP
@@ -130,6 +188,8 @@ class MainActivity : ComponentActivity() {
             }
         }
         DebugLog.append(applicationContext, "MAIN onCreate screen=${appStateHolder?.screen}")
+        handleOpenIntent(intent)
+        LiveNotifyScheduler.schedule(applicationContext, appStateHolder?.liveNotify ?: false)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {
@@ -140,6 +200,10 @@ class MainActivity : ComponentActivity() {
                 appStateHolder ?: AppState(applicationContext).also { appStateHolder = it }
             }
             appStateHolder = state
+            LaunchedEffect(Unit) {
+                pendingOpen?.let { applyOpenTarget(state, it); pendingOpen = null }
+                LiveNotifyScheduler.schedule(applicationContext, state.liveNotify)
+            }
             LaunchedEffect(state.screen, state.allowPip) {
                 updatePipAutoEnter(state.allowPip && state.screen == Screen.PLAYER)
             }

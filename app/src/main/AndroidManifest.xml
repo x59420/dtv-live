@@ -26,7 +26,31 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- 链接直达: live-room links open straight into the player -->
+            <intent-filter android:autoVerify="false">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="live.kuaishou.com" android:pathPrefix="/u/" />
+                <data android:scheme="https" android:host="live.bilibili.com" />
+                <data android:scheme="https" android:host="live.douyin.com" />
+                <data android:scheme="https" android:host="www.douyu.com" />
+                <data android:scheme="https" android:host="m.douyu.com" />
+                <data android:scheme="https" android:host="www.huya.com" />
+                <data android:scheme="https" android:host="m.huya.com" />
+            </intent-filter>
         </activity>
+        <receiver
+            android:name=".DtvWidgetProvider"
+            android:exported="true"
+            android:label="DTV 关注直播">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_dtv_info" />
+        </receiver>
         <service
             android:name=".PlaybackService"
             android:exported="false"
