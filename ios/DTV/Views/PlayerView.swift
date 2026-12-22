@@ -26,76 +26,35 @@ struct PlayerView: View {
         return danmakuService.messages.filter { message in !words.contains { message.content.contains($0) } }
     }
 
+    @State private var recommendations: [Streamer] = []
+
     var body: some View {
-        VStack(spacing: 0) {
-            ZStack {
-                Color.black
-                switch engine.kind {
-                case .avPlayer:
-                    if let player = engine.avPlayer {
-                        AVPlayerControllerView(player: player)
-                    } else if let error {
-                        ContentUnavailableView("播放失败", systemImage: "play.slash", description: Text(error))
-                            .foregroundStyle(.white)
-                    } else {
-                        ProgressView().tint(.white)
-                    }
-                case .vlc:
-                    #if canImport(VLCKit)
-                    if let player = engine.vlcPlayer {
-                        VLCPlayerView(player: player, engine: engine)
-                    } else {
-                        ProgressView().tint(.white)
-                    }
-                    #else
-                    ProgressView().tint(.white)
-                    #endif
+        ScrollView {
+            VStack(spacing: 0) {
+                videoArea
+                streamerRow
+                if let error {
+                    Text(error).font(.footnote).foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
                 }
-                if switching { ProgressView().tint(.white) }
-                if let failure = engine.failure {
-                    ContentUnavailableView("播放失败", systemImage: "play.slash", description: Text(failure))
-                        .foregroundStyle(.white)
+                if let note = engine.note {
+                    Text(note).font(.footnote).foregroundStyle(.orange)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal)
                 }
-                if danmakuEnabled { DanmakuOverlay(messages: visibleDanmaku) }
-            }
-            .aspectRatio(16 / 9, contentMode: .fit)
-            List {
-                Section {
-                    LabeledContent("主播", value: streamer.name)
-                    LabeledContent("平台", value: streamer.platform.rawValue)
-                    LabeledContent("人气", value: streamer.viewerText)
-                    LabeledContent("画质 / 线路", value: "\(qualityLabel) · \(lineLabel)")
-                    LabeledContent("播放内核", value: engine.kind.rawValue)
-                    if let note = engine.note {
-                        Text(note).font(.footnote).foregroundStyle(.orange)
-                    }
-                    if let error {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-                }
-                Section("弹幕（\(danmakuService.phase.rawValue)）") {
-                    if let danmakuError = danmakuService.lastError, danmakuService.phase != .ready {
-                        Text(danmakuError).font(.footnote).foregroundStyle(.secondary)
-                    }
-                    ForEach(visibleDanmaku.suffix(50).reversed()) { message in
-                        Text("\(message.user)：\(message.content)")
-                    }
-                }
+                recommendationGrid
             }
         }
         .navigationTitle(streamer.title)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button(library.isPinned(streamer) ? "取消置顶" : "置顶",
                        systemImage: library.isPinned(streamer) ? "pin.fill" : "pin") {
                     library.togglePin(streamer)
                 }
-                Button(library.isFollowing(streamer) ? "已关注" : "关注",
-                       systemImage: library.isFollowing(streamer) ? "heart.fill" : "heart") {
-                    library.toggleFollow(streamer)
-                }
-                Button("播放设置", systemImage: "slider.horizontal.3") { showSettings = true }
             }
         }
         .sheet(isPresented: $showSettings) {
@@ -132,6 +91,7 @@ struct PlayerView: View {
             .presentationDetents([.medium, .large])
         }
         .task { await load() }
+        .task { await loadRecommendations() }
         .onChange(of: danmakuEnabled) { _, enabled in
             if enabled { danmakuService.start(streamer) } else { danmakuService.stop() }
         }
@@ -144,6 +104,108 @@ struct PlayerView: View {
                 try? await Task.sleep(for: .seconds(1))
                 if !Task.isCancelled { engine.stop() }
             }
+        }
+    }
+
+    /// 视频区：弹幕飘屏 + 控件浮层（弹幕开关/画质线路/设置），无信息表无弹幕列表。
+    private var videoArea: some View {
+        ZStack {
+            Color.black
+            switch engine.kind {
+            case .avPlayer:
+                if let player = engine.avPlayer {
+                    AVPlayerControllerView(player: player)
+                } else if let error {
+                    ContentUnavailableView("播放失败", systemImage: "play.slash", description: Text(error))
+                        .foregroundStyle(.white)
+                } else {
+                    ProgressView().tint(.white)
+                }
+            case .vlc:
+                #if canImport(VLCKit)
+                if let player = engine.vlcPlayer {
+                    VLCPlayerView(player: player, engine: engine)
+                } else {
+                    ProgressView().tint(.white)
+                }
+                #else
+                ProgressView().tint(.white)
+                #endif
+            }
+            if danmakuEnabled { DanmakuOverlay(messages: visibleDanmaku) }
+            if switching { ProgressView().tint(.white) }
+            if let failure = engine.failure {
+                ContentUnavailableView("播放失败", systemImage: "play.slash", description: Text(failure))
+                    .foregroundStyle(.white)
+            }
+            VStack {
+                Spacer()
+                HStack(spacing: 12) {
+                    Text("\(qualityLabel) · \(lineLabel)")
+                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    Spacer()
+                    Button(danmakuEnabled ? "关弹幕" : "开弹幕",
+                           systemImage: danmakuEnabled ? "captions.bubble.fill" : "captions.bubble") {
+                        danmakuEnabled.toggle()
+                    }
+                    .labelStyle(.iconOnly).foregroundStyle(.white)
+                    Button("播放设置", systemImage: "slider.horizontal.3") { showSettings = true }
+                        .labelStyle(.iconOnly).foregroundStyle(.white)
+                }
+                .padding(.horizontal, 12).padding(.vertical, 8)
+                .background(.black.opacity(0.35))
+            }
+        }
+        .aspectRatio(16 / 9, contentMode: .fit)
+    }
+
+    /// 主播行：头像、名字、人气、关注。
+    private var streamerRow: some View {
+        HStack(spacing: 12) {
+            AsyncImage(url: streamer.avatarURL ?? streamer.coverURL) { image in
+                image.resizable().scaledToFill()
+            } placeholder: {
+                Circle().fill(.quaternary)
+                    .overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(Circle())
+            VStack(alignment: .leading, spacing: 2) {
+                Text(streamer.name).font(.headline).lineLimit(1)
+                Text("\(streamer.platform.rawValue) · \(streamer.isLive ? "直播中" : "未开播") · \(streamer.viewerText) 人气")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer()
+            Button(library.isFollowing(streamer) ? "已关注" : "关注") {
+                library.toggleFollow(streamer)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+        }
+        .padding()
+    }
+
+    /// 同平台推荐两列，去掉当前房间；点卡片换房（push 新播放页）。
+    private var recommendationGrid: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("推荐直播").font(.headline)
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                GridItem(.flexible(), spacing: 12)], spacing: 16) {
+                ForEach(recommendations) { item in
+                    NavigationLink(value: item) { StreamerCard(streamer: item) }
+                        .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.bottom)
+    }
+
+    private func loadRecommendations() async {
+        let batch = (try? await PlatformService.shared.home(streamer.platform, page: 1)) ?? []
+        var seen = Set<String>()
+        recommendations = batch.filter {
+            $0.id != streamer.id && !$0.roomId.isEmpty && seen.insert($0.id).inserted
         }
     }
 
