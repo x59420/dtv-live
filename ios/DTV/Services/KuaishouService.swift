@@ -1,0 +1,585 @@
+import Foundation
+
+/// 快手服务：接口形状参考 focuslive 公开说明（AGPL，只参考接口、不抄代码），
+/// 实现为本项目自写。匿名访问：先 GET live.kuaishou.com 首页收集 Set-Cookie
+/// 并缓存（30 分钟），后续列表/分类/搜索/房间页/弹幕 feed 都带上；
+/// 401/403 时清缓存重新取一次再重试。字段解析尽量多键名兜底，未真机联调。
+struct KuaishouService {
+    static let shared = KuaishouService()
+
+    static let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+    private static let referer = "https://live.kuaishou.com/"
+
+    private let session: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpCookieStorage = nil
+        config.httpShouldSetCookies = false
+        return URLSession(configuration: config)
+    }()
+
+    // MARK: - 模型
+
+    /// 一条可播地址（playUrls adaptationSet.representation 的一项）。
+    struct PlayCandidate {
+        var url: String
+        var name: String
+        var level: Int
+        var codec: String
+        /// 按 URL 后缀判：m3u8=hls、flv=flv，其余为空（不靠名字猜）。
+        var format: String {
+            let path = url.lowercased().split(separator: "?").first.map(String.init) ?? url.lowercased()
+            if path.hasSuffix(".m3u8") || path.contains(".m3u8/") { return "hls" }
+            if path.hasSuffix(".flv") { return "flv" }
+            return ""
+        }
+        var isH264: Bool {
+            let c = codec.lowercased()
+            return c.contains("264") || c.contains("avc")
+        }
+        var qualityId: String { "\(format.isEmpty ? "default" : format)|\(name)|\(level)" }
+        var qualityLabel: String {
+            if !name.isEmpty { return name }
+            return level > 0 ? "画质 \(level)" : "默认画质"
+        }
+    }
+
+    struct RoomInfo {
+        var streamer: Streamer
+        var liveStreamId: String
+        var candidates: [PlayCandidate]
+    }
+
+    enum FeedEvent {
+        case chat(user: String, content: String)
+        case gift(user: String, content: String, iconURL: URL?)
+        case entry(user: String)
+    }
+
+    struct FeedPage {
+        var cursor: String
+        var pullCycleSeconds: Double
+        var watchingCount: Int
+        var events: [FeedEvent]
+    }
+
+    // MARK: - 首页（live_api/home/list）
+
+    func home(page: Int) async throws -> [Streamer] {
+        let root = try await json("https://live.kuaishou.com/live_api/home/list?page=\(page)&count=30")
+        // 形状：data.list[].gameLiveInfo[].liveInfo[]（author/watchingCount/playUrls）。
+        var out: [Streamer] = []
+        var seen = Set<String>()
+        for streamer in Self.extractStreamers(root) where seen.insert(streamer.roomId).inserted {
+            out.append(streamer)
+        }
+        return out
+    }
+
+    // MARK: - 分类（type 1-8 + live_api/category/data 子分类）
+
+    /// 一级分类固定八类，顺序与 type 对应：热门/网游/单机/手游/棋牌/娱乐/综合/文化。
+    static let categoryTypes: [(type: Int, name: String)] = [
+        (1, "热门"), (2, "网游"), (3, "单机"), (4, "手游"),
+        (5, "棋牌"), (6, "娱乐"), (7, "综合"), (8, "文化"),
+    ]
+
+    /// 游戏类走 gameboard、其余走 non-gameboard 房间列表。
+    static func board(forType type: Int) -> String {
+        [2, 3, 4, 5].contains(type) ? "gameboard" : "non-gameboard"
+    }
+
+    func categories() async throws -> [LiveCategory] {
+        // 八个 type 并行取子分类，单个失败不拖垮整页（该类退回“全部”一项）。
+        let groups = await withTaskGroup(of: (Int, [LiveCategory]).self) { group in
+            for entry in Self.categoryTypes {
+                group.addTask {
+                    (entry.type, (try? await self.subCategories(type: entry.type)) ?? [])
+                }
+            }
+            var collected: [Int: [LiveCategory]] = [:]
+            for await (type, children) in group { collected[type] = children }
+            return collected
+        }
+        return Self.categoryTypes.map { entry in
+            let children = groups[entry.type] ?? []
+            return LiveCategory(
+                id: String(entry.type), name: entry.name,
+                children: children.isEmpty
+                    ? [LiveCategory(id: Self.childId(type: entry.type, subId: "0"), name: "全部")]
+                    : children)
+        }
+    }
+
+    /// 子分类 id 编码 "type|subId|board"，分类房间列表靠它选接口。
+    static func childId(type: Int, subId: String) -> String {
+        "\(type)|\(subId)|\(board(forType: type))"
+    }
+
+    private func subCategories(type: Int) async throws -> [LiveCategory] {
+        let root = try await json("https://live.kuaishou.com/live_api/category/data?type=\(type)")
+        var out: [LiveCategory] = []
+        var seen = Set<String>()
+        Self.walk(root) { dict in
+            let subId = Self.firstString(dict, ["categoryId", "gameId", "subCategoryId", "id", "typeId"])
+            let name = Self.firstString(dict, ["categoryName", "gameName", "subCategoryName", "name", "title"])
+            // 跳过一级分类自身与无名项；子分类至少要有 id+name 且不是直播间对象。
+            guard !subId.isEmpty, !name.isEmpty, subId != String(type),
+                  dict["author"] == nil, dict["liveInfo"] == nil,
+                  seen.insert(subId).inserted else { return }
+            out.append(LiveCategory(id: Self.childId(type: type, subId: subId), name: name))
+        }
+        return out
+    }
+
+    /// 分类房间：gameboard/non-gameboard list。childId 为 childId(type:subId:) 编码，
+    /// 也容忍裸 subId（按综合 non-gameboard 处理）。
+    func categoryRooms(childId: String, page: Int) async throws -> [Streamer] {
+        let parts = childId.split(separator: "|").map(String.init)
+        let type = parts.count >= 3 ? (Int(parts[0]) ?? 7) : 7
+        let subId = parts.count >= 3 ? parts[1] : childId
+        let board = parts.count >= 3 ? parts[2] : Self.board(forType: type)
+        // 参数名未联调确认：常用别名一并带上，服务端忽略多余参数；
+        // 带子分类查不到时退回只按 type 查一次。
+        let urls = [
+            "https://live.kuaishou.com/live_api/category/\(board)/list?type=\(type)&categoryId=\(subId)&gameId=\(subId)&id=\(subId)&page=\(page)&count=30",
+            "https://live.kuaishou.com/live_api/category/\(board)/list?type=\(type)&page=\(page)&count=30",
+        ]
+        var lastError: Error?
+        for url in urls {
+            do {
+                let root = try await json(url)
+                var seen = Set<String>()
+                let rooms = Self.extractStreamers(root).filter { seen.insert($0.roomId).inserted }
+                if !rooms.isEmpty { return rooms }
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError { throw lastError }
+        return []
+    }
+
+    // MARK: - 搜索（live_api/search/author）
+
+    func search(keyword: String) async throws -> [Streamer] {
+        let trimmed = keyword.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty else { return [] }
+        let encoded = Self.encode(trimmed)
+        // 关键词参数名未联调确认：keyword 查不到再换 query 查一次。
+        let urls = [
+            "https://live.kuaishou.com/live_api/search/author?keyword=\(encoded)&page=1&count=30",
+            "https://live.kuaishou.com/live_api/search/author?query=\(encoded)&page=1&count=30",
+        ]
+        var lastError: Error?
+        for url in urls {
+            do {
+                let root = try await json(url)
+                var seen = Set<String>()
+                let rooms = Self.extractStreamers(root, authorOnly: true)
+                    .filter { seen.insert($0.roomId).inserted }
+                if !rooms.isEmpty { return rooms }
+            } catch {
+                lastError = error
+            }
+        }
+        if let lastError { throw lastError }
+        return []
+    }
+
+    // MARK: - 房间页（/u/{id} 的 window.__INITIAL_STATE__）
+
+    func roomInfo(authorId: String) async throws -> RoomInfo {
+        let id = authorId.trimmingCharacters(in: .whitespaces)
+        guard !id.isEmpty else { throw APIError.unsupported("快手主播 id 为空") }
+        let html = try await text("https://live.kuaishou.com/u/\(Self.encode(id))")
+        guard let state = Self.initialState(html) else {
+            throw APIError.unsupported("快手房间页解析失败（可能未开播或被风控）")
+        }
+        // 形状：liveroom.playList[0]，内含 author / liveStream / playUrls。
+        let playList = state.dict("liveroom").array("playList")
+        let room = playList.first ?? state.dict("liveroom")
+        let streamer = Self.streamer(fromLiveInfo: room, fallbackId: id)
+            ?? Streamer(platform: .kuaishou, roomId: id, name: "快手主播", title: "直播中")
+        let liveStream = room.dict("liveStream")
+        let liveStreamId = Self.firstString(liveStream, ["id", "liveStreamId", "streamId"])
+            .ifEmpty(Self.firstString(room, ["liveStreamId", "streamId"]))
+        let candidates = Self.playCandidates(room)
+        if !liveStreamId.isEmpty {
+            KuaishouRoomPrime.store(authorId: id, liveStreamId: liveStreamId)
+        }
+        return RoomInfo(streamer: streamer, liveStreamId: liveStreamId, candidates: candidates)
+    }
+
+    /// 关注快照：房间页拿最新标题/封面/开播状态，拿不到返回 nil 保留原卡片。
+    func snapshot(authorId: String) async -> Streamer? {
+        guard let info = try? await roomInfo(authorId: authorId) else { return nil }
+        var streamer = info.streamer
+        streamer.isLive = !info.candidates.isEmpty || !info.liveStreamId.isEmpty
+        return streamer
+    }
+
+    func resolveStream(authorId: String) async throws -> URL {
+        let info = try await roomInfo(authorId: authorId)
+        guard let best = Self.bestCandidate(info.candidates), let url = URL(string: best.url) else {
+            throw APIError.unsupported("快手未找到可用播放地址（可能未开播）")
+        }
+        return url
+    }
+
+    /// 默认选流：h264 优先，其次 HLS（AVPlayer 直播），再按 level 高到低。
+    static func bestCandidate(_ candidates: [PlayCandidate]) -> PlayCandidate? {
+        candidates.sorted { a, b in
+            (a.isH264 ? 0 : 1, a.format == "hls" ? 0 : 1, -a.level)
+                < (b.isH264 ? 0 : 1, b.format == "hls" ? 0 : 1, -b.level)
+        }.first
+    }
+
+    /// playUrls.adaptationSet[].representation[]（url/name/level），
+    /// 也容忍 playUrls 直接是数组、representation 是单对象等形状。
+    static func playCandidates(_ room: [String: Any]) -> [PlayCandidate] {
+        var out: [PlayCandidate] = []
+        var seen = Set<String>()
+        func add(url: String, name: String, level: Int, codec: String) {
+            var value = url.trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("//") { value = "https:" + value }
+            guard value.hasPrefix("http"), seen.insert(value).inserted else { return }
+            out.append(PlayCandidate(url: value, name: name, level: level, codec: codec))
+        }
+        func scanRepresentations(_ value: Any?, codec: String) {
+            for rep in dictArray(value) {
+                add(url: firstString(rep, ["url", "playUrl", "src"]),
+                    name: firstString(rep, ["name", "qualityName", "label"]),
+                    level: firstInt(rep, ["level", "quality", "bitrate"]),
+                    codec: firstString(rep, ["codec", "codecType", "mimeType"]).ifEmpty(codec))
+            }
+            if let rep = value as? [String: Any] {
+                add(url: firstString(rep, ["url", "playUrl", "src"]),
+                    name: firstString(rep, ["name", "qualityName", "label"]),
+                    level: firstInt(rep, ["level", "quality", "bitrate"]),
+                    codec: firstString(rep, ["codec", "codecType", "mimeType"]).ifEmpty(codec))
+            }
+        }
+        func scanPlayUrls(_ value: Any?) {
+            if let dict = value as? [String: Any] {
+                let codec = firstString(dict, ["codec", "codecType", "mimeType"])
+                if dict["adaptationSet"] != nil {
+                    for set in dictArray(dict["adaptationSet"]) {
+                        scanRepresentations(set["representation"],
+                                            codec: firstString(set, ["codec", "codecType", "mimeType"]).ifEmpty(codec))
+                    }
+                    if let set = dict["adaptationSet"] as? [String: Any] {
+                        scanRepresentations(set["representation"],
+                                            codec: firstString(set, ["codec", "codecType", "mimeType"]).ifEmpty(codec))
+                    }
+                } else if dict["representation"] != nil {
+                    scanRepresentations(dict["representation"], codec: codec)
+                } else {
+                    // 直接就是一条 representation。
+                    scanRepresentations(dict, codec: codec)
+                }
+            }
+            for item in dictArray(value) { scanPlayUrls(item) }
+        }
+        // playUrls 可能挂在 room、liveStream 或更深一层，整棵找。
+        walk(room) { dict in
+            if let playUrls = dict["playUrls"] { scanPlayUrls(playUrls) }
+        }
+        return out
+    }
+
+    /// 从 HTML 里抠 window.__INITIAL_STATE__ 的 JSON（括号配平，跳过字符串内括号）。
+    static func initialState(_ html: String) -> [String: Any]? {
+        guard let marker = html.range(of: "__INITIAL_STATE__") else { return nil }
+        let tail = html[marker.upperBound...]
+        guard let brace = tail.firstIndex(of: "{") else { return nil }
+        var depth = 0
+        var inString = false
+        var escaped = false
+        var index = brace
+        while index < tail.endIndex {
+            let ch = tail[index]
+            if inString {
+                if escaped { escaped = false }
+                else if ch == "\\" { escaped = true }
+                else if ch == "\"" { inString = false }
+            } else if ch == "\"" {
+                inString = true
+            } else if ch == "{" {
+                depth += 1
+            } else if ch == "}" {
+                depth -= 1
+                if depth == 0 {
+                    let json = String(tail[brace...index])
+                    return (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any]
+                }
+            }
+            index = tail.index(after: index)
+        }
+        return nil
+    }
+
+    // MARK: - 弹幕 feed 轮询（livev.m.chenzhongtech.com/wap/live/feed）
+
+    func feed(liveStreamId: String, cursor: String) async throws -> FeedPage {
+        let body = "liveStreamId=\(Self.encode(liveStreamId))&cursor=\(Self.encode(cursor))"
+        let root = try await json("https://livev.m.chenzhongtech.com/wap/live/feed",
+                                  method: "POST", body: body,
+                                  contentType: "application/x-www-form-urlencoded")
+        // 字段可能在 data 里也可能在顶层：cursor/pullCycleSeconds/
+        // currentWatchingCount/liveStreamFeeds。
+        let data = root["liveStreamFeeds"] != nil || root["cursor"] != nil ? root : root.dict("data")
+        let events = Self.dictArray(data["liveStreamFeeds"]).compactMap { Self.feedEvent($0) }
+        let pull = (data["pullCycleSeconds"] as? NSNumber)?.doubleValue ?? 0
+        return FeedPage(cursor: data.string("cursor"),
+                        pullCycleSeconds: pull,
+                        watchingCount: Self.firstInt(data, ["currentWatchingCount", "watchingCount"]),
+                        events: events)
+    }
+
+    private static func feedEvent(_ item: [String: Any]) -> FeedEvent? {
+        let author = item.dict("author").isEmpty ? item.dict("user") : item.dict("author")
+        let sender = author.isEmpty ? item.dict("sender") : author
+        let user = firstString(sender, ["name", "nickname", "userName"])
+            .ifEmpty(firstString(item, ["userName", "nickname", "name"]))
+        let type = firstString(item, ["feedType", "type", "kind"]).lowercased()
+        // 礼物：有 gift 子对象或 giftName。
+        let gift = item.dict("gift")
+        let giftName = firstString(gift, ["name", "giftName"])
+            .ifEmpty(firstString(item, ["giftName"]))
+        if !giftName.isEmpty || type.contains("gift") {
+            let count = max(firstInt(item, ["count", "number", "giftCount", "comboCount"]), 1)
+            let icon = firstURL(gift, ["icon", "iconUrl", "pic", "image"])
+                ?? firstURL(item, ["giftIcon", "icon"])
+            return .gift(user: user.isEmpty ? "匿名" : user,
+                         content: "送出 \(giftName.isEmpty ? "礼物" : giftName) ×\(count)",
+                         iconURL: icon)
+        }
+        if type.contains("enter") || type.contains("join") {
+            return .entry(user: user.isEmpty ? "匿名" : user)
+        }
+        let content = firstString(item, ["content", "comment", "text", "message"])
+        guard !content.isEmpty else { return nil }
+        return .chat(user: user.isEmpty ? "匿名" : user, content: content)
+    }
+
+    // MARK: - Streamer 解析（多形状兜底）
+
+    /// 递归收集直播间：liveInfo 数组、含 author 的对象；authorOnly 时
+    /// 也收纯 author 对象（搜索结果）。roomId 用 author id（/u/{id} 进房）。
+    static func extractStreamers(_ root: Any, authorOnly: Bool = false) -> [Streamer] {
+        var out: [Streamer] = []
+        walk(root) { dict in
+            for liveInfo in dictArray(dict["liveInfo"]) {
+                if let streamer = streamer(fromLiveInfo: liveInfo) { out.append(streamer) }
+            }
+            if dict["author"] != nil, let streamer = streamer(fromLiveInfo: dict) {
+                out.append(streamer)
+            } else if authorOnly, let streamer = streamer(fromAuthor: dict) {
+                out.append(streamer)
+            }
+        }
+        return out
+    }
+
+    static func streamer(fromLiveInfo liveInfo: [String: Any], fallbackId: String = "") -> Streamer? {
+        let author = liveInfo.dict("author")
+        let liveStream = liveInfo.dict("liveStream")
+        let authorId = firstString(author, ["id", "userId", "authorId", "uid"])
+            .ifEmpty(firstString(liveInfo, ["authorId", "userId", "uid"]))
+            .ifEmpty(fallbackId)
+        guard !authorId.isEmpty else { return nil }
+        let name = firstString(author, ["name", "nickname", "userName"])
+            .ifEmpty(firstString(liveInfo, ["authorName", "nickname", "name"]))
+        let title = firstString(liveInfo, ["caption", "title", "liveTitle"])
+            .ifEmpty(firstString(liveStream, ["caption", "title"]))
+        let cover = firstURL(liveInfo, ["coverUrl", "poster", "cover", "coverURL"])
+            ?? firstURL(liveStream, ["coverUrl", "poster", "cover"])
+            ?? firstURL(author, ["headUrl", "avatar", "avatarUrl"])
+        let avatar = firstURL(author, ["headUrl", "avatar", "avatarUrl", "headURL"])
+        let viewers = firstInt(liveInfo, ["watchingCount", "viewerCount", "onlineCount", "watchCount"])
+        let living = liveInfo["isLiving"] as? Bool ?? liveInfo["living"] as? Bool
+        return Streamer(platform: .kuaishou, roomId: authorId,
+                        name: name.isEmpty ? "快手主播" : name,
+                        title: title.isEmpty ? "直播中" : title,
+                        coverURL: cover, avatarURL: avatar,
+                        viewers: viewers, isLive: living ?? true)
+    }
+
+    static func streamer(fromAuthor author: [String: Any]) -> Streamer? {
+        let authorId = firstString(author, ["id", "userId", "authorId", "uid"])
+        let name = firstString(author, ["name", "nickname", "userName"])
+        // 纯 author 判定：有 id+name 且带头像或开播字段，避免把分类对象收进来。
+        let hasAvatar = firstURL(author, ["headUrl", "avatar", "avatarUrl"]) != nil
+        let hasLiveField = author["living"] != nil || author["isLiving"] != nil
+            || author["liveStreamId"] != nil || author["caption"] != nil
+        guard !authorId.isEmpty, !name.isEmpty, hasAvatar || hasLiveField else { return nil }
+        let living = author["isLiving"] as? Bool ?? author["living"] as? Bool
+            ?? (!firstString(author, ["liveStreamId"]).isEmpty)
+        let title = firstString(author, ["caption", "title", "liveTitle"])
+        return Streamer(platform: .kuaishou, roomId: authorId, name: name,
+                        title: title.isEmpty ? (living ? "直播中" : "暂无标题") : title,
+                        coverURL: firstURL(author, ["coverUrl", "poster", "cover"])
+                            ?? firstURL(author, ["headUrl", "avatar", "avatarUrl"]),
+                        avatarURL: firstURL(author, ["headUrl", "avatar", "avatarUrl"]),
+                        viewers: firstInt(author, ["watchingCount", "viewerCount"]),
+                        isLive: living)
+    }
+
+    // MARK: - HTTP / 匿名 Cookie
+
+    private func json(_ urlString: String, method: String = "GET", body: String? = nil,
+                      contentType: String? = nil) async throws -> [String: Any] {
+        let data = try await request(urlString, method: method, body: body, contentType: contentType)
+        if let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { return root }
+        if let list = (try? JSONSerialization.jsonObject(with: data)) as? [Any] { return ["list": list] }
+        throw APIError.unsupported("快手接口响应无法解析")
+    }
+
+    private func text(_ urlString: String) async throws -> String {
+        let data = try await request(urlString)
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    /// 播放内核要带的头（Referer/UA/匿名 Cookie）。
+    func playbackHeaders(authorId: String) async -> [String: String] {
+        var headers = ["Referer": "https://live.kuaishou.com/u/\(authorId)",
+                       "User-Agent": Self.desktopUA]
+        let cookie = await anonymousCookie()
+        if !cookie.isEmpty { headers["Cookie"] = cookie }
+        return headers
+    }
+
+    private func request(_ urlString: String, method: String = "GET", body: String? = nil,
+                         contentType: String? = nil, retried: Bool = false) async throws -> Data {
+        guard let url = URL(string: urlString) else { throw APIError.badURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = method
+        if let body { request.httpBody = Data(body.utf8) }
+        request.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.referer, forHTTPHeaderField: "Referer")
+        if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
+        let cookie = await anonymousCookie()
+        if !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse {
+            if (http.statusCode == 401 || http.statusCode == 403), !retried {
+                // 匿名 Cookie 失效：清缓存重新取再重试一次。
+                KuaishouCookieCache.shared.clear()
+                _ = await anonymousCookie(forceRefresh: true)
+                return try await self.request(urlString, method: method, body: body,
+                                              contentType: contentType, retried: true)
+            }
+            if !(200..<300).contains(http.statusCode) { throw APIError.http(http.statusCode) }
+        }
+        return data
+    }
+
+    /// 匿名 Cookie：先 GET 首页拿 Set-Cookie 并缓存 30 分钟；
+    /// 拿不到也照常发请求（部分接口无 Cookie 也能回）。
+    func anonymousCookie(forceRefresh: Bool = false) async -> String {
+        if !forceRefresh, let cached = KuaishouCookieCache.shared.cached() { return cached }
+        var cookie = ""
+        if let url = URL(string: "https://live.kuaishou.com/") {
+            var request = URLRequest(url: url)
+            request.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
+            if let (_, response) = try? await session.data(for: request),
+               let http = response as? HTTPURLResponse {
+                var fields: [String: String] = [:]
+                for (key, value) in http.allHeaderFields {
+                    if let key = key as? String, let value = value as? String { fields[key] = value }
+                }
+                cookie = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+                    .map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            }
+        }
+        KuaishouCookieCache.shared.store(cookie)
+        return cookie
+    }
+
+    // MARK: - 通用解析工具
+
+    static func walk(_ value: Any, _ visit: ([String: Any]) -> Void) {
+        if let dict = value as? [String: Any] {
+            visit(dict)
+            for child in dict.values { walk(child, visit) }
+        } else if let array = value as? [Any] {
+            for child in array { walk(child, visit) }
+        }
+    }
+
+    static func dictArray(_ value: Any?) -> [[String: Any]] {
+        (value as? [Any] ?? []).compactMap { $0 as? [String: Any] }
+    }
+
+    static func firstString(_ dict: [String: Any], _ keys: [String]) -> String {
+        for key in keys {
+            let value = dict.string(key).trimmingCharacters(in: .whitespaces)
+            if !value.isEmpty { return value }
+        }
+        return ""
+    }
+
+    static func firstInt(_ dict: [String: Any], _ keys: [String]) -> Int {
+        for key in keys {
+            let value = dict.int(key)
+            if value != 0 { return value }
+        }
+        return 0
+    }
+
+    static func firstURL(_ dict: [String: Any], _ keys: [String]) -> URL? {
+        for key in keys {
+            var value = dict.string(key).trimmingCharacters(in: .whitespaces)
+            if value.hasPrefix("//") { value = "https:" + value }
+            if value.hasPrefix("http"), let url = URL(string: value) { return url }
+        }
+        return nil
+    }
+
+    static func encode(_ string: String) -> String {
+        var allowed = CharacterSet.alphanumerics
+        allowed.insert(charactersIn: "-._~")
+        return string.addingPercentEncoding(withAllowedCharacters: allowed) ?? string
+    }
+}
+
+/// 匿名 Cookie 缓存（进程内，30 分钟过期）。
+final class KuaishouCookieCache: @unchecked Sendable {
+    static let shared = KuaishouCookieCache()
+    private let lock = NSLock()
+    private var cookie: String?
+    private var fetchedAt = Date.distantPast
+
+    func cached() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let cookie, Date().timeIntervalSince(fetchedAt) < 30 * 60 else { return nil }
+        return cookie
+    }
+    func store(_ value: String) {
+        lock.lock()
+        cookie = value
+        fetchedAt = Date()
+        lock.unlock()
+    }
+    func clear() {
+        lock.lock()
+        cookie = nil
+        fetchedAt = .distantPast
+        lock.unlock()
+    }
+}
+
+/// 房间页拿到的 liveStreamId，供弹幕 feed 用（照抖音 DouyinRoomPrime 落 UserDefaults）。
+enum KuaishouRoomPrime {
+    static func store(authorId: String, liveStreamId: String) {
+        UserDefaults.standard.set(liveStreamId, forKey: "kuaishouLiveStreamId.\(authorId)")
+    }
+    static func liveStreamId(authorId: String) -> String? {
+        UserDefaults.standard.string(forKey: "kuaishouLiveStreamId.\(authorId)")
+    }
+}
+
+extension String {
+    func ifEmpty(_ fallback: String) -> String { isEmpty ? fallback : self }
+}

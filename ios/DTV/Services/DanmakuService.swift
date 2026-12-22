@@ -12,9 +12,12 @@ enum DanmakuPhase: String {
     case degraded = "弹幕异常，重连中"
 }
 
-/// 四平台弹幕 WebSocket + 重连监督，照安卓 DanmakuConnectionSupervisor 与各平台
-/// DanmakuClientAndroid 移植：启动超时 15s、稳定 60s 重置退避、退避 1s→30s 带抖动、
-/// 连续 3 次启动失败报 degraded、看门狗 B站/虎牙/抖音 90s、斗鱼 135s（只认入站流量）。
+/// 五平台弹幕 + 重连监督：哔哩哔哩/斗鱼/虎牙/抖音为 WebSocket，照安卓
+/// DanmakuConnectionSupervisor 与各平台 DanmakuClientAndroid 移植；快手为
+/// feed 接口轮询（cursor + pullCycleSeconds，见 KuaishouService）。
+/// 启动超时 15s、稳定 60s 重置退避、退避 1s→30s 带抖动、
+/// 连续 3 次启动失败报 degraded、看门狗 90s、斗鱼 135s（只认入站流量）。
+/// 虎牙礼物（WUP 协议）与醒目留言未做：太复杂，只解聊天弹幕。
 @MainActor
 @Observable
 final class DanmakuService {
@@ -32,6 +35,8 @@ final class DanmakuService {
     private var readyAt: Date?
     private var generation = 0
     private var protocolErrors = 0
+    /// 斗鱼礼物目录（gfid -> 名称/图标），进房时异步拉。
+    fileprivate var douyuGiftCatalog: [String: (name: String, iconURL: URL?)] = [:]
 
     func start(_ streamer: Streamer) {
         generation += 1
@@ -41,7 +46,8 @@ final class DanmakuService {
         onlineCount = 0
         phase = .connecting
         lastError = nil
-        task = Task { [weak self] in await self?.supervise(streamer) }
+        let currentGeneration = generation
+        task = Task { [weak self] in await self?.supervise(streamer, generation: currentGeneration) }
     }
 
     func stop() {
@@ -52,7 +58,7 @@ final class DanmakuService {
         activeSocket = nil
     }
 
-    private func supervise(_ streamer: Streamer) async {
+    private func supervise(_ streamer: Streamer, generation: Int) async {
         var attempt = 0
         var consecutiveStartupFailures = 0
         var hasConnected = false
@@ -67,7 +73,7 @@ final class DanmakuService {
 
             let session = Task { [weak self] () throws -> Void in
                 guard let self else { return }
-                try await self.runSession(streamer)
+                try await self.runSession(streamer, generation: generation)
             }
             let watchdog = Task { [weak self] in
                 while !Task.isCancelled {
@@ -135,10 +141,12 @@ final class DanmakuService {
         protocolErrors += 1
         if protocolErrors >= 5 { phase = .degraded }
     }
-    fileprivate func onNotice(user: String, content: String, kind: DanmakuMessage.Kind) {
+    fileprivate func onNotice(user: String, content: String, kind: DanmakuMessage.Kind,
+                              iconURL: URL? = nil) {
         onInbound()
         guard !content.isEmpty else { return }
-        notices.append(DanmakuMessage(user: user.isEmpty ? "匿名" : user, content: content, kind: kind))
+        notices.append(DanmakuMessage(user: user.isEmpty ? "匿名" : user, content: content,
+                                      kind: kind, iconURL: iconURL))
         if notices.count > 30 { notices.removeFirst(notices.count - 30) }
     }
     fileprivate func onOnline(_ count: Int) {
@@ -152,12 +160,13 @@ final class DanmakuService {
         if messages.count > 300 { messages.removeFirst(messages.count - 300) }
     }
 
-    private func runSession(_ streamer: Streamer) async throws {
+    private func runSession(_ streamer: Streamer, generation: Int) async throws {
         switch streamer.platform {
         case .bilibili: try await bilibiliSession(roomId: streamer.roomId)
         case .douyu: try await douyuSession(roomId: streamer.roomId)
         case .huya: try await huyaSession(roomId: streamer.roomId)
         case .douyin: try await douyinSession(webRid: streamer.roomId)
+        case .kuaishou: try await kuaishouSession(authorId: streamer.roomId, generation: generation)
         }
     }
 
@@ -472,7 +481,16 @@ extension DanmakuService {
         guard let root = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any] else { return }
         let cmd = root.string("cmd")
         let data = root.dict("data")
-        if cmd.hasPrefix("SEND_GIFT") {
+        if cmd.hasPrefix("SUPER_CHAT_MESSAGE") {
+            // 醒目留言：突出提示（界面橙底、停留更久），带金额与正文。
+            let message = data.string("message").trimmingCharacters(in: .whitespaces)
+            guard !message.isEmpty else { return }
+            let price = data.int("price")
+            let user = data.dict("user_info").string("uname").ifEmpty(data.string("uname"))
+            onNotice(user: user,
+                     content: price > 0 ? "醒目留言 ¥\(price)：\(message)" : "醒目留言：\(message)",
+                     kind: .superChat)
+        } else if cmd.hasPrefix("SEND_GIFT") {
             let num = max(data.int("num"), 1)
             onNotice(user: data.string("uname"),
                      content: "送出 \(data.string("giftName")) ×\(num)", kind: .gift)
@@ -498,7 +516,34 @@ extension DanmakuService {
 // MARK: - 斗鱼（STT 文本协议，DouyuDanmakuClientAndroid + Codec）
 
 extension DanmakuService {
+    /// 拉斗鱼礼物目录，拉不到就用 dgb 自带 gfn，不阻塞弹幕连接。
+    fileprivate func loadDouyuGiftCatalog(roomId: String) async {
+        // gift.douyucdn.cn/api/gift/v3/web/list?rid=，data.giftList 按 gfid 索引。
+        guard let root = try? await DanmakuHTTP.json(
+            "https://gift.douyucdn.cn/api/gift/v3/web/list?rid=\(roomId)",
+            headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://www.douyu.com/\(roomId)"])
+        else { return }
+        var list = root.dict("data").array("giftList")
+        if list.isEmpty { list = root.array("giftList") }
+        if list.isEmpty, let dataList = root["data"] as? [[String: Any]] { list = dataList }
+        var catalog: [String: (name: String, iconURL: URL?)] = [:]
+        for item in list {
+            let giftId = [item.string("gfid"), item.string("id"), item.string("giftId")]
+                .first { !$0.isEmpty } ?? ""
+            guard !giftId.isEmpty else { continue }
+            let name = [item.string("name"), item.string("giftName"), item.string("gfn")]
+                .first { !$0.isEmpty } ?? ""
+            var icon = [item.string("icon"), item.string("iconUrl"), item.string("pic"),
+                        item.string("img"), item.string("giftIcon")]
+                .first { !$0.isEmpty } ?? ""
+            if icon.hasPrefix("//") { icon = "https:" + icon }
+            catalog[giftId] = (name, icon.hasPrefix("http") ? URL(string: icon) : nil)
+        }
+        if !catalog.isEmpty { douyuGiftCatalog = catalog }
+    }
+
     fileprivate func douyuSession(roomId: String) async throws {
+        Task { [weak self] in await self?.loadDouyuGiftCatalog(roomId: roomId) }
         let socket = try openSocket("wss://danmuproxy.douyu.com:8506/",
                                     headers: ["Cookie": DouyuCookieStore.shared.requestCookie()],
                                     protocols: ["binary"])
@@ -518,10 +563,10 @@ extension DanmakuService {
         while !Task.isCancelled {
             let data = try await socket.receive()
             onInbound()
-            for msg in Self.douyuDecode(data) {
+            for msg in douyuDecode(data) {
                 switch msg.2 {
                 case .chat: onMessage(user: msg.0, content: msg.1)
-                default: onNotice(user: msg.0, content: msg.1, kind: msg.2)
+                default: onNotice(user: msg.0, content: msg.1, kind: msg.2, iconURL: msg.3)
                 }
             }
         }
@@ -542,9 +587,9 @@ extension DanmakuService {
         return data
     }
 
-    fileprivate static func douyuDecode(_ data: Data) -> [(String, String, DanmakuMessage.Kind)] {
+    fileprivate func douyuDecode(_ data: Data) -> [(String, String, DanmakuMessage.Kind, URL?)] {
         let bytes = [UInt8](data)
-        var out: [(String, String, DanmakuMessage.Kind)] = []
+        var out: [(String, String, DanmakuMessage.Kind, URL?)] = []
         var offset = 0
         while offset + 4 <= bytes.count {
             let declared = Int(bytes[offset]) | (Int(bytes[offset + 1]) << 8)
@@ -563,13 +608,16 @@ extension DanmakuService {
                 let nick = map["nn"] ?? ""
                 let name = nick.isEmpty ? "匿名" : nick
                 if map["type"] == "chatmsg", let txt = map["txt"], !txt.isEmpty {
-                    out.append((name, txt, .chat))
+                    out.append((name, txt, .chat, nil))
                 } else if map["type"] == "dgb" {
-                    let gift = map["gfn"] ?? "礼物"
+                    // gfn 可能为空/不准：按 gfid 查礼物目录补名称与图标。
+                    let catalogGift = map["gfid"].flatMap { douyuGiftCatalog[$0] }
+                    let gift = [map["gfn"] ?? "", catalogGift?.name ?? ""]
+                        .first { !$0.isEmpty } ?? "礼物"
                     let hits = map["hits"] ?? "1"
-                    out.append((name, "送出 \(gift) ×\(hits)", .gift))
+                    out.append((name, "送出 \(gift) ×\(hits)", .gift, catalogGift?.iconURL))
                 } else if map["type"] == "uenter" {
-                    out.append((name, "进入直播间", .entry))
+                    out.append((name, "进入直播间", .entry, nil))
                 }
             }
             offset += packetSize
@@ -579,6 +627,7 @@ extension DanmakuService {
 }
 
 // MARK: - 虎牙（TARS/JCE，HuyaDanmakuClientAndroid + HuyaDtvHerouiAlgo + Tars）
+// 未做：虎牙礼物提示（WUP 协议）与醒目留言，太复杂，本批只解聊天弹幕。
 
 extension DanmakuService {
     private static let huyaUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -898,6 +947,47 @@ struct TarsInput {
             guard skipField(type: head.type) else { break }
         }
         return result
+    }
+}
+
+// MARK: - 快手（feed 接口轮询，无 WebSocket）
+
+extension DanmakuService {
+    /// 轮询 wap/live/feed：cursor 续拉、pullCycleSeconds 定间隔（钳 1-5s）、
+    /// currentWatchingCount 更新在线人数，liveStreamFeeds 分聊天/礼物/进场。
+    /// generation 变化（切房/停弹幕）即退出，避免旧轮询继续写提示。
+    fileprivate func kuaishouSession(authorId: String, generation sessionGeneration: Int) async throws {
+        onAuthenticating()
+        var liveStreamId = KuaishouRoomPrime.liveStreamId(authorId: authorId) ?? ""
+        if liveStreamId.isEmpty {
+            liveStreamId = try await KuaishouService.shared.roomInfo(authorId: authorId).liveStreamId
+        }
+        guard !liveStreamId.isEmpty else {
+            throw APIError.unsupported("快手直播流 id 为空（可能未开播）")
+        }
+        var cursor = ""
+        var ready = false
+        while !Task.isCancelled, generation == sessionGeneration {
+            let page = try await KuaishouService.shared.feed(liveStreamId: liveStreamId, cursor: cursor)
+            guard generation == sessionGeneration else { throw CancellationError() }
+            if !page.cursor.isEmpty { cursor = page.cursor }
+            if !ready { ready = true; onReady() }
+            onInbound()
+            if page.watchingCount > 0 { onOnline(page.watchingCount) }
+            for event in page.events {
+                switch event {
+                case .chat(let user, let content):
+                    onMessage(user: user, content: content)
+                case .gift(let user, let content, let iconURL):
+                    onNotice(user: user, content: content, kind: .gift, iconURL: iconURL)
+                case .entry(let user):
+                    onNotice(user: user, content: "进入直播间", kind: .entry)
+                }
+            }
+            let cycle = page.pullCycleSeconds > 0 ? page.pullCycleSeconds : 3
+            try await Task.sleep(for: .seconds(min(max(cycle, 1), 5)))
+        }
+        throw CancellationError()
     }
 }
 

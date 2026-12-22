@@ -1,7 +1,7 @@
 import Foundation
 
 enum Platform: String, CaseIterable, Codable, Identifiable, Sendable {
-    case bilibili = "哔哩哔哩", douyin = "抖音", douyu = "斗鱼", huya = "虎牙"
+    case bilibili = "哔哩哔哩", douyin = "抖音", douyu = "斗鱼", huya = "虎牙", kuaishou = "快手"
     var id: String { rawValue }
     /// 平台识别用文字，不用猜配的符号冒充品牌标识。
     var symbol: String { "rectangle.stack" }
@@ -43,10 +43,13 @@ struct LiveCategory: Identifiable, Hashable {
 }
 
 struct DanmakuMessage: Identifiable {
-    enum Kind { case chat, gift, entry }
+    /// superChat 为 B站醒目留言（突出提示，停留更久）。
+    enum Kind { case chat, gift, entry, superChat }
     let id = UUID()
     var user: String
     var content: String
     var kind: Kind = .chat
+    /// 礼物图标（斗鱼礼物目录/快手 feed 给的图），没有则界面用系统符号。
+    var iconURL: URL?
     var date = Date()
 }

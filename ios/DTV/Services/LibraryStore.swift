@@ -109,7 +109,7 @@ final class LibraryStore {
     // MARK: - 关注状态刷新（照安卓 Store.refreshSnapshots）
 
     /// 刷新关注/置顶/最近的直播状态与快照。force=false 时 2 分钟内刷过的不重复刷，
-    /// 名字/头像/封面缺失的除外；force=true 为下拉刷新。四平台都刷，抖音走 enter 接口。
+    /// 名字/头像/封面缺失的除外；force=true 为下拉刷新。五平台都刷，抖音走 enter 接口，快手走房间页。
     @MainActor
     func refreshFollows(force: Bool) async {
         guard !refreshingFollows else { return }
@@ -287,6 +287,15 @@ final class LibraryStore {
                     if count > 0 { updated.viewers = count }
                 }
                 updated.isLive = info.isLive
+            case .kuaishou:
+                guard let snapshot = await KuaishouService.shared.snapshot(authorId: streamer.roomId)
+                else { return nil }
+                if !snapshot.name.isEmpty { updated.name = snapshot.name }
+                if !snapshot.title.isEmpty { updated.title = snapshot.title }
+                if let cover = snapshot.coverURL { updated.coverURL = cover }
+                if let avatar = snapshot.avatarURL { updated.avatarURL = avatar }
+                if snapshot.viewers > 0 { updated.viewers = snapshot.viewers }
+                updated.isLive = snapshot.isLive
             }
         } catch {
             return nil

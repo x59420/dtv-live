@@ -10,17 +10,21 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController。
 
 ## 已做
-- 首页四平台切换 + 分页加载 + 下拉刷新；哔哩哔哩、斗鱼、虎牙、抖音列表接口照安卓版移植（抖音 a_bogus 签名已移植）。
-- 分类：斗鱼一二三级、哔哩哔哩一二级、虎牙/抖音内置分类；四平台分类点进列表（虎牙 gid、抖音 partition、斗鱼 cate2/cate3、哔哩哔哩 area）+ 分页。
-- 搜索：四平台接口（抖音按房间号进房查，照安卓）；最近/关注/置顶本地持久化、置顶拖动排序、最近删除/清空、关注取消关注。
-- 关注页下拉刷新直播状态（force 绕过节流）、进页非 force 刷新、列表直播优先排序（置顶保持手动序）；四平台快照刷新含抖音 enter 接口。
-- 播放页 AVPlayer（HLS，系统 PiP）+ VLCKit（FLV，SPM 官方包）；关注/置顶、画质/线路真实切换、弹幕开关/屏蔽词；四平台弹幕 WebSocket + 弹幕层与屏蔽过滤。
+- 首页五平台切换 + 分页加载 + 下拉刷新；哔哩哔哩、斗鱼、虎牙、抖音列表接口照安卓版移植（抖音 a_bogus 签名已移植）。
+- 分类：斗鱼一二三级、哔哩哔哩一二级、虎牙/抖音内置分类、快手八类（热门/网游/单机/手游/棋牌/娱乐/综合/文化，子分类 live_api/category/data）；五平台分类点进列表（虎牙 gid、抖音 partition、斗鱼 cate2/cate3、哔哩哔哩 area、快手 gameboard/non-gameboard）+ 分页。
+- 搜索：五平台接口（快手 live_api/search/author）（抖音按房间号进房查，照安卓）；最近/关注/置顶本地持久化、置顶拖动排序、最近删除/清空、关注取消关注。
+- 关注页下拉刷新直播状态（force 绕过节流）、进页非 force 刷新、列表直播优先排序（置顶保持手动序）；五平台快照刷新含抖音 enter 接口、快手房间页。
+- 播放页 AVPlayer（HLS，系统 PiP）+ VLCKit（FLV，SPM 官方包）；关注/置顶、画质/线路真实切换、弹幕开关/屏蔽词；哔哩哔哩/斗鱼/虎牙/抖音弹幕 WebSocket、快手 feed 轮询（cursor/pullCycleSeconds/在线人数/礼物）+ 弹幕层与屏蔽过滤；左下礼物/进场提示带礼物图标，B站醒目留言（SUPER_CHAT_MESSAGE）橙底突出停留 15 秒。
 - 设置：主题模式、强调色、弹幕开关/不透明度/字号/屏蔽词、自动小窗、清缓存、账号登录状态显示。
 - 登录：哔哩哔哩、斗鱼扫码二维码生成与轮询，Cookie 存 Keychain 持久化；启动时 safeAuth 续期斗鱼登录态；B站请求（列表/分类/搜索/取流/快照/弹幕参数与 WS 握手）自动带登录 Cookie，只发 bilibili.com 域名、不进播放 CDN 头。
+- 快手：匿名 Cookie（先 GET 首页收 Set-Cookie 缓存、401/403 刷新重试）；首页 live_api/home/list、分类、搜索、房间页 /u/{id} 的 __INITIAL_STATE__ 取流（playUrls adaptationSet/representation，h264 优先、HLS/FLV 按后缀分线路/画质）、关注快照、导入共享 KUAISHOU 映射。接口形状参考 focuslive 公开说明（AGPL，只参考接口不抄代码）。
+- 礼物目录：斗鱼进房拉 gift.douyucdn.cn/api/gift/v3/web/list，按 gfid 给 dgb 礼物提示补名称/图标。
+- 取流兜底：B站 getRoomPlayInfo 失败/无流时免登录态重试，再试 play-gateway master try_look 试看；斗鱼带登录态取流失败降游客（只带 did）重试。
 - 导入共享：JSON 导出共享、文件导入、局域网 Bonjour 发现 + HTTP 共享服务端/导入端（38999，协议照安卓 LanSync）。
 
 ## 缺 / 待联调
 - 未编译验证：Tab role .search、glassProminent、VLCKit SPM tag 等 iOS 27 API 与依赖需 CI 首编确认；本地无 Swift 工具链，只做了代码审计。
-- 与安卓端局域网协议、扫码登录、safeAuth 续期、B站登录态画质、四平台取流/弹幕均待真机联调。
+- 与安卓端局域网协议、扫码登录、safeAuth 续期、B站登录态画质、五平台取流/弹幕均待真机联调；快手各接口参数名/字段、斗鱼礼物目录字段、B站 play-gateway 试看响应形状均为多键名兜底解析，未联调。
 - 抖音登录态/WebView 刷新 Cookie 未接（用安卓同款默认 ttwid + Set-Cookie 收集）；虎牙/抖音无账号登录（照安卓）。
+- 虎牙礼物提示（WUP 协议）与醒目留言未做：太复杂，只解聊天弹幕。
 - Tab 共 6 个（含搜索 role .search），iPhone 上底栏呈现待真机确认是否符合预期。

@@ -199,6 +199,7 @@ enum LanSync {
         case .huya: "HUYA"
         case .douyin: "DOUYIN"
         case .bilibili: "BILIBILI"
+        case .kuaishou: "KUAISHOU"
         }
     }
 
@@ -208,6 +209,7 @@ enum LanSync {
         case "HUYA": .huya
         case "DOUYIN": .douyin
         case "BILIBILI": .bilibili
+        case "KUAISHOU": .kuaishou
         default: Platform(rawValue: raw.trimmingCharacters(in: .whitespaces))
         }
     }

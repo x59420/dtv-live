@@ -174,21 +174,40 @@ struct PlayerView: View {
         }
     }
 
-    /// 礼物/进场小提示：视频左下最近 3 条，5 秒后淡出。
+    /// 礼物/进场/醒目留言小提示：视频左下最近 3 条；普通 5 秒淡出，
+    /// 醒目留言橙底突出、停留 15 秒；礼物有图标图就显示图标。
     private var noticeStack: some View {
         TimelineView(.periodic(from: .now, by: 1)) { timeline in
+            let visible = danmakuService.notices.filter { notice in
+                let limit: TimeInterval = notice.kind == .superChat ? 15 : 5
+                return timeline.date.timeIntervalSince(notice.date) < limit
+            }.suffix(3)
             VStack(alignment: .leading, spacing: 6) {
-                ForEach(danmakuService.notices.suffix(3)) { notice in
-                    if timeline.date.timeIntervalSince(notice.date) < 5 {
-                        HStack(spacing: 6) {
-                            Image(systemName: notice.kind == .gift ? "gift.fill" : "person.fill.checkmark")
-                                .foregroundStyle(notice.kind == .gift ? .pink : .green)
-                            Text("\(notice.user) \(notice.content)").lineLimit(1)
+                ForEach(Array(visible)) { notice in
+                    HStack(spacing: 6) {
+                        if let iconURL = notice.iconURL {
+                            AsyncImage(url: iconURL) { image in
+                                image.resizable().scaledToFit()
+                            } placeholder: {
+                                Image(systemName: "gift.fill").foregroundStyle(.pink)
+                            }
+                            .frame(width: 18, height: 18)
+                        } else {
+                            Image(systemName: notice.kind == .gift ? "gift.fill"
+                                  : notice.kind == .superChat ? "megaphone.fill"
+                                  : "person.fill.checkmark")
+                                .foregroundStyle(notice.kind == .gift ? .pink
+                                                 : notice.kind == .superChat ? .white : .green)
                         }
-                        .font(.caption.weight(.semibold)).foregroundStyle(.white)
-                        .padding(.horizontal, 10).padding(.vertical, 6)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        Text("\(notice.user) \(notice.content)")
+                            .lineLimit(notice.kind == .superChat ? 2 : 1)
                     }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
+                    .padding(.horizontal, 10).padding(.vertical, 6)
+                    .background(notice.kind == .superChat
+                                ? AnyShapeStyle(Color.orange.opacity(0.9))
+                                : AnyShapeStyle(.ultraThinMaterial),
+                                in: Capsule())
                 }
             }
         }

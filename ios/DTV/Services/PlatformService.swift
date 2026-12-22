@@ -1,8 +1,9 @@
 import Foundation
 
-/// 四平台接口照安卓版 dtv-glass 移植。抖音 a_bogus 签名与列表/分类/搜索/取流在
-/// DouyinService.swift，虎牙列表/分类/搜索/取流在 HuyaService.swift，
-/// 斗鱼搜索与 getH5Play 签名取流在 DouyuService.swift。
+/// 五平台接口：哔哩哔哩/斗鱼/虎牙/抖音照安卓版 dtv-glass 移植（抖音 a_bogus
+/// 签名与列表/分类/搜索/取流在 DouyinService.swift，虎牙在 HuyaService.swift，
+/// 斗鱼搜索与 getH5Play 签名取流在 DouyuService.swift）；快手为 iOS 新增，
+/// 匿名 Cookie + live_api 接口在 KuaishouService.swift。
 struct PlatformService {
     static let shared = PlatformService()
     private let api = APIClient.shared
@@ -40,6 +41,8 @@ struct PlatformService {
                 throw APIError.unsupported("抖音分类为空")
             }
             return try await list(.douyin, category: first, page: page)
+        case .kuaishou:
+            return try await KuaishouService.shared.home(page: page)
         }
     }
 
@@ -67,6 +70,10 @@ struct PlatformService {
             // 安卓分类是内置 JSON（assets/categories/douyin_categories.json），已内嵌进 DouyinService；
             // 二级分类 id 编码为 "partitionType_partition"。
             return DouyinService.shared.categories
+        case .kuaishou:
+            // 一级固定八类（type 1-8），子分类走 live_api/category/data；
+            // 二级分类 id 编码为 "type|subId|board"。
+            return try await KuaishouService.shared.categories()
         }
     }
 
@@ -103,6 +110,8 @@ struct PlatformService {
         case .douyin:
             // 安卓抖音搜索即按 web_rid（房间号）进房查，没有关键词搜索。
             return try await DouyinService.shared.search(keyword: keyword)
+        case .kuaishou:
+            return try await KuaishouService.shared.search(keyword: keyword)
         }
     }
 
@@ -130,6 +139,8 @@ struct PlatformService {
             return try await HuyaService.shared.resolveStream(roomId: streamer.roomId)
         case .douyin:
             return try await DouyinService.shared.resolveStream(webRid: streamer.roomId)
+        case .kuaishou:
+            return try await KuaishouService.shared.resolveStream(authorId: streamer.roomId)
         }
     }
 
@@ -156,7 +167,8 @@ struct PlatformService {
     // MARK: 分类列表 / 抖音 / 虎牙（DouyinService.swift、HuyaService.swift）
 
     /// 按二级分类取列表。抖音 category.id 为 "partitionType_partition"，
-    /// 虎牙为 gid，斗鱼为 cate2Id；哔哩哔哩二级分类还需一级 area id，未接。
+    /// 虎牙为 gid，斗鱼为 cate2Id，快手为 "type|subId|board"；
+    /// 哔哩哔哩二级分类还需一级 area id，未接。
     func list(_ platform: Platform, category: LiveCategory, page: Int = 1) async throws -> [Streamer] {
         switch platform {
         case .douyin:
@@ -174,6 +186,8 @@ struct PlatformService {
             return try await douyuList(cate2Id: category.id, page: page)
         case .bilibili:
             throw APIError.unsupported("哔哩哔哩分类列表待移植")
+        case .kuaishou:
+            return try await KuaishouService.shared.categoryRooms(childId: category.id, page: page)
         }
     }
 
@@ -279,7 +293,7 @@ struct PlatformService {
                                 coverURL: room.url("user_cover") ?? room.url("cover") ?? room.url("keyframe"),
                                 avatarURL: room.url("face"), viewers: room.int("online"), isLive: true)
             }
-        case .huya, .douyin:
+        case .huya, .douyin, .kuaishou:
             return try await list(platform, category: LiveCategory(id: childId, name: ""), page: page)
         }
     }

@@ -62,21 +62,25 @@ enum PlaybackCrypto {
 }
 
 enum PlaybackHTTP {
+    /// applyLoginCookie=false 时不拼 B站登录 Cookie（免登录态重试用）。
     static func data(_ urlString: String, method: String = "GET", body: String? = nil,
-                     headers: [String: String] = [:]) async throws -> (Data, HTTPURLResponse?) {
+                     headers: [String: String] = [:],
+                     applyLoginCookie: Bool = true) async throws -> (Data, HTTPURLResponse?) {
         guard let url = URL(string: urlString) else { throw APIError.badURL }
         var request = URLRequest(url: url)
         request.httpMethod = method
         if let body { request.httpBody = Data(body.utf8) }
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
-        request.applyBilibiliLoginCookie()
+        if applyLoginCookie { request.applyBilibiliLoginCookie() }
         let (data, response) = try await URLSession.shared.data(for: request)
         return (data, response as? HTTPURLResponse)
     }
 
     static func json(_ urlString: String, method: String = "GET", body: String? = nil,
-                     headers: [String: String] = [:]) async throws -> [String: Any] {
-        let (data, response) = try await data(urlString, method: method, body: body, headers: headers)
+                     headers: [String: String] = [:],
+                     applyLoginCookie: Bool = true) async throws -> [String: Any] {
+        let (data, response) = try await data(urlString, method: method, body: body, headers: headers,
+                                              applyLoginCookie: applyLoginCookie)
         if let response, !(200..<300).contains(response.statusCode) { throw APIError.http(response.statusCode) }
         return (try JSONSerialization.jsonObject(with: data) as? [String: Any]) ?? [:]
     }
@@ -105,10 +109,12 @@ extension Dictionary where Key == String, Value == Any {
 
 // MARK: - PlaybackService
 
-/// 四平台画质/线路真实取流，照安卓 AndroidDtvRepository.fetchPlaybackOptions/resolvePlayback
-/// 及各平台 StreamUrlResolver 移植。B站请求经 PlaybackHTTP 自动带登录 Cookie
-/// （只发 bilibili.com，播放 CDN 头仍只带 Referer/UA）；斗鱼带登录 Cookie，
-/// 抖音用安卓同款默认 ttwid。
+/// 五平台画质/线路真实取流：哔哩哔哩/斗鱼/虎牙/抖音照安卓
+/// AndroidDtvRepository.fetchPlaybackOptions/resolvePlayback 及各平台
+/// StreamUrlResolver 移植，快手走房间页 playUrls（KuaishouService）。
+/// B站请求经 PlaybackHTTP 自动带登录 Cookie（只发 bilibili.com，播放 CDN
+/// 头仍只带 Referer/UA），失败/无流时免登录态重试再试 play-gateway 试看；
+/// 斗鱼带登录 Cookie，失败时降游客重试；抖音用安卓同款默认 ttwid。
 struct PlaybackService {
     static let shared = PlaybackService()
 
@@ -116,7 +122,7 @@ struct PlaybackService {
         switch streamer.platform {
         case .bilibili: return try await bilibiliPlayData(roomId: streamer.roomId, qn: nil).options
         case .douyu:
-            let info = try await douyuPlayInfo(roomId: streamer.roomId)
+            let info = try await douyuPlayInfoWithGuestFallback(roomId: streamer.roomId)
             let qualities = info.variants.map { PlaybackQuality(id: String($0.rate), label: $0.name) }
             var seen = Set<String>()
             let lines = info.cdns.filter { seen.insert($0).inserted }
@@ -140,15 +146,27 @@ struct PlaybackService {
             }
             return PlaybackOptions(lines: lines, defaultLineId: lines.first?.id,
                                    defaultQualityId: lines.first?.qualities.first?.id)
+        case .kuaishou:
+            let info = try await KuaishouService.shared.roomInfo(authorId: streamer.roomId)
+            guard !info.candidates.isEmpty else {
+                throw APIError.unsupported("快手未找到可用播放地址（可能未开播）")
+            }
+            let lines = Self.kuaishouLines(info.candidates)
+            let best = KuaishouService.bestCandidate(info.candidates)
+            return PlaybackOptions(
+                lines: lines,
+                defaultLineId: best.map { Self.kuaishouLineId($0) } ?? lines.first?.id,
+                defaultQualityId: best?.qualityId)
         }
     }
 
     func resolve(_ streamer: Streamer, qualityId: String?, lineId: String?) async throws -> ResolvedPlayback {
         switch streamer.platform {
         case .bilibili: return try await bilibiliResolve(roomId: streamer.roomId, qualityId: qualityId, lineId: lineId)
-        case .douyu: return try await douyuResolve(roomId: streamer.roomId, qualityId: qualityId, lineId: lineId)
+        case .douyu: return try await douyuResolveWithGuestFallback(roomId: streamer.roomId, qualityId: qualityId, lineId: lineId)
         case .huya: return try await huyaResolve(roomId: streamer.roomId, lineId: lineId)
         case .douyin: return try await douyinResolve(webRid: streamer.roomId, qualityId: qualityId, lineId: lineId)
+        case .kuaishou: return try await kuaishouResolve(authorId: streamer.roomId, qualityId: qualityId, lineId: lineId)
         }
     }
 }
@@ -177,16 +195,67 @@ extension PlaybackService {
         }
     }
 
+    /// 取流兜底链：带登录态 getRoomPlayInfo → 免登录态（免签名）重试 →
+    /// play-gateway master try_look 试看。任一步拿到流就停。
     fileprivate func bilibiliPlayData(roomId: String, qn: Int?)
+        async throws -> (options: PlaybackOptions, candidates: [BiliCandidate], actualQualityId: String?) {
+        do {
+            return try await bilibiliPlayDataAttempt(roomId: roomId, qn: qn, useLogin: true)
+        } catch {
+            do {
+                return try await bilibiliPlayDataAttempt(roomId: roomId, qn: qn, useLogin: false)
+            } catch {
+                return try await bilibiliPlayGateway(roomId: roomId, qn: qn)
+            }
+        }
+    }
+
+    fileprivate func bilibiliPlayDataAttempt(roomId: String, qn: Int?, useLogin: Bool)
         async throws -> (options: PlaybackOptions, candidates: [BiliCandidate], actualQualityId: String?) {
         let quality = qn ?? 10000
         let root = try await PlaybackHTTP.json(
             "https://api.live.bilibili.com/xlive/web-room/v2/index/getRoomPlayInfo?room_id=\(roomId)&protocol=0,1&format=0,1,2&codec=0&qn=\(quality)&platform=web",
-            headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"])
+            headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"],
+            applyLoginCookie: useLogin)
         guard root.int("code") == 0 else { throw APIError.unsupported("B站播放地址获取失败: code=\(root.int("code"))") }
-        let playurl = root.dict("data").dict("playurl_info").dict("playurl")
+        let candidates = Self.biliCandidates(root)
+        guard !candidates.isEmpty else { throw APIError.unsupported("B站未解析到播放地址") }
+        var seen = Set<String>()
+        let lines = candidates.filter { seen.insert($0.lineId).inserted }
+            .map { PlaybackLine(id: $0.lineId, label: $0.lineLabel, qualities: $0.qualities) }
+        let best = candidates.min { $0.score < $1.score }
+        let options = PlaybackOptions(lines: lines, defaultLineId: best?.lineId,
+                                      defaultQualityId: best?.currentQualityId)
+        return (options, candidates, best?.currentQualityId ?? qn.map(String.init))
+    }
+
+    /// play-gateway 试看兜底：master/url + try_look=1，免登录态请求；
+    /// 响应形状未联调，先按 getRoomPlayInfo 同形解析，再兜底扫 durl/任意流地址。
+    fileprivate func bilibiliPlayGateway(roomId: String, qn: Int?)
+        async throws -> (options: PlaybackOptions, candidates: [BiliCandidate], actualQualityId: String?) {
+        let quality = qn ?? 10000
+        let root = try await PlaybackHTTP.json(
+            "https://api.live.bilibili.com/xlive/play-gateway/master/url?cid=\(roomId)&room_id=\(roomId)&qn=\(quality)&platform=web&protocol=0,1&format=0,1,2&codec=0&try_look=1",
+            headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"],
+            applyLoginCookie: false)
+        var candidates = Self.biliCandidates(root)
+        if candidates.isEmpty { candidates = Self.biliGatewayCandidates(root, quality: quality) }
+        guard !candidates.isEmpty else {
+            throw APIError.unsupported("B站播放地址获取失败（试看兜底也无流）")
+        }
+        var seen = Set<String>()
+        let lines = candidates.filter { seen.insert($0.lineId).inserted }
+            .map { PlaybackLine(id: $0.lineId, label: $0.lineLabel, qualities: $0.qualities) }
+        let best = candidates.min { $0.score < $1.score }
+        let options = PlaybackOptions(lines: lines, defaultLineId: best?.lineId,
+                                      defaultQualityId: best?.currentQualityId)
+        return (options, candidates, best?.currentQualityId ?? String(quality))
+    }
+
+    fileprivate static func biliCandidates(_ root: [String: Any]) -> [BiliCandidate] {
+        let data = root.dict("data")
+        let playurl = data.dict("playurl_info").dict("playurl")
         let streams = playurl.array("stream")
-        guard !streams.isEmpty else { throw APIError.unsupported("B站播放数据为空") }
         var qualityLabels: [String: String] = [:]
         for item in playurl.array("g_qn_desc") {
             let label = item.string("desc").trimmingCharacters(in: .whitespaces)
@@ -218,14 +287,39 @@ extension PlaybackService {
                 }
             }
         }
-        guard !candidates.isEmpty else { throw APIError.unsupported("B站未解析到播放地址") }
+        return candidates
+    }
+
+    /// 试看响应兜底解析：递归收集 .m3u8/.flv 地址（含 data.durl[].url 形状）。
+    fileprivate static func biliGatewayCandidates(_ root: [String: Any], quality: Int) -> [BiliCandidate] {
+        var urls: [String] = []
         var seen = Set<String>()
-        let lines = candidates.filter { seen.insert($0.lineId).inserted }
-            .map { PlaybackLine(id: $0.lineId, label: $0.lineLabel, qualities: $0.qualities) }
-        let best = candidates.min { $0.score < $1.score }
-        let options = PlaybackOptions(lines: lines, defaultLineId: best?.lineId,
-                                      defaultQualityId: best?.currentQualityId)
-        return (options, candidates, best?.currentQualityId ?? qn.map(String.init))
+        func walk(_ value: Any) {
+            if let dict = value as? [String: Any] {
+                for child in dict.values { walk(child) }
+            } else if let array = value as? [Any] {
+                for child in array { walk(child) }
+            } else if let string = value as? String {
+                var url = string.trimmingCharacters(in: .whitespaces)
+                if url.hasPrefix("//") { url = "https:" + url }
+                let lower = url.lowercased()
+                if url.hasPrefix("http"), lower.contains(".m3u8") || lower.contains(".flv"),
+                   seen.insert(url).inserted {
+                    urls.append(url)
+                }
+            }
+        }
+        walk(root)
+        return urls.map { url in
+            let proto = url.lowercased().contains(".m3u8") ? "HLS" : "FLV"
+            let host = URL(string: url)?.host ?? ""
+            return BiliCandidate(
+                baseUrl: url, host: "", extra: "",
+                lineId: "\(proto)|gateway|\(host)",
+                lineLabel: "\(proto) · \(Self.biliFriendlyHost(host)) · 试看",
+                currentQualityId: String(quality),
+                qualities: [PlaybackQuality(id: String(quality), label: "试看")])
+        }
     }
 
     fileprivate func bilibiliResolve(roomId: String, qualityId: String?, lineId: String?) async throws -> ResolvedPlayback {
@@ -400,14 +494,15 @@ extension PlaybackService {
     /// 否则斗鱼按游客降画质，安卓规则）。
     fileprivate static var douyuDid: String { DouyuCookieStore.shared.did() }
 
-    fileprivate func douyuHeaders(roomId: String) -> [String: String] {
+    fileprivate func douyuHeaders(roomId: String, useLogin: Bool = true) -> [String: String] {
         ["Referer": "https://www.douyu.com/\(roomId)", "User-Agent": Self.douyuUA,
-         "Cookie": DouyuCookieStore.shared.requestCookie()]
+         "Cookie": useLogin ? DouyuCookieStore.shared.requestCookie()
+                            : DouyuCookieStore.shared.guestCookie()]
     }
 
-    fileprivate func douyuRoomDetail(roomId: String) async throws -> (realRoomId: String, isLive: Bool) {
+    fileprivate func douyuRoomDetail(roomId: String, useLogin: Bool = true) async throws -> (realRoomId: String, isLive: Bool) {
         let root = try await PlaybackHTTP.json("https://www.douyu.com/betard/\(roomId)",
-                                               headers: douyuHeaders(roomId: roomId))
+                                               headers: douyuHeaders(roomId: roomId, useLogin: useLogin))
         let room = root.dict("room")
         let realRoomId = room.string("room_id").trimmingCharacters(in: .whitespaces)
         guard !realRoomId.isEmpty else { throw APIError.unsupported("斗鱼 room_id 无效") }
@@ -421,9 +516,9 @@ extension PlaybackService {
 
     /// homeH5Enc 脚本 + JavaScriptCore 跑 ub98484234。安卓靠 Rhino + cryptojs.min.js；
     /// iOS 不带 CryptoJS 资源，用原生 MD5 垫片顶替 CryptoJS.MD5（脚本若用其它 CryptoJS 接口会在此报错）。
-    fileprivate func douyuSignParams(realRoomId: String) async throws -> String {
+    fileprivate func douyuSignParams(realRoomId: String, useLogin: Bool = true) async throws -> String {
         let root = try await PlaybackHTTP.json("https://www.douyu.com/swf_api/homeH5Enc?rids=\(realRoomId)",
-                                               headers: douyuHeaders(roomId: realRoomId))
+                                               headers: douyuHeaders(roomId: realRoomId, useLogin: useLogin))
         guard root.int("error") == 0, let script = root.dict("data")["room\(realRoomId)"] as? String else {
             throw APIError.unsupported("斗鱼 homeH5Enc 失败: \(root.int("error"))")
         }
@@ -443,8 +538,8 @@ extension PlaybackService {
         return result
     }
 
-    fileprivate func douyuH5Play(realRoomId: String, payload: String) async throws -> [String: Any] {
-        var headers = douyuHeaders(roomId: realRoomId)
+    fileprivate func douyuH5Play(realRoomId: String, payload: String, useLogin: Bool = true) async throws -> [String: Any] {
+        var headers = douyuHeaders(roomId: realRoomId, useLogin: useLogin)
         headers["Content-Type"] = "application/x-www-form-urlencoded"
         let root = try await PlaybackHTTP.json("https://www.douyu.com/lapi/live/getH5Play/\(realRoomId)",
                                                method: "POST", body: payload, headers: headers)
@@ -454,12 +549,23 @@ extension PlaybackService {
         return root.dict("data")
     }
 
-    fileprivate func douyuPlayInfo(roomId: String) async throws -> DouyuInfo {
-        let (realRoomId, isLive) = try await douyuRoomDetail(roomId: roomId)
+    /// 带登录态失败降游客重试（没登录时本就是游客，不重复试）。
+    fileprivate func douyuPlayInfoWithGuestFallback(roomId: String) async throws -> DouyuInfo {
+        do {
+            return try await douyuPlayInfo(roomId: roomId, useLogin: true)
+        } catch {
+            guard DouyuCookieStore.shared.hasLogin() else { throw error }
+            return try await douyuPlayInfo(roomId: roomId, useLogin: false)
+        }
+    }
+
+    fileprivate func douyuPlayInfo(roomId: String, useLogin: Bool = true) async throws -> DouyuInfo {
+        let (realRoomId, isLive) = try await douyuRoomDetail(roomId: roomId, useLogin: useLogin)
         guard isLive else { throw APIError.unsupported("主播未开播") }
-        let sign = try await douyuSignParams(realRoomId: realRoomId)
+        let sign = try await douyuSignParams(realRoomId: realRoomId, useLogin: useLogin)
         let data = try await douyuH5Play(realRoomId: realRoomId,
-            payload: "\(sign)&cdn=&rate=-1&ver=\(Self.douyuWebVer)&iar=1&ive=1&hevc=0&fa=0")
+            payload: "\(sign)&cdn=&rate=-1&ver=\(Self.douyuWebVer)&iar=1&ive=1&hevc=0&fa=0",
+            useLogin: useLogin)
         var cdns = data.array("cdnsWithName").map { $0.string("cdn").trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
             .sorted { a, b in (a.hasPrefix("scdn") ? 1 : 0, a) < (b.hasPrefix("scdn") ? 1 : 0, b) }
@@ -472,8 +578,17 @@ extension PlaybackService {
         return DouyuInfo(cdns: cdns, variants: variants)
     }
 
-    fileprivate func douyuResolve(roomId: String, qualityId: String?, lineId: String?) async throws -> ResolvedPlayback {
-        let info = try await douyuPlayInfo(roomId: roomId)
+    fileprivate func douyuResolveWithGuestFallback(roomId: String, qualityId: String?, lineId: String?) async throws -> ResolvedPlayback {
+        do {
+            return try await douyuResolve(roomId: roomId, qualityId: qualityId, lineId: lineId, useLogin: true)
+        } catch {
+            guard DouyuCookieStore.shared.hasLogin() else { throw error }
+            return try await douyuResolve(roomId: roomId, qualityId: qualityId, lineId: lineId, useLogin: false)
+        }
+    }
+
+    fileprivate func douyuResolve(roomId: String, qualityId: String?, lineId: String?, useLogin: Bool = true) async throws -> ResolvedPlayback {
+        let info = try await douyuPlayInfo(roomId: roomId, useLogin: useLogin)
         guard let defaultLine = info.cdns.first else { throw APIError.unsupported("斗鱼未找到可用线路") }
         let actualLine = lineId ?? defaultLine
         guard let canonicalLine = info.cdns.first(where: { $0.lowercased() == actualLine.lowercased() }) else {
@@ -491,11 +606,12 @@ extension PlaybackService {
             throw APIError.unsupported("当前直播不提供所选画质")
         }
         // 取流要再签一次（安卓 resolve 内部同样重新走 betard+签名）。
-        let (realRoomId, isLive) = try await douyuRoomDetail(roomId: roomId)
+        let (realRoomId, isLive) = try await douyuRoomDetail(roomId: roomId, useLogin: useLogin)
         guard isLive else { throw APIError.unsupported("主播未开播") }
-        let sign = try await douyuSignParams(realRoomId: realRoomId)
+        let sign = try await douyuSignParams(realRoomId: realRoomId, useLogin: useLogin)
         let data = try await douyuH5Play(realRoomId: realRoomId,
-                                         payload: "\(sign)&cdn=\(canonicalLine)&rate=\(rate)&ver=\(Self.douyuWebVer)&iar=1&ive=1&hevc=0&fa=0")
+                                         payload: "\(sign)&cdn=\(canonicalLine)&rate=\(rate)&ver=\(Self.douyuWebVer)&iar=1&ive=1&hevc=0&fa=0",
+                                         useLogin: useLogin)
         let rtmpUrl = data.string("rtmp_url")
         let rtmpLive = data.string("rtmp_live")
             .replacingOccurrences(of: "&amp;", with: "&").replacingOccurrences(of: "&lt;", with: "<")
@@ -521,6 +637,60 @@ extension PlaybackService {
     fileprivate static func douyuDefaultQualityId(_ info: DouyuInfo) -> String? {
         (info.variants.first { $0.rate == 0 } ?? info.variants.max { $0.rate < $1.rate })
             .map { String($0.rate) }
+    }
+}
+
+// MARK: - 快手（房间页 playUrls，KuaishouService）
+
+extension PlaybackService {
+    /// 线路按协议分（HLS/FLV），画质为该协议下各 representation，
+    /// h264 优先、level 高到低；同画质 id 只留第一条（即 h264 那条）。
+    fileprivate static func kuaishouLineId(_ candidate: KuaishouService.PlayCandidate) -> String {
+        candidate.format.isEmpty ? "default" : candidate.format
+    }
+
+    fileprivate static func kuaishouLines(_ candidates: [KuaishouService.PlayCandidate]) -> [PlaybackLine] {
+        let order = ["hls", "flv", "default"]
+        var grouped: [String: [KuaishouService.PlayCandidate]] = [:]
+        for candidate in candidates { grouped[kuaishouLineId(candidate), default: []].append(candidate) }
+        return order.compactMap { lineId in
+            guard let group = grouped[lineId], !group.isEmpty else { return nil }
+            let sorted = group.sorted { a, b in
+                (a.isH264 ? 0 : 1, -a.level) < (b.isH264 ? 0 : 1, -b.level)
+            }
+            var seen = Set<String>()
+            let qualities = sorted.filter { seen.insert($0.qualityId).inserted }
+                .map { PlaybackQuality(id: $0.qualityId, label: $0.qualityLabel) }
+            let label = lineId == "hls" ? "HLS" : lineId == "flv" ? "FLV" : "默认线路"
+            return PlaybackLine(id: lineId, label: label, qualities: qualities)
+        }
+    }
+
+    fileprivate func kuaishouResolve(authorId: String, qualityId: String?, lineId: String?) async throws -> ResolvedPlayback {
+        let info = try await KuaishouService.shared.roomInfo(authorId: authorId)
+        guard !info.candidates.isEmpty else {
+            throw APIError.unsupported("快手未找到可用播放地址（可能未开播）")
+        }
+        let pool = lineId == nil ? info.candidates
+            : info.candidates.filter { Self.kuaishouLineId($0).lowercased() == lineId!.lowercased() }
+        guard !pool.isEmpty else { throw APIError.unsupported("当前直播不提供所选线路") }
+        let selected: KuaishouService.PlayCandidate
+        if let qualityId {
+            let sorted = pool.sorted { a, b in (a.isH264 ? 0 : 1, -a.level) < (b.isH264 ? 0 : 1, -b.level) }
+            guard let found = sorted.first(where: { $0.qualityId.lowercased() == qualityId.lowercased() })
+            else { throw APIError.unsupported("当前线路不提供所选画质") }
+            selected = found
+        } else {
+            guard let best = KuaishouService.bestCandidate(pool) else {
+                throw APIError.unsupported("快手未找到可用播放地址")
+            }
+            selected = best
+        }
+        guard let url = URL(string: selected.url) else { throw APIError.badURL }
+        return ResolvedPlayback(url: url, qualityId: selected.qualityId,
+                                lineId: Self.kuaishouLineId(selected),
+                                headers: await KuaishouService.shared.playbackHeaders(authorId: authorId),
+                                format: selected.format)
     }
 }
 

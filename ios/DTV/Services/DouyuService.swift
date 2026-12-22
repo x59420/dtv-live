@@ -130,6 +130,13 @@ final class DouyuCookieStore: @unchecked Sendable {
         return Self.buildCookieString(filtered, order: ["dy_did", "acf_did", "dy_auth"])
     }
 
+    /// 游客 Cookie：只带设备 id、不带任何登录字段。带登录态取流失败时降游客重试用。
+    func guestCookie() -> String {
+        let did = did()
+        return Self.buildCookieString(["dy_did": did, "acf_did": did],
+                                      order: ["dy_did", "acf_did"])
+    }
+
     /// 完整 Cookie（含 LTP0），只给 passport safeAuth 续期用。
     func fullCookie() -> String {
         var fields = Self.parseCookieFields(cookie() ?? "")
