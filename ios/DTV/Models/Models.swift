@@ -36,7 +36,7 @@ func stripHighlightTags(_ value: String) -> String {
         .trimmingCharacters(in: .whitespaces)
 }
 
-struct LiveCategory: Identifiable, Hashable {
+struct LiveCategory: Identifiable, Hashable, Sendable {
     var id: String
     var name: String
     var children: [LiveCategory] = []

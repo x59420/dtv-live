@@ -9,7 +9,7 @@ enum BackupCrypto {
 
     static func encrypt(_ data: Data, password: String) throws -> Data {
         guard !password.isEmpty else { throw APIError.unsupported("先填加密密码") }
-        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data($0) }
+        let salt = SymmetricKey(size: .bits128).withUnsafeBytes { Data(Array($0)) }
         let key = deriveKey(password: password, salt: salt)
         let sealed = try AES.GCM.seal(data, using: key)
         guard let combined = sealed.combined else {
