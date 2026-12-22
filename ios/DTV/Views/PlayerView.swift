@@ -202,11 +202,18 @@ struct PlayerView: View {
     }
 
     private func loadRecommendations() async {
-        let batch = (try? await PlatformService.shared.home(streamer.platform, page: 1)) ?? []
+        // 同平台随机抽取：拉多页热门池打乱抽样，不取首页前几个，也不按同分类。
+        var pool: [Streamer] = []
+        for page in 1...3 {
+            let batch = (try? await PlatformService.shared.home(streamer.platform, page: page)) ?? []
+            pool.append(contentsOf: batch)
+            if batch.isEmpty { break }
+        }
         var seen = Set<String>()
-        recommendations = batch.filter {
+        let candidates = pool.filter {
             $0.id != streamer.id && !$0.roomId.isEmpty && seen.insert($0.id).inserted
         }
+        recommendations = Array(candidates.shuffled().prefix(10))
     }
 
     private var qualityBinding: Binding<String> {
