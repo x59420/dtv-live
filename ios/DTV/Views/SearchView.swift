@@ -7,18 +7,49 @@ struct SearchView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var searched = false
+    /// 搜索历史照安卓：持久化、点按重搜、单删、清空。
+    @AppStorage("searchHistory") private var historyRaw = ""
+    @State private var confirmClearHistory = false
+
+    private var history: [String] {
+        historyRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
+    }
 
     var body: some View {
         NavigationStack {
-            List(items) { streamer in
-                NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+            List {
+                if items.isEmpty && !searched && !history.isEmpty {
+                    Section {
+                        ForEach(history, id: \.self) { entry in
+                            Button {
+                                keyword = entry
+                                Task { await search() }
+                            } label: {
+                                Label(entry, systemImage: "clock.arrow.circlepath")
+                            }
+                            .foregroundStyle(.primary)
+                            .swipeActions {
+                                Button("删除", role: .destructive) { removeHistory(entry) }
+                            }
+                        }
+                    } header: {
+                        HStack {
+                            Text("搜索历史")
+                            Spacer()
+                            Button("清空") { confirmClearHistory = true }
+                                .font(.footnote)
+                        }
+                    }
+                }
+                ForEach(items) { streamer in
+                    NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+                }
             }
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
-            .searchable(text: $keyword, prompt: "搜索主播")
+            .searchable(text: $keyword, prompt: platform == .douyin ? "输入房间号" : "搜索主播")
             .onSubmit(of: .search) { Task { await search() } }
             .toolbar {
-                // 全平台入口：导航栏左上角按钮，菜单选平台（用户定，iOS 规范 toolbar Menu）。
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("平台", selection: $platform) {
@@ -38,28 +69,55 @@ struct SearchView: View {
                     ContentUnavailableView("搜索失败", systemImage: "magnifyingglass", description: Text(error))
                 } else if items.isEmpty && searched {
                     ContentUnavailableView.search(text: keyword)
-                } else if items.isEmpty {
+                } else if items.isEmpty && history.isEmpty {
                     ContentUnavailableView("搜索主播", systemImage: "magnifyingglass",
                                            description: Text("输入关键词后点按搜索"))
                 }
             }
+            .alert("清空搜索历史？", isPresented: $confirmClearHistory) {
+                Button("取消", role: .cancel) { }
+                Button("清空", role: .destructive) { historyRaw = "" }
+            }
             .onChange(of: platform) {
                 if searched && !keyword.isEmpty { Task { await search() } }
+            }
+            .onChange(of: keyword) { _, value in
+                if value.isEmpty { items = []; searched = false; error = nil }
+            }
+            // 离开搜索页清掉关键词与结果（用户定：返回后搜索记录不在），历史保留。
+            .onDisappear {
+                keyword = ""
+                items = []
+                searched = false
+                error = nil
             }
         }
     }
 
     private func search() async {
-        guard !keyword.isEmpty else { return }
+        let query = keyword.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return }
         loading = true
         defer { loading = false }
         do {
-            items = try await PlatformService.shared.search(platform, keyword: keyword)
+            items = try await PlatformService.shared.search(platform, keyword: query)
             error = nil
+            addHistory(query)
         } catch {
+            items = []
             self.error = error.localizedDescription
         }
         searched = true
+    }
+
+    private func addHistory(_ entry: String) {
+        var list = history.filter { $0 != entry }
+        list.insert(entry, at: 0)
+        historyRaw = list.prefix(20).joined(separator: "\n")
+    }
+
+    private func removeHistory(_ entry: String) {
+        historyRaw = history.filter { $0 != entry }.joined(separator: "\n")
     }
 }
 

@@ -57,7 +57,7 @@ struct SettingsView: View {
                     Button("导入 / 共享") { showSync = true }
                     Button("清理缓存", role: .destructive) { confirmClearCache = true }
                 }
-                Section("关于") { LabeledContent("版本", value: "0.1.0") }
+                Section("关于") { LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0") }
             }
             .navigationTitle("设置")
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }

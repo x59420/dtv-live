@@ -10,14 +10,28 @@ struct PlatformService {
     func home(_ platform: Platform, page: Int = 1) async throws -> [Streamer] {
         switch platform {
         case .bilibili:
-            let root = try await api.json("https://api.live.bilibili.com/xlive/web-interface/v1/index/getList?platform=web&parent_area_id=0&area_id=0&page=\(page)&page_size=30") as? [String: Any] ?? [:]
-            return root.dict("data").array("list").map {
-                Streamer(platform: .bilibili, roomId: $0.string("roomid"), name: $0.string("uname"),
-                         title: $0.string("title"), coverURL: $0.url("cover"), avatarURL: $0.url("face"),
-                         viewers: $0.int("online"))
+            // 照安卓 BilibiliLiveListApiAndroid.fetchHotIndexList：房间在
+            // data.room_list[].list 里（不是 data.list），且必须带 Referer。
+            let root = try await api.json(
+                "https://api.live.bilibili.com/xlive/web-interface/v1/index/getList?platform=web&parent_area_id=0&area_id=0&page=\(page)&page_size=30",
+                headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"]
+            ) as? [String: Any] ?? [:]
+            if root.int("code") != 0 {
+                throw APIError.unsupported(root.string("message").isEmpty
+                    ? "哔哩哔哩列表接口错误：\(root.int("code"))" : root.string("message"))
+            }
+            return root.dict("data").array("room_list").flatMap { $0.array("list") }.compactMap { room in
+                let roomId = room.string("roomid")
+                guard !roomId.isEmpty else { return nil }
+                return Streamer(platform: .bilibili, roomId: roomId,
+                                name: room.string("uname"), title: room.string("title"),
+                                coverURL: room.url("cover") ?? room.url("keyframe"),
+                                avatarURL: room.url("face"), viewers: room.int("online"))
             }
         case .douyu:
-            return try await douyuList(cate2Id: "0", page: page)
+            // cate2=0 接口返回空列表（实测）；安卓首页即默认选中的第一个二级分类，照此取第一个。
+            let first = try await categories(.douyu).first?.children.first
+            return try await douyuList(cate2Id: first?.id ?? "1", page: page)
         case .huya:
             return try await HuyaService.shared.list(gid: "0", page: page)
         case .douyin:
@@ -40,7 +54,8 @@ struct PlatformService {
                                 .map { LiveCategory(id: $0.string("cate2Id"), name: $0.string("cate2Name")) })
             }
         case .bilibili:
-            let root = try await api.json("https://api.live.bilibili.com/room/v1/Area/getRoomList?show_pinyin=1") as? [String: Any] ?? [:]
+            let root = try await api.json("https://api.live.bilibili.com/room/v1/Area/getList?show_pinyin=1",
+                                          headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"]) as? [String: Any] ?? [:]
             return root.array("data").map { parent in
                 LiveCategory(id: parent.string("id"), name: parent.string("name"),
                              children: parent.array("list").map { LiveCategory(id: $0.string("id"), name: $0.string("name")) })
@@ -61,11 +76,18 @@ struct PlatformService {
     }
 
     func douyuList(cate2Id: String, page: Int) async throws -> [Streamer] {
-        let root = try await api.json("https://www.douyu.com/gapi/rkc/directory/mixListV1/2_\(cate2Id)/\(page)") as? [String: Any] ?? [:]
+        let root = try await api.json(
+            "https://www.douyu.com/gapi/rkc/directory/mixListV1/2_\(cate2Id)/\(page)?limit=30",
+            headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://www.douyu.com/"]
+        ) as? [String: Any] ?? [:]
+        if root.int("code") != 0 {
+            throw APIError.unsupported("斗鱼列表接口错误：\(root.int("code"))")
+        }
         return root.dict("data").array("rl").map {
             Streamer(platform: .douyu, roomId: $0.string("rid"), name: $0.string("nn"),
                      title: $0.string("rn"), coverURL: $0.url("rs16"), avatarURL: $0.url("av"),
-                     viewers: $0.int("ol"))
+                     viewers: $0.int("ol"),
+                     isLive: $0["type"] != nil ? $0.int("type") == 1 : true)
         }
     }
 
@@ -73,12 +95,7 @@ struct PlatformService {
         let query = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
         switch platform {
         case .bilibili:
-            let root = try await api.json("https://api.bilibili.com/x/web-interface/search/type?search_type=live_user&keyword=\(query)") as? [String: Any] ?? [:]
-            return root.dict("data").array("result").map {
-                Streamer(platform: .bilibili, roomId: $0.string("roomid"), name: $0.string("uname"),
-                         title: $0.string("title"), coverURL: $0.url("cover"), avatarURL: $0.url("uface"),
-                         viewers: $0.int("online"), isLive: $0.int("is_live") == 1)
-            }
+            return try await bilibiliSearch(keyword: keyword)
         case .douyu:
             return try await douyuSearch(keyword: keyword)
         case .huya:
@@ -168,5 +185,102 @@ struct PlatformService {
     /// 虎牙取流：房间页 stream JSON 拼 antiCode 签名，HLS 优先，没有才回退 FLV（需第三方内核）。
     func huyaResolveStream(roomId: String) async throws -> URL {
         try await HuyaService.shared.resolveStream(roomId: roomId)
+    }
+
+    /// 照安卓 BilibiliSearchApiAndroid：search_type=live、highlight=0、全参数、
+    /// buvid3/4 指纹 cookie、桌面 UA；解析 data.result.live_user，
+    /// 去 <em> 高亮、live_status 判开播、cover 补 @400w。
+    func bilibiliSearch(keyword: String) async throws -> [Streamer] {
+        let desktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"
+        var cookie = LoginService.shared.bilibiliCookieHeader() ?? ""
+        if !cookie.contains("buvid3=") || !cookie.contains("buvid4=") {
+            if let spi = try? await api.json("https://api.bilibili.com/x/frontend/finger/spi",
+                                             headers: ["User-Agent": desktopUA, "Referer": "https://live.bilibili.com/"]) as? [String: Any] {
+                let data = spi.dict("data")
+                var pairs = cookie.split(separator: ";").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+                if !data.string("b_3").isEmpty { pairs.append("buvid3=\(data.string("b_3"))") }
+                if !data.string("b_4").isEmpty { pairs.append("buvid4=\(data.string("b_4"))") }
+                cookie = pairs.joined(separator: "; ")
+            }
+        }
+        var components = URLComponents(string: "https://api.bilibili.com/x/web-interface/search/type")!
+        components.queryItems = [
+            URLQueryItem(name: "context", value: ""), URLQueryItem(name: "search_type", value: "live"),
+            URLQueryItem(name: "cover_type", value: "user_cover"), URLQueryItem(name: "order", value: ""),
+            URLQueryItem(name: "keyword", value: keyword), URLQueryItem(name: "category_id", value: ""),
+            URLQueryItem(name: "__refresh__", value: ""), URLQueryItem(name: "_extra", value: ""),
+            URLQueryItem(name: "highlight", value: "0"), URLQueryItem(name: "single_column", value: "0"),
+            URLQueryItem(name: "page", value: "1"),
+        ]
+        var headers = ["User-Agent": desktopUA, "Referer": "https://live.bilibili.com/"]
+        if !cookie.isEmpty { headers["Cookie"] = cookie }
+        var root = try await api.json(components.url!.absoluteString, headers: headers) as? [String: Any] ?? [:]
+        if root.int("code") == -352 { // 风控重试一次，照安卓
+            root = try await api.json(components.url!.absoluteString, headers: headers) as? [String: Any] ?? [:]
+        }
+        if root.int("code") != 0 {
+            throw APIError.unsupported(root.string("message").isEmpty
+                ? "哔哩哔哩搜索接口错误：\(root.int("code"))" : root.string("message"))
+        }
+        func image(_ raw: String) -> URL? {
+            var value = raw.trimmingCharacters(in: .whitespaces)
+            guard !value.isEmpty else { return nil }
+            if value.hasPrefix("//") { value = "https:" + value }
+            if !value.contains("@") { value += "@400w.jpg" }
+            return URL(string: value)
+        }
+        return root.dict("data").dict("result").array("live_user").compactMap { obj in
+            let roomId = obj.string("roomid")
+            guard !roomId.isEmpty else { return nil }
+            let name = stripHighlightTags(obj.string("uname"))
+            let title = stripHighlightTags(obj.string("title"))
+            return Streamer(platform: .bilibili, roomId: roomId,
+                            name: name.isEmpty ? "哔哩哔哩主播" : name,
+                            title: title.isEmpty ? "暂无标题" : title,
+                            coverURL: image(obj.string("cover")) ?? image(obj.string("uface")),
+                            avatarURL: image(obj.string("uface")),
+                            viewers: obj.int("online"), isLive: obj.int("live_status") == 1)
+        }
+    }
+
+    /// 分类房间列表（首页分类弹层选中后用）：斗鱼 cate2/cate3、哔哩哔哩 area、虎牙/抖音 list。
+    func categoryRooms(platform: Platform, parentId: String, childId: String,
+                       subId: String? = nil, page: Int) async throws -> [Streamer] {
+        switch platform {
+        case .douyu:
+            if let subId {
+                let root = try await api.json(
+                    "https://www.douyu.com/gapi/rkc/directory/mixListV1/3_\(subId)/\(page)?limit=30",
+                    headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://www.douyu.com/"]
+                ) as? [String: Any] ?? [:]
+                return root.dict("data").array("rl").map {
+                    Streamer(platform: .douyu, roomId: $0.string("rid"), name: $0.string("nn"),
+                             title: $0.string("rn"), coverURL: $0.url("rs16"), avatarURL: $0.url("av"),
+                             viewers: $0.int("ol"), isLive: $0["type"] != nil ? $0.int("type") == 1 : true)
+                }
+            }
+            return try await douyuList(cate2Id: childId, page: page)
+        case .bilibili:
+            let root = try await api.json(
+                "https://api.live.bilibili.com/room/v1/Area/getRoomList?platform=web&parent_area_id=\(parentId)&area_id=\(childId)&sort_type=online&page=\(page)&page_size=30",
+                headers: ["User-Agent": "Mozilla/5.0", "Referer": "https://live.bilibili.com/"]
+            ) as? [String: Any] ?? [:]
+            if root.int("code") != 0 {
+                throw APIError.unsupported(root.string("message").isEmpty
+                    ? "哔哩哔哩列表接口错误：\(root.int("code"))" : root.string("message"))
+            }
+            return root.array("data").compactMap { room in
+                let roomId = [room.string("roomid"), room.string("room_id")].first { !$0.isEmpty } ?? ""
+                guard !roomId.isEmpty else { return nil }
+                if room["live_status"] != nil && room.int("live_status") != 1 { return nil }
+                return Streamer(platform: .bilibili, roomId: roomId,
+                                name: room.string("uname").isEmpty ? "哔哩哔哩主播" : room.string("uname"),
+                                title: room.string("title").isEmpty ? "直播中" : room.string("title"),
+                                coverURL: room.url("user_cover") ?? room.url("cover") ?? room.url("keyframe"),
+                                avatarURL: room.url("face"), viewers: room.int("online"), isLive: true)
+            }
+        case .huya, .douyin:
+            return try await list(platform, category: LiveCategory(id: childId, name: ""), page: page)
+        }
     }
 }

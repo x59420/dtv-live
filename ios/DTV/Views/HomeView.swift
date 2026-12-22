@@ -4,19 +4,58 @@ struct StreamerRow: View {
     let streamer: Streamer
     var body: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: streamer.coverURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Rectangle().fill(.quaternary)
-            }
-            .frame(width: 112, height: 63)
-            .clipShape(RoundedRectangle(cornerRadius: 10))
+            CoverImage(streamer: streamer)
+                .frame(width: 112, height: 63)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 4) {
                 Text(streamer.title.isEmpty ? streamer.name : streamer.title).lineLimit(2)
                 Text(streamer.name).font(.subheadline).foregroundStyle(.secondary)
-                Text("\(streamer.platform.rawValue) · \(streamer.isLive ? "直播中" : "未开播") · \(streamer.viewers) 人气")
+                Text("\(streamer.platform.rawValue) · \(streamer.isLive ? "直播中" : "未开播") · \(streamer.viewerText) 人气")
                     .font(.caption).foregroundStyle(.secondary)
             }
+        }
+    }
+}
+
+/// 封面缺失时回退头像，再缺失才占位（搜索结果常只有头像）。
+struct CoverImage: View {
+    let streamer: Streamer
+    var body: some View {
+        AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Rectangle().fill(.quaternary)
+                .overlay { Image(systemName: "play.tv").foregroundStyle(.secondary) }
+        }
+    }
+}
+
+/// 首页两列卡片（照安卓两列列表）：封面 16:9、人气胶囊、标题、主播+平台。
+struct StreamerCard: View {
+    let streamer: Streamer
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            CoverImage(streamer: streamer)
+                .aspectRatio(16 / 9, contentMode: .fill)
+                .frame(maxWidth: .infinity)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .overlay(alignment: .topLeading) {
+                    Text(streamer.isLive ? "\(streamer.viewerText) 人气" : "未开播")
+                        .font(.caption2.weight(.semibold))
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(.black.opacity(0.55), in: Capsule())
+                        .foregroundStyle(.white)
+                        .padding(6)
+                }
+            Text(streamer.title.isEmpty ? streamer.name : streamer.title)
+                .font(.subheadline).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
+            HStack {
+                Text(streamer.name).lineLimit(1)
+                Spacer()
+                Text(streamer.platform.rawValue)
+            }
+            .font(.caption).foregroundStyle(.secondary)
         }
     }
 }
@@ -31,29 +70,35 @@ struct HomeView: View {
     @State private var loadMoreError: String?
     @State private var page = 1
     @State private var hasMore = true
-    /// 切平台/下拉刷新时递增，迟到的旧分页结果直接丢弃。
     @State private var generation = 0
+    @State private var showCategories = false
+    /// 分类弹层选中（nil 为平台首页）；斗鱼三级 subId 一并带。
+    @State private var selectedCategory: CategorySelection?
 
     var body: some View {
         NavigationStack {
-            List {
-                ForEach(items) { streamer in
-                    NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
-                        .onAppear {
-                            if streamer.id == items.last?.id { Task { await loadMore() } }
-                        }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 12),
+                                    GridItem(.flexible(), spacing: 12)], spacing: 16) {
+                    ForEach(items) { streamer in
+                        NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
+                            .buttonStyle(.plain)
+                            .onAppear {
+                                if streamer.id == items.last?.id { Task { await loadMore() } }
+                            }
+                    }
                 }
+                .padding(.horizontal)
                 if loadingMore {
-                    HStack { Spacer(); ProgressView(); Spacer() }
+                    ProgressView().padding()
                 } else if let loadMoreError, !items.isEmpty {
                     Button("加载更多失败，点按重试：\(loadMoreError)") { Task { await loadMore() } }
-                        .font(.footnote)
+                        .font(.footnote).padding()
                 }
             }
-            .navigationTitle("DTV Live")
+            .navigationTitle(selectedCategory?.name ?? platform.rawValue)
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
-                // 全平台入口：导航栏左上角按钮，菜单选平台（用户定，iOS 规范 toolbar Menu）。
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("平台", selection: $platform) {
@@ -65,33 +110,56 @@ struct HomeView: View {
                         Label(platform.rawValue, systemImage: platform.symbol)
                     }
                 }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if selectedCategory != nil {
+                        Button("清除分类", systemImage: "xmark.circle") { selectedCategory = nil }
+                    }
+                    Button("分类", systemImage: "square.grid.2x2") { showCategories = true }
+                }
+            }
+            .sheet(isPresented: $showCategories) {
+                CategorySheet(platform: platform) { selection in
+                    selectedCategory = selection
+                    showCategories = false
+                }
             }
             .overlay {
                 if loading && items.isEmpty {
                     ProgressView()
                 } else if let error, items.isEmpty {
                     ContentUnavailableView("加载失败", systemImage: "wifi.exclamationmark", description: Text(error))
+                } else if !loading && items.isEmpty {
+                    ContentUnavailableView("暂无直播", systemImage: "play.slash")
                 }
             }
             .refreshable {
                 await load()
                 await library.refreshFollows(force: true)
             }
-            .task(id: platform) {
+            .task(id: "\(platform.rawValue)-\(selectedCategory?.id ?? "")") {
                 await load()
                 await library.refreshFollows(force: false)
             }
+            .onChange(of: platform) { selectedCategory = nil }
         }
+    }
+
+    private func fetch(page: Int) async throws -> [Streamer] {
+        if let selectedCategory {
+            return try await PlatformService.shared.categoryRooms(
+                platform: platform, parentId: selectedCategory.parentId,
+                childId: selectedCategory.childId, subId: selectedCategory.subId, page: page)
+        }
+        return try await PlatformService.shared.home(platform, page: page)
     }
 
     private func load() async {
         generation += 1
         let current = generation
-        let target = platform
         loading = true
         defer { if current == generation { loading = false } }
         do {
-            let batch = try await PlatformService.shared.home(target, page: 1)
+            let batch = try await fetch(page: 1)
             guard current == generation else { return }
             items = deduplicated(batch)
             page = 1
@@ -100,25 +168,24 @@ struct HomeView: View {
             loadMoreError = nil
         } catch {
             guard current == generation else { return }
-            if items.isEmpty { self.error = error.localizedDescription }
+            items = []
+            self.error = error.localizedDescription
         }
     }
 
     private func loadMore() async {
         guard hasMore, !loading, !loadingMore, !items.isEmpty else { return }
         let current = generation
-        let target = platform
         let nextPage = page + 1
         loadingMore = true
         defer { loadingMore = false }
         do {
-            let batch = try await PlatformService.shared.home(target, page: nextPage)
-            guard current == generation, target == platform else { return }
+            let batch = try await fetch(page: nextPage)
+            guard current == generation else { return }
             let known = Set(items.map(\.id))
             let fresh = deduplicated(batch).filter { !known.contains($0.id) }
             items += fresh
             page = nextPage
-            // 接口不给总数：空页或整页都是重复的就到底了。
             hasMore = !batch.isEmpty && !fresh.isEmpty
             loadMoreError = nil
         } catch {

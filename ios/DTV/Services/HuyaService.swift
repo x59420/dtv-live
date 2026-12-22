@@ -77,18 +77,31 @@ struct HuyaService {
             ("rows", "20"), ("start", String(start)),
         ]
         let query = params.map { "\($0.0)=\(Self.encode($0.1))" }.joined(separator: "&")
-        let text = try await getText("https://search.cdn.huya.com/?\(query)", headers: [
-            "User-Agent": "Mozilla/5.0",
-            "Referer": "https://www.huya.com/search/",
-            "Origin": "https://www.huya.com",
-            "Accept": "*/*",
-        ])
+        // 虎牙搜索偶发 412（风控）：间隔重试两次，仍失败才抛错。
+        var text = ""
+        var lastError: Error?
+        for attempt in 0..<3 {
+            do {
+                text = try await getText("https://search.cdn.huya.com/?\(query)", headers: [
+                    "User-Agent": "Mozilla/5.0",
+                    "Referer": "https://www.huya.com/search/",
+                    "Origin": "https://www.huya.com",
+                    "Accept": "*/*",
+                ])
+                lastError = nil
+                break
+            } catch {
+                lastError = error
+                if attempt < 2 { try? await Task.sleep(for: .milliseconds(600 * (attempt + 1))) }
+            }
+        }
+        if let lastError { throw lastError }
         guard let root = Self.jsonObject(text) else { return [] }
         return root.dict("response").dict("1").array("docs").compactMap { room in
             let roomId = room.string("room_id").trimmingCharacters(in: .whitespaces)
             guard !roomId.isEmpty, roomId != "0" else { return nil }
-            let name = room.string("game_nick").trimmingCharacters(in: .whitespaces)
-            let title = room.string("live_intro").trimmingCharacters(in: .whitespaces)
+            let name = stripHighlightTags(room.string("game_nick")).trimmingCharacters(in: .whitespaces)
+            let title = stripHighlightTags(room.string("live_intro")).trimmingCharacters(in: .whitespaces)
             let cover = [room.string("game_screenshot"), room.string("sScreenshot"), room.string("screenshot")]
                 .first { !$0.isEmpty } ?? ""
             return Streamer(platform: .huya, roomId: roomId,

@@ -58,7 +58,7 @@ struct PlayerView: View {
                 Section {
                     LabeledContent("主播", value: streamer.name)
                     LabeledContent("平台", value: streamer.platform.rawValue)
-                    LabeledContent("人气", value: "\(streamer.viewers)")
+                    LabeledContent("人气", value: streamer.viewerText)
                     LabeledContent("画质 / 线路", value: "\(qualityLabel) · \(lineLabel)")
                     LabeledContent("播放内核", value: engine.kind.rawValue)
                     if let note = engine.note {

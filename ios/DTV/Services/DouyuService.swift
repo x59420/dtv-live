@@ -281,8 +281,8 @@ struct DouyuService {
                 videoLoop: firstInt(anchor, ["videoLoop", "video_loop"]),
                 isLoop: firstInt(anchor, ["isLoop", "is_loop"])) ?? true
             return Streamer(
-                platform: .douyu, roomId: roomId, name: name,
-                title: title.isEmpty ? "暂无标题" : title,
+                platform: .douyu, roomId: roomId, name: stripHighlightTags(name),
+                title: stripHighlightTags(title).isEmpty ? "暂无标题" : stripHighlightTags(title),
                 coverURL: normalizeURL(cover), avatarURL: normalizeURL(avatar),
                 viewers: 0, isLive: isLive)
         }
@@ -421,7 +421,7 @@ struct DouyuService {
         let variants = data.array("multirates").compactMap { raw -> DouyuPlayVariant? in
             let name = raw.string("name").trimmingCharacters(in: .whitespaces)
             guard !name.isEmpty, let rate = (raw["rate"] as? NSNumber)?.intValue else { return nil }
-            return DouyuPlayVariant(name: name, rate: rate, bit: (raw["bit"] as? NSNumber)?.intValue)
+            return DouyuPlayVariant(name: stripHighlightTags(name), rate: rate, bit: (raw["bit"] as? NSNumber)?.intValue)
         }
         return DouyuPlayInfo(cdns: cdns.isEmpty ? [Self.defaultCdn] : cdns, variants: variants)
     }
