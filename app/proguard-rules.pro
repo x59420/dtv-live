@@ -116,6 +116,12 @@
 # ---------------------------------------------------------------------------
 -keep class org.mozilla.javascript.** { *; }
 -dontwarn org.mozilla.javascript.**
+-dontwarn java.beans.**
+-dontwarn javax.script.**
+-dontwarn jdk.dynalink.**
+-dontwarn org.mozilla.javascript.tools.**
+-dontwarn org.mozilla.javascript.engine.**
+-dontwarn org.mozilla.javascript.optimizer.**
 
 # ---------------------------------------------------------------------------
 # QuickJS (Douyin WebMsSDK signature)
