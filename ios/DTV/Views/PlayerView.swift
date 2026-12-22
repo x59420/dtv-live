@@ -12,12 +12,13 @@ struct PlayerView: View {
     @State private var switching = false
     @State private var showSettings = false
     @State private var stopTask: Task<Void, Never>?
-    @AppStorage("danmakuEnabled") private var danmakuEnabled = true
-    @AppStorage("blockWords") private var blockWords = ""
+    @AppStorage("danmakuEnabled") private var danmakuEnabled: Bool = true
+    @AppStorage("blockWords") private var blockWords: String = ""
 
     private var currentLine: PlaybackLine? { options?.line(lineId) }
     private var qualityLabel: String {
-        currentLine?.qualities.first { $0.id == qualityId }?.label ?? qualityId ?? "默认"
+        // 画质 id 全程 String（斗鱼 rate/B站 qn 入库时已转 String），比较两侧显式同型。
+        currentLine?.qualities.first { $0.id == (qualityId ?? "") }?.label ?? qualityId ?? "默认"
     }
     private var lineLabel: String { currentLine?.label ?? lineId ?? "默认" }
 
@@ -225,7 +226,7 @@ struct PlayerView: View {
                 set: { newValue in
                     // 新线路没有当前画质时按安卓 normalize：画质置空走该线路默认。
                     let line = options?.line(newValue)
-                    let keptQuality = line?.qualities.contains { $0.id == qualityId } == true ? qualityId : nil
+                    let keptQuality = (line?.qualities.contains { $0.id == (qualityId ?? "") } ?? false) ? qualityId : nil
                     Task { await switchPlayback(qualityId: keptQuality, lineId: newValue) }
                 })
     }
