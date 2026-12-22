@@ -108,6 +108,10 @@ dependencies {
     implementation("top.yukonga.miuix.kmp:miuix-preference-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-blur-android:$miuixVersion")
     implementation("top.yukonga.miuix.kmp:miuix-glass-android:$miuixVersion")
+    // Screens.kt references miuix-material types directly (GlassMaterials/
+    // GlassEdgeStrokes for the picture-following player buttons); the
+    // miuix docs require an explicit dependency for direct type use.
+    implementation("top.yukonga.miuix.kmp:miuix-material-android:$miuixVersion")
 
     // upstream interface layer dependencies (copied from dtv_mobile shared/build.gradle.kts)
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.13.0")

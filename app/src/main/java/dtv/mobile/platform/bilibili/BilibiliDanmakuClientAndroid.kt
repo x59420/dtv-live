@@ -380,7 +380,7 @@ class BilibiliDanmakuClientAndroid(
                 DeferredDanmakuConnection(
                   termination = termination,
                   closeAction = {
-                    heartbeatJob.cancel()
+                    heartbeatJob?.cancel()
                     webSocket.close(1000, "close")
                     scope.cancel()
                   },

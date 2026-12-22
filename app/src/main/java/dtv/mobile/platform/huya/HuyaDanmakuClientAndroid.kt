@@ -109,7 +109,7 @@ class HuyaDanmakuClientAndroid(
             DeferredDanmakuConnection(
               termination = termination,
               closeAction = {
-                heartbeatJob.cancel()
+                heartbeatJob?.cancel()
                 scope.cancel()
               },
             ),

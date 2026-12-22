@@ -209,7 +209,7 @@ class DouyinDanmakuClientAndroid(
           DeferredDanmakuConnection(
             termination = termination,
             closeAction = {
-              heartbeatJob.cancel()
+              heartbeatJob?.cancel()
               webSocket.cancel()
               scope.cancel()
             },

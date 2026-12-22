@@ -1279,7 +1279,7 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
 @Composable
 fun PlayerFab(icon: ImageVector, label: String, tint: Color = Color.Unspecified, backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null, emphasis: Boolean = false, onClick: () -> Unit) {
     if (LocalMiuixStyle.current) {
-        MiuixPlayerFab(icon, label, tint, backdrop, onClick)
+        MiuixPlayerFab(icon, label, tint, backdrop, onClick = onClick)
     } else {
         MaterialPlayerFab(icon, label, tint, emphasis, onClick)
     }
