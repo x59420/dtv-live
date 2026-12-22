@@ -43,6 +43,48 @@ struct BlockWordsEditor: View {
     }
 }
 
+/// 屏蔽用户逐条添加删除（逗号分隔存储，与屏蔽词同格式）。
+struct BlockUsersEditor: View {
+    @AppStorage("blockedUsers") private var blockedUsers = ""
+    @State private var newUser = ""
+    private var users: [String] {
+        blockedUsers.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+    var body: some View {
+        Section {
+            ForEach(users, id: \.self) { user in
+                Text(user)
+                    .swipeActions {
+                        Button("删除", role: .destructive) {
+                            blockedUsers = users.filter { $0 != user }.joined(separator: ",")
+                        }
+                    }
+            }
+            .onDelete { offsets in
+                var list = users
+                list.remove(atOffsets: offsets)
+                blockedUsers = list.joined(separator: ",")
+            }
+            HStack {
+                TextField("添加屏蔽用户昵称", text: $newUser)
+                    .onSubmit { add() }
+                Button("添加") { add() }
+                    .disabled(newUser.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
+        } header: {
+            Text("弹幕屏蔽用户")
+        } footer: {
+            Text("这些昵称发的弹幕不会显示（各平台同名一起屏蔽）。")
+        }
+    }
+    private func add() {
+        let user = newUser.trimmingCharacters(in: .whitespaces)
+        guard !user.isEmpty, !users.contains(user) else { newUser = ""; return }
+        blockedUsers = (users + [user]).joined(separator: ",")
+        newUser = ""
+    }
+}
+
 struct SettingsView: View {
     @AppStorage("danmakuEnabled") private var danmakuEnabled = true
     @AppStorage("danmakuOpacity") private var danmakuOpacity = 0.9
@@ -51,6 +93,12 @@ struct SettingsView: View {
     @AppStorage("autoRecover") private var autoRecover = true
     @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
     @AppStorage("playerVolume") private var playerVolume = 1.0
+    @AppStorage("danmakuSpeed") private var danmakuSpeed = 8.0
+    @AppStorage("danmakuPosition") private var danmakuPosition = "top"
+    @AppStorage("danmakuStyle") private var danmakuStyle = "shadow"
+    @AppStorage("danmakuColor") private var danmakuColor = "white"
+    @AppStorage("danmakuMerge") private var danmakuMerge = true
+    @AppStorage("danmakuPowerSave") private var danmakuPowerSave = false
     @State private var loginPlatform: Platform?
     @State private var loginStateVersion = 0
     @State private var showSync = false
@@ -104,7 +152,41 @@ struct SettingsView: View {
                 } footer: {
                     Text("自动小窗在离开应用时把画面缩小悬浮；FLV 线路（斗鱼、虎牙）受内核限制不支持小窗，HLS 线路支持。外观跟随系统深浅色。")
                 }
+                Section {
+                    VStack(alignment: .leading) {
+                        LabeledContent("飘屏时长", value: "\(Int(danmakuSpeed)) 秒")
+                        Slider(value: $danmakuSpeed, in: 4...14, step: 1)
+                            .accessibilityLabel("弹幕飘屏时长")
+                    }
+                    Picker("显示区域", selection: $danmakuPosition) {
+                        Text("顶部").tag("top")
+                        Text("全屏").tag("full")
+                        Text("底部").tag("bottom")
+                    }
+                    Picker("文字样式", selection: $danmakuStyle) {
+                        Text("阴影").tag("shadow")
+                        Text("描边").tag("stroke")
+                        Text("无").tag("none")
+                    }
+                    Picker("文字颜色", selection: $danmakuColor) {
+                        Text("白色").tag("white")
+                        Text("黄色").tag("yellow")
+                        Text("青色").tag("cyan")
+                        Text("粉色").tag("pink")
+                    }
+                    Toggle(isOn: $danmakuMerge) {
+                        Label("合并相同弹幕", systemImage: "square.stack.3d.up")
+                    }
+                    Toggle(isOn: $danmakuPowerSave) {
+                        Label("弹幕省电", systemImage: "leaf")
+                    }
+                } header: {
+                    Text("弹幕样式")
+                } footer: {
+                    Text("省电时飘屏限条并降帧，系统低电量模式也会自动省电。发弹幕目前只有哔哩哔哩登录后可用，其余平台需各自登录签名、未接。")
+                }
                 BlockWordsEditor()
+                BlockUsersEditor()
                 Section("数据") {
                     Button { showSync = true } label: {
                         HStack {

@@ -36,6 +36,11 @@ struct LoginService {
         return fields["SESSDATA"]?.takeIfNonBlank != nil
     }
 
+    /// 发弹幕要的 csrf（登录 Cookie 里的 bili_jct），未登录为 nil。
+    func bilibiliCsrf() -> String? {
+        DouyuCookieStore.parseCookieFields(bilibiliCookieHeader() ?? "")["bili_jct"]?.takeIfNonBlank
+    }
+
     func clearBilibiliLogin() {
         KeychainStore.delete(service: Self.bilibiliKeychainService, account: "cookie")
     }

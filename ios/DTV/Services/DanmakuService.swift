@@ -157,7 +157,54 @@ final class DanmakuService {
         onInbound()
         guard !content.isEmpty else { return }
         messages.append(DanmakuMessage(user: user.isEmpty ? "匿名" : user, content: content))
-        if messages.count > 300 { messages.removeFirst(messages.count - 300) }
+        // 省电模式少留历史弹幕，飘屏层也降帧/限条（PlayerView）。
+        let cap = UserDefaults.standard.bool(forKey: "danmakuPowerSave") ? 100 : 300
+        if messages.count > cap { messages.removeFirst(messages.count - cap) }
+    }
+
+    /// 发弹幕：目前只接哔哩哔哩（需扫码登录，msg/send + csrf）。
+    /// 斗鱼/虎牙/抖音/快手发送要各自登录签名协议，未接，直接说明不假装能发。
+    func sendChat(_ streamer: Streamer, text: String) async throws {
+        let content = text.trimmingCharacters(in: .whitespaces)
+        guard !content.isEmpty else { throw APIError.unsupported("弹幕不能为空") }
+        guard streamer.platform == .bilibili else {
+            throw APIError.unsupported("\(streamer.platform.rawValue)发弹幕需要该平台登录签名，未接；目前只有哔哩哔哩登录后可发")
+        }
+        guard let csrf = LoginService.shared.bilibiliCsrf(),
+              let cookie = LoginService.shared.bilibiliCookieHeader() else {
+            throw APIError.unsupported("先在设置里扫码登录哔哩哔哩才能发弹幕")
+        }
+        func encode(_ value: String) -> String {
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        }
+        let params: [(String, String)] = [
+            ("bubble", "0"), ("msg", content), ("color", "16777215"), ("mode", "1"),
+            ("fontsize", "25"), ("rnd", String(Int64(Date().timeIntervalSince1970))),
+            ("roomid", streamer.roomId), ("csrf", csrf), ("csrf_token", csrf),
+        ]
+        let body = params.map { "\($0.0)=\(encode($0.1))" }.joined(separator: "&")
+        guard let url = URL(string: "https://api.live.bilibili.com/msg/send") else {
+            throw APIError.badURL
+        }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = Data(body.utf8)
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue("https://live.bilibili.com/\(streamer.roomId)", forHTTPHeaderField: "Referer")
+        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw APIError.http(http.statusCode)
+        }
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        guard root.int("code") == 0 else {
+            throw APIError.unsupported(root.string("message").isEmpty
+                ? "弹幕发送失败（\(root.int("code"))）" : root.string("message"))
+        }
+        onMessage(user: "我", content: content)
     }
 
     private func runSession(_ streamer: Streamer, generation: Int) async throws {

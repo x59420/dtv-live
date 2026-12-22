@@ -21,6 +21,12 @@ struct PlayerView: View {
     @State private var isFullscreen = false
     @AppStorage("danmakuEnabled") private var danmakuEnabled: Bool = true
     @AppStorage("blockWords") private var blockWords: String = ""
+    @AppStorage("blockedUsers") private var blockedUsers: String = ""
+    @AppStorage("danmakuMerge") private var danmakuMerge = true
+    @State private var showSendDanmaku = false
+    @State private var danmakuDraft = ""
+    @State private var sendingDanmaku = false
+    @State private var sendStatus: String?
     @AppStorage("autoRecover") private var autoRecover = true
     @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
     @AppStorage("playerVolume") private var playerVolume = 1.0
@@ -46,7 +52,24 @@ struct PlayerView: View {
     }
     private var visibleDanmaku: [DanmakuMessage] {
         let words = blockWords.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
-        return danmakuService.messages.filter { message in !words.contains { message.content.contains($0) } }
+        let users = Set(blockedUsers.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty })
+        let filtered = danmakuService.messages.filter { message in
+            !users.contains(message.user) && !words.contains { message.content.contains($0) }
+        }
+        guard danmakuMerge else { return filtered }
+        // 合并相同弹幕：同内容只留最新一条并标 ×n，避免刷屏占满飘屏。
+        var counts: [String: Int] = [:]
+        for message in filtered { counts[message.content, default: 0] += 1 }
+        var seen = Set<String>()
+        var merged: [DanmakuMessage] = []
+        for message in filtered.reversed() where seen.insert(message.content).inserted {
+            var copy = message
+            if let count = counts[message.content], count > 1 {
+                copy.content = "\(message.content) ×\(count)"
+            }
+            merged.append(copy)
+        }
+        return merged.reversed()
     }
     @State private var recommendations: [Streamer] = []
 
@@ -130,6 +153,50 @@ struct PlayerView: View {
         .onChange(of: playerVolume) { _, value in engine.setVolume(Float(value)) }
         .onChange(of: audioOnly) { _, value in engine.setAudioOnly(value) }
         .onChange(of: sleepMinutes) { _, minutes in setSleepTimer(minutes: minutes) }
+        .sheet(isPresented: $showSendDanmaku) {
+            NavigationStack {
+                Form {
+                    Section {
+                        TextField("发条弹幕…", text: $danmakuDraft, axis: .vertical)
+                            .lineLimit(1...3)
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 10) {
+                                ForEach(Self.danmakuEmojis, id: \.self) { emoji in
+                                    Button(emoji) { danmakuDraft += emoji }
+                                        .font(.title3)
+                                }
+                            }
+                        }
+                        Button {
+                            Task { await sendDanmaku() }
+                        } label: {
+                            if sendingDanmaku {
+                                HStack { ProgressView(); Text("发送中…") }
+                            } else {
+                                Label("发送", systemImage: "paperplane.fill")
+                            }
+                        }
+                        .disabled(sendingDanmaku
+                                  || danmakuDraft.trimmingCharacters(in: .whitespaces).isEmpty)
+                    } footer: {
+                        Text(current.platform == .bilibili
+                             ? "哔哩哔哩登录后可发（设置里扫码登录）。表情可点选插入。"
+                             : "\(current.platform.rawValue)发弹幕需要该平台登录签名，未接；目前只有哔哩哔哩登录后可发。")
+                    }
+                    if let sendStatus {
+                        Section { Text(sendStatus).font(.footnote) }
+                    }
+                }
+                .navigationTitle("发弹幕")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("关闭") { showSendDanmaku = false }
+                    }
+                }
+            }
+            .presentationDetents([.medium])
+        }
         .sheet(isPresented: $showScreenshot) {
             NavigationStack {
                 VStack(spacing: 16) {
@@ -203,7 +270,7 @@ struct PlayerView: View {
                 ProgressView().tint(.white)
                 #endif
             }
-            if danmakuEnabled { DanmakuOverlay(messages: visibleDanmaku) }
+            if danmakuEnabled, !audioOnly { DanmakuOverlay(messages: visibleDanmaku) }
             if switching { ProgressView().tint(.white) }
             if let failure = engine.failure ?? error {
                 ContentUnavailableView {
@@ -352,6 +419,11 @@ struct PlayerView: View {
                 .disabled(switching)
             }
             Spacer()
+            Button("发弹幕", systemImage: "paperplane") {
+                showSendDanmaku = true
+                scheduleHideControls()
+            }
+            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
             Button(danmakuEnabled ? "关弹幕" : "开弹幕",
                    systemImage: danmakuEnabled ? "captions.bubble.fill" : "captions.bubble") {
                 danmakuEnabled.toggle()
@@ -579,6 +651,27 @@ struct PlayerView: View {
         }
     }
 
+    /// 常用表情（unicode + B站表情词），点选插入草稿。
+    private static let danmakuEmojis = [
+        "😀", "😂", "🤣", "😍", "👍", "👏", "🔥", "❤️", "🎉", "😱",
+        "🤔", "😴", "💯", "✨", "[doge]", "[妙啊]", "[打call]", "[OK]",
+    ]
+
+    private func sendDanmaku() async {
+        guard !sendingDanmaku else { return }
+        sendingDanmaku = true
+        defer { sendingDanmaku = false }
+        do {
+            try await danmakuService.sendChat(current, text: danmakuDraft)
+            danmakuDraft = ""
+            sendStatus = "已发送"
+            showSendDanmaku = false
+            showToast("弹幕已发送")
+        } catch {
+            sendStatus = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+        }
+    }
+
     private func showToast(_ text: String) {
         toast = text
         toastTask?.cancel()
@@ -617,24 +710,53 @@ struct DanmakuOverlay: View {
     let messages: [DanmakuMessage]
     @AppStorage("danmakuOpacity") private var opacity = 0.9
     @AppStorage("danmakuFontSize") private var fontSize = 15.0
+    @AppStorage("danmakuSpeed") private var speed = 8.0
+    @AppStorage("danmakuPosition") private var position = "top"
+    @AppStorage("danmakuStyle") private var style = "shadow"
+    @AppStorage("danmakuColor") private var colorName = "white"
+    @AppStorage("danmakuPowerSave") private var powerSave = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var textColor: Color {
+        switch colorName {
+        case "yellow": .yellow
+        case "cyan": .cyan
+        case "pink": .pink
+        default: .white
+        }
+    }
+    private var savingPower: Bool {
+        powerSave || ProcessInfo.processInfo.isLowPowerModeEnabled
+    }
+
     var body: some View {
         GeometryReader { proxy in
             let laneHeight = fontSize + 10
-            let laneCount = max(3, Int(proxy.size.height * 0.6 / laneHeight))
-            TimelineView(.animation(minimumInterval: reduceMotion ? 1 : nil, paused: reduceMotion)) { timeline in
-                ForEach(messages.suffix(18)) { message in
+            let areaHeight: CGFloat = switch position {
+            case "full": proxy.size.height * 0.9
+            case "bottom": proxy.size.height * 0.35
+            default: proxy.size.height * 0.6
+            }
+            let laneCount = max(3, Int(areaHeight / laneHeight))
+            let topOffset: CGFloat = position == "bottom" ? proxy.size.height * 0.6 : 0
+            let shown = Array(messages.suffix(savingPower ? 8 : 18))
+            TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (savingPower ? 0.5 : nil),
+                                    paused: reduceMotion)) { timeline in
+                ForEach(shown) { message in
                     let age = timeline.date.timeIntervalSince(message.date)
-                    let progress = reduceMotion ? 0.5 : min(max(age / 8, 0), 1)
+                    let progress = reduceMotion ? 0.5 : min(max(age / speed, 0), 1)
                     Text(message.content)
                         .font(.system(size: fontSize, weight: .semibold))
-                        .foregroundStyle(.white.opacity(opacity))
-                        .shadow(radius: 2)
+                        .foregroundStyle(textColor.opacity(opacity))
+                        .shadow(color: style == "none" ? .clear : .black.opacity(0.8),
+                                radius: style == "stroke" ? 0 : 2,
+                                x: style == "stroke" ? 1 : 0, y: style == "stroke" ? 1 : 0)
                         .lineLimit(1)
                         .fixedSize()
                         .position(x: proxy.size.width * (1.1 - 1.2 * progress),
-                                  y: laneHeight / 2 + CGFloat(abs(message.id.hashValue) % laneCount) * laneHeight)
-                        .opacity(age > 8 && !reduceMotion ? 0 : 1)
+                                  y: topOffset + laneHeight / 2
+                                    + CGFloat(abs(message.id.hashValue) % laneCount) * laneHeight)
+                        .opacity(age > speed && !reduceMotion ? 0 : 1)
                 }
             }
         }
