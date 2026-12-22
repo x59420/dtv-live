@@ -2,6 +2,7 @@ import AVFoundation
 import AVKit
 import Observation
 import Combine
+import MediaPlayer
 import SwiftUI
 #if canImport(VLCKit)
 import VLCKit
@@ -22,6 +23,10 @@ final class PlayerEngine {
     private(set) var avPlayer: AVPlayer?
     private(set) var note: String?
     private(set) var failure: String?
+    private(set) var isPlaying = false
+    /// 视频实际宽高比（竖屏直播不裁切），拿到尺寸后更新。
+    private(set) var videoAspect: CGFloat = 16 / 9
+    private var streamer: Streamer?
     private var statusTask: Task<Void, Never>?
     private var pendingVLC: ResolvedPlayback?
     private var watchdogTask: Task<Void, Never>?
@@ -37,7 +42,10 @@ final class PlayerEngine {
         #endif
     }
 
-    func play(_ resolved: ResolvedPlayback) {
+    func play(_ resolved: ResolvedPlayback, streamer: Streamer? = nil) {
+        if let streamer { self.streamer = streamer }
+        setupRemoteCommands()
+        updateNowPlaying()
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback)
         try? session.setActive(true)
@@ -79,6 +87,8 @@ final class PlayerEngine {
             avPlayer = AVPlayer(playerItem: item)
         }
         avPlayer?.play()
+        isPlaying = true
+        observeAVSize(item)
     }
 
     private func playWithVLC(_ resolved: ResolvedPlayback) {
@@ -135,6 +145,7 @@ final class PlayerEngine {
         player.stop()
         player.media = media
         player.play()
+        isPlaying = true
         startWatchdog()
     }
 
@@ -144,8 +155,12 @@ final class PlayerEngine {
         watchdogTask = Task { [weak self] in
             try? await Task.sleep(for: .seconds(10))
             guard let self, !Task.isCancelled, self.kind == .vlc,
-                  let player = self.vlcPlayer, player.isPlaying,
-                  player.videoSize == .zero else { return }
+                  let player = self.vlcPlayer else { return }
+            if player.videoSize != .zero {
+                self.videoAspect = player.videoSize.width / max(player.videoSize.height, 1)
+                return
+            }
+            guard player.isPlaying else { return }
             self.failure = "长时间无画面，可在播放设置换线路"
             self.note = self.failure
         }
@@ -173,7 +188,63 @@ final class PlayerEngine {
         #endif
     }
 
+    func togglePlay() {
+        if isPlaying { pause() } else { resume() }
+    }
+    func resume() {
+        switch kind {
+        case .avPlayer: avPlayer?.play()
+        case .vlc:
+            #if canImport(VLCKit)
+            vlcPlayer?.play()
+            #endif
+        }
+        isPlaying = true
+        updateNowPlaying()
+    }
+    private func observeAVSize(_ item: AVPlayerItem) {
+        Task { [weak self] in
+            for await size in item.publisher(for: \.presentationSize).values {
+                guard let self, size.width > 0, size.height > 0 else { continue }
+                self.videoAspect = size.width / size.height
+            }
+        }
+    }
+    /// 锁屏/控制中心正在播放信息与远程控制，两种内核一致。
+    private func updateNowPlaying() {
+        guard let streamer else { return }
+        var info: [String: Any] = [
+            MPMediaItemPropertyTitle: streamer.title.isEmpty ? streamer.name : streamer.title,
+            MPMediaItemPropertyArtist: "\(streamer.name) · \(streamer.platform.rawValue)",
+            MPNowPlayingInfoPropertyIsLiveStream: true,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+        ]
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        _ = info
+    }
+    private var remoteConfigured = false
+    private func setupRemoteCommands() {
+        guard !remoteConfigured else { return }
+        remoteConfigured = true
+        let center = MPRemoteCommandCenter.shared()
+        center.playCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.resume() }
+            return .success
+        }
+        center.pauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.pause() }
+            return .success
+        }
+        center.togglePlayPauseCommand.addTarget { [weak self] _ in
+            Task { @MainActor in self?.togglePlay() }
+            return .success
+        }
+    }
+
     func pause() {
+        isPlaying = false
+        updateNowPlaying()
         avPlayer?.pause()
         #if canImport(VLCKit)
         vlcPlayer?.pause()
@@ -181,6 +252,8 @@ final class PlayerEngine {
     }
 
     func stop() {
+        isPlaying = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         avPlayer?.pause()
         avPlayer?.replaceCurrentItem(with: nil)
         #if canImport(VLCKit)
@@ -196,6 +269,7 @@ struct AVPlayerControllerView: UIViewControllerRepresentable {
         let controller = AVPlayerViewController()
         controller.player = player
         controller.allowsPictureInPicturePlayback = true
+        controller.showsPlaybackControls = false
         controller.canStartPictureInPictureAutomaticallyFromInline = autoPiP
         return controller
     }
