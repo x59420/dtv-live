@@ -51,7 +51,7 @@ class KuaishouSessionAndroid {
         val resp = client.get("https://live.kuaishou.com/") {
           headers {
             append(HttpHeaders.UserAgent, KUAISHOU_USER_AGENT)
-            append(HttpHeaders.Referer, "https://live.kuaishou.com/")
+            append("Referer", "https://live.kuaishou.com/")
             cookieHeader()?.let { append(HttpHeaders.Cookie, it) }
           }
         }

@@ -63,7 +63,7 @@ class KuaishouApiAndroid(
       params.forEach { (k, v) -> parameter(k, v) }
       headers {
         append(HttpHeaders.UserAgent, KUAISHOU_USER_AGENT)
-        append(HttpHeaders.Referer, referer)
+        append("Referer", referer)
         append(HttpHeaders.Accept, "application/json, text/plain, */*")
         session.cookieHeader()?.let { append(HttpHeaders.Cookie, it) }
       }
@@ -80,7 +80,7 @@ class KuaishouApiAndroid(
     val resp = client.post(url) {
       headers {
         append(HttpHeaders.UserAgent, if (mobile) KUAISHOU_MOBILE_USER_AGENT else KUAISHOU_USER_AGENT)
-        append(HttpHeaders.Referer, "https://live.kuaishou.com/")
+        append("Referer", "https://live.kuaishou.com/")
         append(HttpHeaders.ContentType, "application/x-www-form-urlencoded")
         session.cookieHeader()?.let { append(HttpHeaders.Cookie, it) }
       }

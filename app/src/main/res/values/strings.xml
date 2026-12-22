@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_continue_short">继续观看</string>
+    <string name="shortcut_continue_long">继续观看上次直播</string>
+    <string name="shortcut_search">搜索主播</string>
+    <string name="shortcut_followed">我的关注</string>
+</resources>
