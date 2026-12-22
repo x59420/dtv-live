@@ -26,8 +26,11 @@ final class DanmakuService {
     private var activeSocket: DanmakuSocket?
     private var lastInboundAt = Date.distantPast
     private var readyAt: Date?
+    private var generation = 0
+    private var protocolErrors = 0
 
     func start(_ streamer: Streamer) {
+        generation += 1
         stop()
         messages = []
         phase = .connecting
@@ -36,6 +39,7 @@ final class DanmakuService {
     }
 
     func stop() {
+        generation += 1
         task?.cancel()
         task = nil
         activeSocket?.close()
@@ -121,9 +125,12 @@ final class DanmakuService {
         if lastInboundAt == .distantPast { lastInboundAt = Date() }
         phase = .ready
     }
+    fileprivate func onProtocolError() {
+        protocolErrors += 1
+        if protocolErrors >= 5 { phase = .degraded }
+    }
     fileprivate func onMessage(user: String, content: String) {
         onInbound()
-        onReady()
         guard !content.isEmpty else { return }
         messages.append(DanmakuMessage(user: user.isEmpty ? "匿名" : user, content: content))
         if messages.count > 300 { messages.removeFirst(messages.count - 300) }
@@ -138,12 +145,13 @@ final class DanmakuService {
         }
     }
 
-    fileprivate func openSocket(_ urlString: String, headers: [String: String] = [:]) throws -> DanmakuSocket {
+    fileprivate func openSocket(_ urlString: String, headers: [String: String] = [:],
+                                protocols: [String]? = nil) throws -> DanmakuSocket {
         if Task.isCancelled { throw CancellationError() }
         guard let url = URL(string: urlString) else { throw APIError.badURL }
         var request = URLRequest(url: url)
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
-        let socket = DanmakuSocket(request: request)
+        let socket = DanmakuSocket(request: request, protocols: protocols)
         activeSocket = socket
         socket.resume()
         return socket
@@ -152,16 +160,38 @@ final class DanmakuService {
 
 // MARK: - WebSocket 封装
 
-final class DanmakuSocket: @unchecked Sendable {
-    private let session: URLSession
-    private let task: URLSessionWebSocketTask
+final class DanmakuSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
+    private var session: URLSession!
+    private var task: URLSessionWebSocketTask!
+    private var openContinuation: CheckedContinuation<Void, Error>?
+    private var opened = false
 
-    init(request: URLRequest) {
+    init(request: URLRequest, protocols: [String]? = nil) {
         let config = URLSessionConfiguration.ephemeral
         config.httpCookieStorage = nil
         config.httpShouldSetCookies = false
-        session = URLSession(configuration: config)
-        task = session.webSocketTask(with: request)
+        super.init()
+        session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
+        task = protocols.map { session.webSocketTask(with: request.url!, protocols: $0) }
+            ?? session.webSocketTask(with: request)
+        task.maximumMessageSize = 16 * 1024 * 1024
+    }
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
+                    didOpenWithProtocol protocol: String?) {
+        opened = true
+        openContinuation?.resume()
+        openContinuation = nil
+    }
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+        if !opened, let error {
+            openContinuation?.resume(throwing: error)
+            openContinuation = nil
+        }
+    }
+    /// 等握手完成才算连接（斗鱼/虎牙/抖音 ready 时机照安卓 onOpen）。
+    func waitOpen() async throws {
+        if opened { return }
+        try await withCheckedThrowingContinuation { openContinuation = $0 }
     }
     func resume() { task.resume() }
     func send(_ data: Data) async throws { try await task.send(.data(data)) }
@@ -435,8 +465,10 @@ extension DanmakuService {
 extension DanmakuService {
     fileprivate func douyuSession(roomId: String) async throws {
         let socket = try openSocket("wss://danmuproxy.douyu.com:8506/",
-                                    headers: ["Sec-WebSocket-Protocol": "binary"])
+                                    headers: ["Cookie": DouyuCookieStore.shared.requestCookie()],
+                                    protocols: ["binary"])
         onAuthenticating()
+        try await socket.waitOpen()
         try await socket.send(Self.douyuEncode("type@=loginreq/roomid@=\(roomId)/"))
         try await socket.send(Self.douyuEncode("type@=joingroup/rid@=\(roomId)/gid@=1/"))
         onReady()
@@ -521,6 +553,7 @@ extension DanmakuService {
             "Origin": "https://www.huya.com", "Referer": "https://www.huya.com/", "User-Agent": Self.huyaUA,
         ])
         onAuthenticating()
+        try await socket.waitOpen()
         try await socket.send(register)
         onReady()
         let heartbeat = Task {
@@ -861,6 +894,7 @@ extension DanmakuService {
             "Origin": "https://live.douyin.com", "Referer": "https://live.douyin.com/\(webRid)",
         ])
         onAuthenticating()
+        try await socket.waitOpen()
         onReady()
         let heartbeat = DouyinProto.encodePushFrame(payloadType: "hb", logId: 0, payload: Data())
         let heartbeatTask = Task {

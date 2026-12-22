@@ -205,7 +205,7 @@ struct DanmakuOverlay: View {
     var body: some View {
         GeometryReader { proxy in
             TimelineView(.animation) { timeline in
-                ForEach(Array(messages.suffix(18).enumerated()), id: \.element.id) { index, message in
+                ForEach(messages.suffix(18)) { message in
                     let age = timeline.date.timeIntervalSince(message.date)
                     let progress = min(max(age / 8, 0), 1)
                     Text(message.content)
@@ -215,7 +215,7 @@ struct DanmakuOverlay: View {
                         .lineLimit(1)
                         .fixedSize()
                         .position(x: proxy.size.width * (1.1 - 1.2 * progress),
-                                  y: 20 + CGFloat(index % 6) * (fontSize + 8))
+                                  y: 20 + CGFloat(abs(message.id.hashValue) % 6) * (fontSize + 8))
                         .opacity(age > 8 ? 0 : 1)
                 }
             }
