@@ -6,23 +6,14 @@ import io.ktor.client.request.get
 import io.ktor.client.request.headers
 import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
-import java.security.MessageDigest
-import kotlin.random.Random
 
 class DouyuSearchApiAndroid(
   private val client: HttpClient,
+  private val cookieStore: DouyuCookieStoreAndroid,
 ) {
-  private fun md5Hex(input: String): String {
-    val bytes = MessageDigest.getInstance("MD5").digest(input.toByteArray())
-    return bytes.joinToString("") { b -> "%02x".format(b) }
-  }
-
   suspend fun searchAnchors(keyword: String): List<Streamer> {
     val trimmed = keyword.trim()
     if (trimmed.isEmpty()) return emptyList()
-
-    val didSeed = "${System.nanoTime()}-${Random.nextInt()}"
-    val did = md5Hex(didSeed)
 
     val text = client.get("https://www.douyu.com/japi/search/api/searchUser") {
       parameter("kw", trimmed)
@@ -31,7 +22,8 @@ class DouyuSearchApiAndroid(
       parameter("filterType", "0")
       headers {
         append("Referer", "https://www.douyu.com/search/")
-        append("Cookie", "dy_did=$did; acf_did=$did")
+        // Login cookie (with the stable device id) when logged in.
+        append("Cookie", cookieStore.requestCookie())
       }
     }.bodyAsText()
 

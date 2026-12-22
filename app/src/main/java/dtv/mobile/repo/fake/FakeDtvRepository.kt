@@ -11,6 +11,9 @@ import dtv.mobile.repo.DouyuPlayVariant
 import dtv.mobile.repo.BilibiliQrCode
 import dtv.mobile.repo.BilibiliQrPollResult
 import dtv.mobile.repo.BilibiliQrStatus
+import dtv.mobile.repo.DouyuQrCode
+import dtv.mobile.repo.DouyuQrPollResult
+import dtv.mobile.repo.DouyuQrStatus
 import dtv.mobile.repo.DanmakuEvent
 import dtv.mobile.repo.DtvRepository
 import dtv.mobile.repo.PagedResult
@@ -200,6 +203,22 @@ class FakeDtvRepository : DtvRepository {
   override suspend fun mergeBilibiliCookie(cookieHeader: String) {}
 
   override suspend fun clearBilibiliCookie() {}
+
+  override suspend fun generateDouyuQrCode(): DouyuQrCode {
+    return DouyuQrCode(url = "https://example.invalid/douyu-qr", code = "fake-code")
+  }
+
+  override suspend fun pollDouyuQrCode(code: String): DouyuQrPollResult {
+    return DouyuQrPollResult(status = DouyuQrStatus.Waiting, message = "Fake")
+  }
+
+  override suspend fun getDouyuCookie(): String? = null
+
+  override suspend fun getDouyuUserName(): String = ""
+
+  override suspend fun clearDouyuCookie() {}
+
+  override suspend fun refreshDouyuCookie() {}
 
   private fun fakeRooms(platform: Platform, start: Int, count: Int): List<Streamer> {
     val titles = listOf(

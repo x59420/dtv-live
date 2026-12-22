@@ -28,6 +28,7 @@ import okio.ByteString.Companion.toByteString
 
 class DouyuDanmakuClientAndroid(
   private val okHttp: OkHttpClient = OkHttpClient(),
+  private val cookieProvider: () -> String = { "" },
 ) : DanmakuProtocolConnector {
   override val watchdogTimeoutMs: Long = 135_000L
 
@@ -56,6 +57,10 @@ class DouyuDanmakuClientAndroid(
     val request = Request.Builder()
       .url("wss://danmuproxy.douyu.com:8506/")
       .addHeader("Sec-WebSocket-Protocol", "binary")
+      .apply {
+        val cookie = runCatching { cookieProvider() }.getOrDefault("")
+        if (cookie.isNotBlank()) addHeader("Cookie", cookie)
+      }
       .build()
 
     val listener = object : WebSocketListener() {

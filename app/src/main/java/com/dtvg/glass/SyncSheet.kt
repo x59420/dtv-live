@@ -630,7 +630,6 @@ private fun MaterialLanSyncSheet(state: AppState, onDismissRequest: () -> Unit) 
     val focusManager = LocalFocusManager.current
     val holder = rememberLanSyncHolder(state)
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    MaterialSheetDismissOnCollapse(sheetState, onDismissRequest)
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,

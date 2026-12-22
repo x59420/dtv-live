@@ -30,7 +30,6 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.heightIn
 import com.kyant.backdrop.effects.blur
 import androidx.compose.foundation.layout.offset
@@ -114,13 +113,11 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import com.kyant.backdrop.backdrops.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.blur.layerBackdrop as miuixLayerBackdrop
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -452,6 +449,14 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
     // size/orientation. Reusing the landscape recording after exiting
     // fullscreen left the top buttons sampling a stale, half-height texture
     // (lower half black).
+    // Player page only (not the global theme): in light mode the page
+    // surface (#F7F7F7) sits almost on the white danmaku card, so deepen
+    // this page's background one step (to about #E8E8E8). Dark mode and
+    // every other page keep the spec surface. Blending keeps Monet tint.
+    val playerSurface = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface
+    val playerPageColor = if (playerSurface.luminance() > 0.5f)
+        androidx.compose.ui.graphics.lerp(playerSurface, Color.Black, 0.06f)
+    else playerSurface
     val playerBackdrop = androidx.compose.runtime.key(state.playerFullscreen) {
         top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
             // Fullscreen is always pure black, light or dark: the recorded
@@ -460,7 +465,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             // mode (dark surface is already black). Split layout keeps the
             // page surface behind the danmaku list.
             backgroundColor = if (state.playerFullscreen) Color.Black
-                else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                else playerPageColor,
         )
     }
     // video-only recording for the glass control buttons: excludes the buttons
@@ -470,7 +475,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
     val videoBackdrop = androidx.compose.runtime.key(state.playerFullscreen, landscapeVideo) {
         top.yukonga.miuix.kmp.blur.rememberLayerBackdrop(
             backgroundColor = if (state.playerFullscreen) Color.Black
-                else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface,
+                else playerPageColor,
         )
     }
     @Composable
@@ -515,10 +520,30 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    // Fullscreen pillarbox must be pure black on every layer, not just the
+    // backdrop recording fill: the recorded layer can lag the fullscreen
+    // toggle (its background colour is read at record time and a static
+    // letterbox side may not re-record), and the window background can
+    // show through at the display-cutout edges. Pin the window decor and
+    // paint explicit black under/inside both recording layers. Split
+    // layout keeps the player page colour everywhere.
+    val playerBgColor = if (state.playerFullscreen) Color.Black else playerPageColor
+    val playerHostView = androidx.compose.ui.platform.LocalView.current
+    androidx.compose.runtime.DisposableEffect(state.playerFullscreen) {
+        var ctx: android.content.Context? = playerHostView.context
+        while (ctx is android.content.ContextWrapper && ctx !is android.app.Activity) ctx = ctx.baseContext
+        val window = (ctx as? android.app.Activity)?.window
+        val previous = window?.decorView?.background
+        if (state.playerFullscreen) {
+            window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(android.graphics.Color.BLACK))
+        }
+        onDispose { window?.setBackgroundDrawable(previous) }
+    }
+    Box(Modifier.fillMaxSize().background(playerBgColor)) {
     Box(
-        modifier = Modifier.fillMaxSize().background(Color.Black).miuixLayerBackdrop(playerBackdrop),
+        modifier = Modifier.fillMaxSize().background(playerBgColor).miuixLayerBackdrop(playerBackdrop),
     ) {
+        Box(Modifier.fillMaxSize().background(playerBgColor))
         // 16:9 or 4:3 or full aspect surface
         val aspect = when (state.layoutSeg) { "16:9" -> 16f / 9f; "4:3" -> 4f / 3f; else -> null }
         // Landscape streams watched in portrait: video pinned to the top at 16:9 and the
@@ -533,6 +558,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             else -> Modifier.fillMaxSize()
         }
         Box(Modifier.fillMaxSize().miuixLayerBackdrop(videoBackdrop)) {
+        Box(Modifier.fillMaxSize().background(playerBgColor))
         Box(
             modifier = videoModifier
                 .then(videoGestures)
@@ -659,7 +685,12 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             top.yukonga.miuix.kmp.glass.GlassIconButton(onClick = onExit, backdrop = videoBackdrop) {
-                MiuixIcon(miuixSym("back"), contentDescription = "返回", tint = Color.White, modifier = Modifier.size(24.dp))
+                MiuixIcon(
+                    miuixSym("back"), contentDescription = "返回",
+                    // Light mode: black like the five control icons below.
+                    tint = if (playerSurface.luminance() > 0.5f) Color.Black else Color.White,
+                    modifier = Modifier.size(24.dp),
+                )
             }
             val hostText = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceContainer
             val hostSub = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -776,7 +807,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
     }
         if (logic.showSheet && !logic.inPip) {
             // Half-screen open, handle pulls up to expand: the cap lives
-            // here so the drag-handle overlay below and the settings
+            // here so the handle interception below and the settings
             // content share it. Read inside layout/pointer code only,
             // never in composition, so dragging does not recompose.
             val sheetScreenHeightDp = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.toFloat()
@@ -790,72 +821,74 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                 onDismissRequest = { logic.showSheet = false },
                 backdrop = playerBackdrop,
                 title = "播放设置",
-                headerBottomContent = {
-                    // Transparent strip over the official drag-handle area
-                    // (full width, 24dp, above the title row). It only
-                    // takes upward drags to expand the sheet 1:1;
-                    // downward drags are left unconsumed so the official
-                    // handle drag-to-close underneath still runs.
-                    Box(Modifier.fillMaxWidth().height(0.dp)) {
-                        Box(
-                            Modifier.offset(y = (-62).dp).fillMaxWidth().requiredHeight(24.dp)
-                                .pointerInput(sheetHalfCapDp, sheetMaxCapDp) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val down = awaitPointerEvent().changes
-                                                .firstOrNull { it.pressed } ?: continue
-                                            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
-                                            tracker.addPosition(down.uptimeMillis, down.position)
-                                            var lastY = down.position.y
-                                            var totalDy = 0f
-                                            var expanding = false
-                                            while (true) {
-                                                val event = awaitPointerEvent()
-                                                val change = event.changes
-                                                    .firstOrNull { it.id == down.id } ?: break
-                                                tracker.addPosition(change.uptimeMillis, change.position)
-                                                if (!change.pressed) break
-                                                val dy = change.position.y - lastY
-                                                lastY = change.position.y
-                                                totalDy += dy
-                                                if (!expanding && totalDy < -viewConfiguration.touchSlop) {
-                                                    expanding = true
-                                                    val growDp = -totalDy / sheetDensity.density
-                                                    sheetCapDp.floatValue =
-                                                        (sheetCapDp.floatValue + growDp)
-                                                            .coerceAtMost(sheetMaxCapDp)
-                                                } else if (expanding) {
-                                                    val growDp = -dy / sheetDensity.density
-                                                    sheetCapDp.floatValue =
-                                                        (sheetCapDp.floatValue + growDp)
-                                                            .coerceIn(sheetHalfCapDp, sheetMaxCapDp)
-                                                }
-                                                if (expanding) change.consume()
-                                            }
-                                            // Settle a part-grown sheet like before:
-                                            // fling up finishes expanding, otherwise
-                                            // back to half. Fully expanded is left
-                                            // alone; pulling down closes via the
-                                            // official handle, never back to half.
-                                            if (expanding &&
-                                                sheetCapDp.floatValue > sheetHalfCapDp &&
-                                                sheetCapDp.floatValue < sheetMaxCapDp
-                                            ) {
-                                                val target =
-                                                    if (tracker.calculateVelocity().y < 0f) sheetMaxCapDp
-                                                    else sheetHalfCapDp
-                                                sheetExpandScope.launch {
-                                                    androidx.compose.animation.core.animate(
-                                                        initialValue = sheetCapDp.floatValue,
-                                                        targetValue = target,
-                                                        animationSpec = top.yukonga.miuix.kmp.anim.folmeSpring(damping = 0.85f, response = 0.35f),
-                                                    ) { value, _ -> sheetCapDp.floatValue = value }
-                                                }
-                                            }
-                                        }
-                                    }
-                                },
-                        )
+                // Handle pull-up expand, intercepted on the sheet root in
+                // the Initial pass: the previous transparent strip lived
+                // in a 0dp-high headerBottomContent box offset up over
+                // the handle, and hit testing never reached it outside
+                // its parent's bounds, so upward drags fell through to
+                // the official handle (which only damps upward). Here a
+                // drag starting in the top 24dp handle area that moves
+                // up past touch slop is consumed and grows the cap 1:1;
+                // downward drags stay unconsumed so the official handle
+                // drag-to-close underneath still runs.
+                modifier = Modifier.pointerInput(sheetHalfCapDp, sheetMaxCapDp) {
+                    val handleHeightPx = 24.dp.toPx()
+                    awaitPointerEventScope {
+                        while (true) {
+                            val down = awaitPointerEvent(
+                                androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                            ).changes.firstOrNull { it.pressed && !it.previousPressed } ?: continue
+                            if (down.position.y > handleHeightPx) continue
+                            val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
+                            tracker.addPosition(down.uptimeMillis, down.position)
+                            var lastY = down.position.y
+                            var totalDy = 0f
+                            var expanding = false
+                            while (true) {
+                                val event = awaitPointerEvent(
+                                    androidx.compose.ui.input.pointer.PointerEventPass.Initial,
+                                )
+                                val change = event.changes
+                                    .firstOrNull { it.id == down.id } ?: break
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                if (!change.pressed) break
+                                val dy = change.position.y - lastY
+                                lastY = change.position.y
+                                totalDy += dy
+                                if (!expanding && totalDy < -viewConfiguration.touchSlop) {
+                                    expanding = true
+                                    val growDp = -totalDy / sheetDensity.density
+                                    sheetCapDp.floatValue =
+                                        (sheetCapDp.floatValue + growDp)
+                                            .coerceAtMost(sheetMaxCapDp)
+                                } else if (expanding) {
+                                    val growDp = -dy / sheetDensity.density
+                                    sheetCapDp.floatValue =
+                                        (sheetCapDp.floatValue + growDp)
+                                            .coerceIn(sheetHalfCapDp, sheetMaxCapDp)
+                                }
+                                if (expanding) change.consume()
+                            }
+                            // Settle a part-grown sheet: fling up finishes
+                            // expanding, otherwise back to half. Fully
+                            // expanded is left alone; pulling down closes
+                            // via the official handle, never back to half.
+                            if (expanding &&
+                                sheetCapDp.floatValue > sheetHalfCapDp &&
+                                sheetCapDp.floatValue < sheetMaxCapDp
+                            ) {
+                                val target =
+                                    if (tracker.calculateVelocity().y < 0f) sheetMaxCapDp
+                                    else sheetHalfCapDp
+                                sheetExpandScope.launch {
+                                    androidx.compose.animation.core.animate(
+                                        initialValue = sheetCapDp.floatValue,
+                                        targetValue = target,
+                                        animationSpec = top.yukonga.miuix.kmp.anim.folmeSpring(damping = 0.85f, response = 0.35f),
+                                    ) { value, _ -> sheetCapDp.floatValue = value }
+                                }
+                            }
+                        }
                     }
                 },
             ) {
@@ -1229,30 +1262,9 @@ private fun MaterialPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogi
     }
         if (logic.showSheet && !logic.inPip) {
             val playerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-            MaterialSheetDismissOnCollapse(playerSheetState) { logic.showSheet = false }
-            val playerSheetScope = rememberCoroutineScope()
-            // Pulling the settings content up expands the half sheet
-            // first; without this the scrollable column eats the drag
-            // and the sheet never leaves PartiallyExpanded.
-            val playerExpandConnection = remember(playerSheetState) {
-                object : NestedScrollConnection {
-                    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                        if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                        // Trigger expansion once, then let the native sheet drag /
-                        // content scroll follow the finger: consuming every delta
-                        // and re-launching expand() made the sheet chase an
-                        // animation instead of the finger (not 规范 behaviour).
-                        if (playerSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
-                            playerSheetScope.launch { playerSheetState.expand() }
-                        }
-                        return Offset.Zero
-                    }
-                }
-            }
             ModalBottomSheet(
                 onDismissRequest = { logic.showSheet = false },
                 sheetState = playerSheetState,
-                modifier = Modifier.nestedScroll(playerExpandConnection),
             ) {
                 Text(
                     "播放设置",
@@ -1301,11 +1313,15 @@ private fun MiuixPlayerFab(
         pop.snapTo(0.7f)
         pop.animateTo(1f, top.yukonga.miuix.kmp.glass.GlassMotion.scaleIn())
     }
-    // Follow the picture: bright picture gets the dark glass material and a
-    // dark icon, dark picture the light material and a white icon. An
-    // explicit tint (muted red) always wins.
+    // Light mode: the icon is always black, whatever the picture does.
+    // Dark mode follows the picture: bright picture gets the dark glass
+    // material and a dark icon, dark picture the light material and a
+    // white icon. An explicit tint (muted red) always wins. The glass
+    // material itself keeps following the picture in both modes.
+    val lightMode = top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface.luminance() > 0.5f
     val iconTint by androidx.compose.animation.animateColorAsState(
         targetValue = if (tint != Color.Unspecified) tint
+            else if (lightMode) Color.Black
             else if (brightPicture) Color(0xFF1A1A1A) else Color.White,
         label = "playerFabTint",
     )
@@ -1366,7 +1382,8 @@ private fun MaterialPlayerFab(icon: ImageVector, label: String, tint: Color, emp
  * scrollable option labels (basic.TabRow is equal-width and truncates long labels),
  * GlassSegmentedTabRow for two-option groups (quality always separate pills),
  * SwitchPreference inside a Card like
- * the settings page. imePadding keeps the sheet content hugging the keyboard. */
+ * the settings page. Keyboard avoidance is the sheet's own default
+ * (GlassBottomSheet imePadding); content adds none. */
 @Composable
 private fun MiuixPlayerSettings(
     state: AppState,
@@ -1399,7 +1416,6 @@ private fun MiuixPlayerSettings(
                 )
                 layout(placeable.width, placeable.height) { placeable.place(0, 0) }
             }
-            .imePadding()
             .padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1557,7 +1573,7 @@ private fun MaterialPlayerSettings(
     }
 
     Column(
-        Modifier.fillMaxWidth().heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.86f).dp).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
+        Modifier.fillMaxWidth().heightIn(max = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp - 72 - 48 - 40).dp).imePadding().padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         SectionTabs(

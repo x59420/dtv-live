@@ -14,8 +14,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.gestures.awaitEachGesture
-import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -162,17 +160,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalTextToolbar
-import androidx.compose.ui.platform.TextToolbar
-import androidx.compose.ui.platform.TextToolbarStatus
-import androidx.compose.ui.unit.IntRect
-import androidx.compose.ui.unit.IntSize
-import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.window.Popup
-import androidx.compose.ui.window.PopupPositionProvider
-import androidx.compose.ui.window.PopupProperties
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
@@ -181,12 +169,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -197,9 +182,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -209,7 +192,6 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
 import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
@@ -266,110 +248,9 @@ private fun ExpandTopBarAtTop(
  * navigation/pager gesture machinery is shared with Miuix, as in KernelSU.
  */
 
-/** Material long-press text menu: the system floating toolbar is replaced by
- *  a Material floating pill (surfaceContainer, tonal elevation) for every
- *  input field in this style. Miuix has its own equivalent in MiuixUi.kt. */
-private class MaterialTextToolbar : TextToolbar {
-    var rect by mutableStateOf<Rect?>(null)
-        private set
-    var onCopy by mutableStateOf<(() -> Unit)?>(null)
-        private set
-    var onPaste by mutableStateOf<(() -> Unit)?>(null)
-        private set
-    var onCut by mutableStateOf<(() -> Unit)?>(null)
-        private set
-    var onSelectAll by mutableStateOf<(() -> Unit)?>(null)
-        private set
-
-    override val status: TextToolbarStatus
-        get() = if (rect != null) TextToolbarStatus.Shown else TextToolbarStatus.Hidden
-
-    override fun showMenu(
-        rect: Rect,
-        onCopyRequested: (() -> Unit)?,
-        onPasteRequested: (() -> Unit)?,
-        onCutRequested: (() -> Unit)?,
-        onSelectAllRequested: (() -> Unit)?,
-    ) {
-        this.rect = rect
-        onCopy = onCopyRequested
-        onPaste = onPasteRequested
-        onCut = onCutRequested
-        onSelectAll = onSelectAllRequested
-    }
-
-    override fun hide() {
-        rect = null
-        onCopy = null
-        onPaste = null
-        onCut = null
-        onSelectAll = null
-    }
-}
-
-@Composable
-private fun MaterialTextToolbarHost(content: @Composable () -> Unit) {
-    val toolbar = remember { MaterialTextToolbar() }
-    val gapPx = with(LocalDensity.current) { 8.dp.roundToPx() }
-    Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalTextToolbar provides toolbar) { content() }
-        val rect = toolbar.rect
-        if (rect != null) {
-            val provider = remember(rect, gapPx) {
-                object : PopupPositionProvider {
-                    override fun calculatePosition(
-                        anchorBounds: IntRect,
-                        windowSize: IntSize,
-                        layoutDirection: LayoutDirection,
-                        popupContentSize: IntSize,
-                    ): IntOffset {
-                        val x = (rect.center.x - popupContentSize.width / 2f).toInt()
-                            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
-                        val above = (rect.top - popupContentSize.height - gapPx).toInt()
-                        val y = if (above >= 0) above else (rect.bottom + gapPx).toInt()
-                        return IntOffset(x, y.coerceAtLeast(0))
-                    }
-                }
-            }
-            Popup(
-                popupPositionProvider = provider,
-                onDismissRequest = { toolbar.hide() },
-                properties = PopupProperties(focusable = false),
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainer,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
-                    shadowElevation = 3.dp,
-                    tonalElevation = 3.dp,
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        @Composable
-                        fun Item(label: String, action: (() -> Unit)?, keepOpen: Boolean = false) {
-                            if (action == null) return
-                            TextButton(onClick = {
-                                action()
-                                if (!keepOpen) toolbar.hide()
-                            }) { Text(label) }
-                        }
-                        Item("剪切", toolbar.onCut)
-                        Item("复制", toolbar.onCopy)
-                        Item("粘贴", toolbar.onPaste)
-                        // Select-all re-shows the menu with fresh actions; keep it open.
-                        Item("全选", toolbar.onSelectAll, keepOpen = true)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun MaterialApp(state: AppState) {
-    MaterialTextToolbarHost { MaterialAppContent(state) }
+    MaterialAppContent(state)
 }
 
 @Composable
@@ -704,6 +585,16 @@ private fun MaterialAppContent(state: AppState) {
                                     onDismissRequest = { state.showSyncSheet = false },
                                 )
                             }
+                            if (state.showDouyuLoginSheet) {
+                                DouyuLoginSheet(
+                                    state = state,
+                                    onDismissRequest = { state.showDouyuLoginSheet = false },
+                                    onLoggedIn = {
+                                        state.douyuLoginNonce += 1
+                                        state.showDouyuLoginSheet = false
+                                    },
+                                )
+                            }
                             if (state.showBiliLoginSheet) {
                                 BilibiliWebLoginSheet(
                                     state = state,
@@ -947,44 +838,10 @@ private fun MaterialBottomBar(
 
 // ---------------- sheets ----------------
 
-/**
- * Material drawer rule (all ModalBottomSheet drawers): once a sheet has
- * been pulled up to Expanded, pulling it down closes it directly instead
- * of settling back at PartiallyExpanded (the half-open height). The
- * half anchor stays for the opening state; this only watches for the
- * Expanded -> PartiallyExpanded transition and turns it into a hide.
- * hide() alone does not call onDismissRequest, so [onDismiss] runs after
- * the hide animation to remove the sheet from composition.
- */
-@Composable
-internal fun MaterialSheetDismissOnCollapse(
-    sheetState: androidx.compose.material3.SheetState,
-    onDismiss: () -> Unit,
-) {
-    val currentOnDismiss by rememberUpdatedState(onDismiss)
-    LaunchedEffect(sheetState) {
-        var expandedOnce = false
-        snapshotFlow { sheetState.currentValue to sheetState.targetValue }
-            .collect { (current, target) ->
-                if (current == androidx.compose.material3.SheetValue.Expanded ||
-                    target == androidx.compose.material3.SheetValue.Expanded
-                ) {
-                    expandedOnce = true
-                } else if (expandedOnce &&
-                    target == androidx.compose.material3.SheetValue.PartiallyExpanded
-                ) {
-                    sheetState.hide()
-                    currentOnDismiss()
-                }
-            }
-    }
-}
-
 @Composable
 private fun MaterialPlatformsSheet(state: AppState, onDismiss: () -> Unit) {
     var filter by remember { mutableStateOf("") }
     val platformsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    MaterialSheetDismissOnCollapse(platformsSheetState, onDismiss)
     val platforms = Platform.entries.filter { filter.isBlank() || it.title.contains(filter.trim(), ignoreCase = true) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -995,7 +852,7 @@ private fun MaterialPlatformsSheet(state: AppState, onDismiss: () -> Unit) {
         sheetState = platformsSheetState,
     ) {
         Column(
-            Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.86f).dp).imePadding().navigationBarsPadding()
+            Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp - 72 - 48).dp).imePadding().navigationBarsPadding()
                 .verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         ) {
             Text("全部平台", style = MaterialTheme.typography.titleLarge)
@@ -1057,35 +914,14 @@ private fun MaterialCateSheet(state: AppState) {
     val sel = state.catSel[platform] ?: CatSel()
     val group = groups.getOrElse(sel.group) { groups.firstOrNull() } ?: return
     val cateSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    MaterialSheetDismissOnCollapse(cateSheetState) { state.showCateSheet = false }
-    val cateSheetScope = rememberCoroutineScope()
-    // Pulling the category list up expands the half sheet first; without
-    // this the LazyColumn eats the drag and the sheet never leaves
-    // PartiallyExpanded.
-    val cateExpandConnection = remember(cateSheetState) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                // Trigger expansion once, then let the native sheet drag /
-                // content scroll follow the finger: consuming every delta
-                // and re-launching expand() made the sheet chase an
-                // animation instead of the finger (not 规范 behaviour).
-                if (cateSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
-                    cateSheetScope.launch { cateSheetState.expand() }
-                }
-                return Offset.Zero
-            }
-        }
-    }
     ModalBottomSheet(
         onDismissRequest = { state.showCateSheet = false },
         sheetState = cateSheetState,
-        modifier = Modifier.nestedScroll(cateExpandConnection),
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp - 72 - 48).dp).navigationBarsPadding().padding(horizontal = 24.dp)) {
             Text("${group.name} · 全部分类", style = MaterialTheme.typography.titleLarge)
             Spacer(Modifier.height(16.dp))
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 itemsIndexed(group.cates) { idx, c ->
                     val on = idx == sel.cate.coerceIn(0, (group.cates.size - 1).coerceAtLeast(0))
                     SegmentedListItem(
@@ -1113,29 +949,11 @@ private fun MaterialCateSheet(state: AppState) {
 private fun MaterialPickerSheet(state: AppState) {
     var pendingPins by remember(state.showPicker) { mutableStateOf(state.pinned.toList()) }
     val pickerSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    MaterialSheetDismissOnCollapse(pickerSheetState) { state.showPicker = false }
-    val pickerSheetScope = rememberCoroutineScope()
-    val pickerExpandConnection = remember(pickerSheetState) {
-        object : NestedScrollConnection {
-            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.UserInput || available.y >= 0f) return Offset.Zero
-                // Trigger expansion once, then let the native sheet drag /
-                // content scroll follow the finger: consuming every delta
-                // and re-launching expand() made the sheet chase an
-                // animation instead of the finger (not 规范 behaviour).
-                if (pickerSheetState.targetValue == androidx.compose.material3.SheetValue.PartiallyExpanded) {
-                    pickerSheetScope.launch { pickerSheetState.expand() }
-                }
-                return Offset.Zero
-            }
-        }
-    }
     ModalBottomSheet(
         onDismissRequest = { state.showPicker = false },
         sheetState = pickerSheetState,
-        modifier = Modifier.nestedScroll(pickerExpandConnection),
     ) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 24.dp)) {
+        Column(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp - 72 - 48).dp).navigationBarsPadding().padding(horizontal = 24.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("选择置顶主播", style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
                 TextButton(onClick = {
@@ -1145,7 +963,7 @@ private fun MaterialPickerSheet(state: AppState) {
             }
             Spacer(Modifier.height(16.dp))
             val followed = state.rooms.filter { it.key in state.followed }
-            LazyColumn(Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.8f).dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            LazyColumn(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 if (followed.isEmpty()) {
                     item {
                         Text(
@@ -1645,7 +1463,7 @@ fun MaterialPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavio
         return
     }
     val cate = group.cates.getOrNull(sel.cate) ?: group.cates.firstOrNull() ?: return
-    LaunchedEffect(platform, sel.cate, state.remoteCategories.size) {
+    LaunchedEffect(platform, cate.id, state.remoteCategories.isNotEmpty()) {
         if (platform == Platform.DOUYU && state.remoteCategories.isNotEmpty()) {
             state.loadDouyuSubs(cate.id)
         }
@@ -2222,20 +2040,12 @@ private fun MaterialDropdownRow(
     enabled: Boolean = true,
     onSelect: (Int) -> Unit,
 ) {
-    // KernelSU SegmentedDropdownItem: press-position anchored expressive menu,
+    // Material spec: expressive menu anchored to the whole row control,
     // trailing selected value in primary, selectable items with check + item shapes.
     val haptic = LocalHapticFeedback.current
     var expanded by remember { mutableStateOf(false) }
-    var anchorOffset by remember { mutableStateOf(IntOffset.Zero) }
     val safeIndex = if (items.isEmpty()) -1 else selectedIndex.coerceIn(0, items.lastIndex)
-    Box(
-        modifier = Modifier.pointerInput(Unit) {
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                anchorOffset = IntOffset(down.position.x.roundToInt(), down.position.y.roundToInt())
-            }
-        },
-    ) {
+    Box {
         SegmentedListItem(
             onClick = {
                 haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
@@ -2262,37 +2072,29 @@ private fun MaterialDropdownRow(
                 Text(title, color = if (enabled) Color.Unspecified else MaterialTheme.colorScheme.onSurfaceVariant)
             },
         )
-        Box(
-            modifier = Modifier.layout { measurable, constraints ->
-                val placeable = measurable.measure(Constraints())
-                val width = if (constraints.hasBoundedWidth) constraints.maxWidth else 0
-                layout(width, 0) { placeable.place(anchorOffset.x, anchorOffset.y) }
-            },
-        ) {
-            DropdownMenuPopup(expanded = expanded, onDismissRequest = { expanded = false }) {
-                DropdownMenuGroup(
-                    shapes = MenuDefaults.groupShape(index = 0, count = 1),
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                ) {
-                    items.forEachIndexed { idx, label ->
-                        SelectableDropdownMenuItem(
-                            text = { Text(label) },
-                            selected = idx == safeIndex,
-                            onClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
-                                expanded = false
-                                onSelect(idx)
-                            },
-                            shapes = MenuDefaults.itemShape(index = idx, count = items.size),
-                            selectedLeadingIcon = {
-                                Icon(
-                                    Icons.Filled.Check,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(MenuDefaults.LeadingIconSize),
-                                )
-                            },
-                        )
-                    }
+        DropdownMenuPopup(expanded = expanded, onDismissRequest = { expanded = false }) {
+            DropdownMenuGroup(
+                shapes = MenuDefaults.groupShape(index = 0, count = 1),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            ) {
+                items.forEachIndexed { idx, label ->
+                    SelectableDropdownMenuItem(
+                        text = { Text(label) },
+                        selected = idx == safeIndex,
+                        onClick = {
+                            haptic.performHapticFeedback(HapticFeedbackType.VirtualKey)
+                            expanded = false
+                            onSelect(idx)
+                        },
+                        shapes = MenuDefaults.itemShape(index = idx, count = items.size),
+                        selectedLeadingIcon = {
+                            Icon(
+                                Icons.Filled.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(MenuDefaults.LeadingIconSize),
+                            )
+                        },
+                    )
                 }
             }
         }
@@ -2306,6 +2108,12 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
     var biliLogged by remember { mutableStateOf(false) }
     LaunchedEffect(state.biliLoginNonce) {
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
+    }
+    var douyuLogged by remember { mutableStateOf(false) }
+    var douyuUserName by remember { mutableStateOf("") }
+    LaunchedEffect(state.douyuLoginNonce) {
+        douyuLogged = !state.api.getDouyuCookie().isNullOrBlank()
+        douyuUserName = if (douyuLogged) state.api.getDouyuUserName() else ""
     }
     val listState = rememberLazyListState()
     ExpandTopBarAtTop(scrollBehavior, { !listState.canScrollBackward }, { listState.isScrollInProgress })
@@ -2368,7 +2176,7 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
                     }
                     SegmentedListItem(
                         onClick = onBiliAccountClick,
-                        shapes = LocalMaterialSegmentedShapes.current ?: materialSegmentedShapes(0, 1),
+                        shapes = LocalMaterialSegmentedShapes.current ?: materialSegmentedShapes(0, 2),
                         colors = materialSegmentedColors(),
                         verticalAlignment = Alignment.CenterVertically,
                         supportingContent = {
@@ -2382,6 +2190,40 @@ fun MaterialSettings(state: AppState, innerPadding: PaddingValues, scrollBehavio
                             }
                         },
                         content = { Text("B站账号") },
+                    )
+                },
+                {
+                    val onDouyuAccountClick: () -> Unit = {
+                        if (!douyuLogged) {
+                            state.showDouyuLoginSheet = true
+                        } else {
+                            scope.launch {
+                                state.api.clearDouyuCookie()
+                                douyuLogged = false
+                                douyuUserName = ""
+                            }
+                        }
+                    }
+                    SegmentedListItem(
+                        onClick = onDouyuAccountClick,
+                        shapes = LocalMaterialSegmentedShapes.current ?: materialSegmentedShapes(1, 2),
+                        colors = materialSegmentedColors(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        supportingContent = {
+                            Text(
+                                if (douyuLogged) {
+                                    if (douyuUserName.isNotBlank()) "已登录 · $douyuUserName" else "已登录 · 已保存 Cookie"
+                                } else {
+                                    "未登录 · 扫码登录后可拿到原画/蓝光画质，仅保存在本机"
+                                },
+                            )
+                        },
+                        trailingContent = {
+                            TextButton(onClick = onDouyuAccountClick) {
+                                Text(if (douyuLogged) "退出登录" else "登录")
+                            }
+                        },
+                        content = { Text("斗鱼账号") },
                     )
                 },
             ))
@@ -2614,9 +2456,9 @@ fun MaterialThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBe
                                 contentColor = MaterialTheme.colorScheme.onSurface,
                             ),
                         ) {
-                            Icon(imageVector = icon, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            // KernelSU upstream: icon only, label is the
+                            // content description — no visible text to clip.
+                            Icon(imageVector = icon, contentDescription = label)
                         }
                     }
                 }

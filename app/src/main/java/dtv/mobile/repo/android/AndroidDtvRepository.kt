@@ -12,7 +12,9 @@ import dtv.mobile.platform.bilibili.BilibiliSearchApiAndroid
 import dtv.mobile.platform.bilibili.BilibiliStreamUrlResolverAndroid
 import dtv.mobile.platform.douyin.DouyinWebApiAndroid
 import dtv.mobile.platform.douyin.DouyinDanmakuClientAndroid
+import dtv.mobile.platform.douyu.DouyuAuthApiAndroid
 import dtv.mobile.platform.douyu.DouyuCate2DirectoryApi
+import dtv.mobile.platform.douyu.DouyuCookieStoreAndroid
 import dtv.mobile.platform.douyu.DouyuCate3DirectoryApi
 import dtv.mobile.platform.douyu.DouyuCategoriesApi
 import dtv.mobile.platform.douyu.DouyuDanmakuClientAndroid
@@ -35,6 +37,8 @@ import dtv.mobile.repo.DouyuCate2
 import dtv.mobile.repo.DouyuCate3
 import dtv.mobile.repo.DouyuCategories
 import dtv.mobile.repo.DouyuPlayInfo
+import dtv.mobile.repo.DouyuQrCode
+import dtv.mobile.repo.DouyuQrPollResult
 import dtv.mobile.repo.DtvRepository
 import dtv.mobile.repo.DanmakuConnectionSupervisor
 import dtv.mobile.repo.DanmakuEvent
@@ -74,9 +78,11 @@ class AndroidDtvRepository(
   private val douyuThreeCateApi = DouyuThreeCateApi(client)
   private val douyuCate2DirectoryApi = DouyuCate2DirectoryApi(client)
   private val douyuCate3DirectoryApi = DouyuCate3DirectoryApi(client)
-  private val douyuStreamResolver = DouyuStreamUrlResolverAndroid(appContext, client)
-  private val douyuDanmakuClient = DouyuDanmakuClientAndroid()
-  private val douyuSearchApi = DouyuSearchApiAndroid(client)
+  private val douyuCookieStore = DouyuCookieStoreAndroid(appContext)
+  private val douyuAuthApi = DouyuAuthApiAndroid(client, douyuCookieStore)
+  private val douyuStreamResolver = DouyuStreamUrlResolverAndroid(appContext, client, douyuCookieStore)
+  private val douyuDanmakuClient = DouyuDanmakuClientAndroid(cookieProvider = { douyuCookieStore.requestCookie() })
+  private val douyuSearchApi = DouyuSearchApiAndroid(client, douyuCookieStore)
 
   private val huyaLiveListApi = HuyaLiveListApiAndroid(client)
   private val huyaStreamResolver = HuyaStreamUrlResolverAndroid(client)
@@ -504,9 +510,18 @@ class AndroidDtvRepository(
       val data = resp.data ?: return fallback.fetchDouyuCategories()
 
       val cate2ByCate1 = data.cate2Info.groupBy { it.cate1Id }
-      val cate1List = data.cate1Info.map { c1 ->
+      val cate1List = data.cate1Info.mapNotNull { c1 ->
         val rawC2 = cate2ByCate1[c1.cate1Id].orEmpty()
-        val c2List = rawC2.map { c2 ->
+        // 与桌面上游 buildCategoryGroups 一致：同一 cate2Id 只保留第一次，
+        // 同名“一起看”只保留一个；空的一级分组不下发。
+        val seenIds = mutableSetOf<Int>()
+        var hasTogetherWatch = false
+        val c2List = rawC2.mapNotNull { c2 ->
+          if (!seenIds.add(c2.cate2Id)) return@mapNotNull null
+          if (c2.cate2Name == "一起看") {
+            if (hasTogetherWatch) return@mapNotNull null
+            hasTogetherWatch = true
+          }
           DouyuCate2(
             id = c2.cate2Id.toString(),
             name = c2.cate2Name,
@@ -515,8 +530,9 @@ class AndroidDtvRepository(
           )
         }.toMutableList()
 
-        // 与桌面端 Rust 保持一致：娱乐天地(cate1Id=2) 下硬编码加入“一起看”
-        if (c1.cate1Id == 2) {
+        // 娱乐天地(cate1Id=2) 的“一起看”接口会间歇性下发（id 208），
+        // 只在确实不存在时补一次，避免两个同 id 的二级分类。
+        if (c1.cate1Id == 2 && !hasTogetherWatch) {
           c2List.add(
             DouyuCate2(
               id = "208",
@@ -527,6 +543,7 @@ class AndroidDtvRepository(
           )
         }
 
+        if (c2List.isEmpty()) return@mapNotNull null
         DouyuCate1(
           id = c1.cate1Id.toString(),
           name = c1.cate1Name,
@@ -549,6 +566,8 @@ class AndroidDtvRepository(
           if (id.isEmpty() || name.isEmpty()) return@mapNotNull null
           DouyuCate3(id = id, name = name, iconUrl = raw.iconResolved)
         }
+        // 三级 chip 以 id 为 key（上游 Cate3Chips），同 id 只保留第一次、顺序不变。
+        .distinctBy { it.id }
     }.getOrDefault(emptyList())
   }
 
@@ -894,5 +913,29 @@ class AndroidDtvRepository(
 
   override suspend fun clearBilibiliCookie() {
     bilibiliCookieStore.clear()
+  }
+
+  override suspend fun generateDouyuQrCode(): DouyuQrCode {
+    return douyuAuthApi.generateQrCode()
+  }
+
+  override suspend fun pollDouyuQrCode(code: String): DouyuQrPollResult {
+    return douyuAuthApi.pollQrCode(code)
+  }
+
+  override suspend fun getDouyuCookie(): String? {
+    return douyuCookieStore.getCookie()?.takeIf { douyuCookieStore.hasLogin() }
+  }
+
+  override suspend fun getDouyuUserName(): String {
+    return douyuCookieStore.userName()
+  }
+
+  override suspend fun clearDouyuCookie() {
+    douyuCookieStore.clear()
+  }
+
+  override suspend fun refreshDouyuCookie() {
+    runCatching { douyuAuthApi.refreshCookie() }
   }
 }

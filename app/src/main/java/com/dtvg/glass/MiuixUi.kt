@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.constrainWidth
 import androidx.compose.ui.layout.boundsInWindow
@@ -76,6 +78,7 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
@@ -91,7 +94,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -471,7 +477,6 @@ private fun MiuixAppContent(state: AppState) {
     // page underneath read as the current page padded below itself
     // (预测性返回垫当前页). Material has no backdrop recording, which is
     // why only Miuix showed it.
-    var showPlatforms by remember { mutableStateOf(false) }
     // All-platforms morph menu state lives at page level: GlassTransformPopup
     // must be the last child of a full-page Box (its placement is resolved in
     // window coordinates against that host). Inside the dock's wrap-content
@@ -869,7 +874,7 @@ private fun MiuixAppContent(state: AppState) {
                                                 screenOverride = tabScreens[page],
                                                 scrollBehavior = scrollBehaviorFor(tabScreens[page]),
                                                 backdrop = backdrop,
-                                                onAllPlatforms = { showPlatforms = true },
+                                                onAllPlatforms = { showPlatformPopup = true },
                                                 onSearch = { navigateSubpage(Screen.SEARCH) },
                                                 onBack = { if (state.screen == shellScreen) handleBack() },
                                             )
@@ -917,7 +922,7 @@ private fun MiuixAppContent(state: AppState) {
                                     screenOverride = topBarScreen,
                                     scrollBehavior = scrollBehaviorFor(topBarScreen),
                                     backdrop = backdrop,
-                                    onAllPlatforms = { showPlatforms = true },
+                                    onAllPlatforms = { showPlatformPopup = true },
                                     onSearch = { navigateSubpage(Screen.SEARCH) },
                                     onBack = { if (state.screen == shellScreen) handleBack() },
                                 )
@@ -1030,12 +1035,22 @@ private fun MiuixAppContent(state: AppState) {
                         if (state.miniStreamer != null && state.allowPip) {
                             MiuixPlayerStyle { MiniPlayerWindow(state, onOpen = { state.openPlayer(state.miniStreamer!!) }) }
                         }
-                        if (showPlatforms) MiuixPlatformsSheet(state, backdrop) { showPlatforms = false }
                     if (state.showSyncSheet) {
                         LanSyncSheet(
                             state = state,
                             backdrop = backdrop,
                             onDismissRequest = { state.showSyncSheet = false },
+                        )
+                    }
+                    if (state.showDouyuLoginSheet) {
+                        DouyuLoginSheet(
+                            state = state,
+                            backdrop = backdrop,
+                            onDismissRequest = { state.showDouyuLoginSheet = false },
+                            onLoggedIn = {
+                                state.douyuLoginNonce += 1
+                                state.showDouyuLoginSheet = false
+                            },
                         )
                     }
                     if (state.showBiliLoginSheet) {
@@ -1690,17 +1705,35 @@ private fun LiquidPlatformMorphPanel(
         }
     }
     var wasActive by remember { mutableStateOf(false) }
+    // Progress is read only in layout/draw/layer lambdas below, never in
+    // composition (the official GlassTransformPopup discipline): reading
+    // the springs here recomposed the whole panel -- rows, scrollbar,
+    // scrim -- and rebuilt the Kyant backdrop element (new shape/effects
+    // lambdas -> render-effect chain rebuilt) on every animation frame,
+    // which is what made the Liquid morph visibly less fluid than the
+    // Miuix popup. Only these two booleans cross into composition, so
+    // the panel recomposes when it mounts/unmounts, not per frame.
+    val active by remember(show, boundsProgress, centerProgress, backProgress) {
+        derivedStateOf {
+            val back = backProgress.value.coerceIn(0f, 1f)
+            show || boundsProgress.value * (1f - back) > 0.0015f ||
+                centerProgress.value * (1f - back) > 0.0015f
+        }
+    }
+    val iconVisible by remember(iconMaterial, backProgress) {
+        derivedStateOf {
+            iconMaterial.value * (1f - backProgress.value.coerceIn(0f, 1f)) < 0.999f
+        }
+    }
     val panelScrollState = rememberScrollState()
     var rootBounds by remember { mutableStateOf<Rect?>(null) }
     Box(
         Modifier.fillMaxSize()
-            .onGloballyPositioned { rootBounds = it.boundsInWindow() },
+            .onGloballyPositioned {
+                val bounds = it.boundsInWindow()
+                if (rootBounds != bounds) rootBounds = bounds
+            },
     ) {
-        // Effective fractions with predictive back folded in, upstream
-        // popupFractionWithBack: overshoot preserved, gesture clamped.
-        val back = backProgress.value.coerceIn(0f, 1f)
-        val bounds = boundsProgress.value * (1f - back)
-        val center = centerProgress.value * (1f - back)
         val button = buttonBounds ?: return@Box
         val root = rootBounds
         val density = LocalDensity.current
@@ -1800,14 +1833,16 @@ private fun LiquidPlatformMorphPanel(
         travel.btnWidth = btnWidth
         travel.btnHeight = btnHeight
         // Upstream active: show, or either spring above the visibility
-        // threshold. Below it the panel unmounts and the button carries
-        // the rebound; the scrim goes with the panel.
-        val active = show || bounds > 0.0015f || center > 0.0015f
+        // threshold (derived above). Below it the panel unmounts and
+        // the button carries the rebound; the scrim goes with the panel.
         SideEffect {
             if (active) {
                 wasActive = true
             } else if (wasActive) {
                 wasActive = false
+                val back = backProgress.value.coerceIn(0f, 1f)
+                val bounds = boundsProgress.value * (1f - back)
+                val center = centerProgress.value * (1f - back)
                 val momentum = kotlin.math.sqrt(1f - back)
                 onCloseRebound(
                     bounds,
@@ -1834,33 +1869,56 @@ private fun LiquidPlatformMorphPanel(
         }
         if (!active) return@Box
 
-        // transformFrame: size on the bounds spring, centre on the
-        // centre spring, neither fraction clamped.
-        val widthPx = btnWidth + (panelWidthPx - btnWidth) * bounds
-        val heightPx = btnHeight + (panelHeightPx - btnHeight) * bounds
-        val centerX = (btnLeft + btnRight) / 2f +
-            ((panelLeft + panelRight) / 2f - (btnLeft + btnRight) / 2f) * center
-        val centerY = (btnTop + btnBottom) / 2f +
-            ((panelTop + panelBottom) / 2f - (btnTop + btnBottom) / 2f) * center
-        val left = centerX - widthPx / 2f
-        val top = centerY - heightPx / 2f
+        // transformFrame geometry (size on the bounds spring, centre
+        // on the centre spring, neither fraction clamped) is computed
+        // inside the layout/layer/draw lambdas below from these static
+        // endpoints, so a spring frame only relayouts/redraws the
+        // panel surface instead of recomposing it.
         val startRadiusDp = with(density) { btnHeight.toDp().value } / 2f
-        val radiusDp = (startRadiusDp +
-            (GlassPopupDefaults.CornerRadius.value - startRadiusDp) * bounds)
-            .coerceAtLeast(0f).dp
-        val shape = RoundedCornerShape(radiusDp)
+        val darkTheme = isSystemInDarkTheme()
+        // Stable drawBackdrop lambdas: DrawBackdropElement compares
+        // them by reference, so fresh lambdas per recomposition made
+        // Kyant rebuild the vibrancy+blur+lens render-effect chain
+        // every frame. These read the springs at draw time instead.
+        val panelShape = remember(startRadiusDp, boundsProgress, backProgress) {
+            {
+                val back = backProgress.value.coerceIn(0f, 1f)
+                val bounds = boundsProgress.value * (1f - back)
+                RoundedCornerShape(
+                    (startRadiusDp +
+                        (GlassPopupDefaults.CornerRadius.value - startRadiusDp) * bounds)
+                        .coerceAtLeast(0f).dp,
+                )
+            }
+        }
+        val panelEffects: com.kyant.backdrop.BackdropEffectScope.() -> Unit = remember {
+            {
+                vibrancy()
+                blur(8.dp.toPx())
+                lens(24.dp.toPx(), 24.dp.toPx())
+            }
+        }
         // Same light/dark decision and container colour as the dock
         // capsule and the resting button (system theme). Solidity is
         // the one deliberate difference: alpha springs 0.4 -> 0.72
         // with morph progress (Miuix popup material tint alpha vs its
         // bar's 0.6), so the expanded panel is more solid than the
         // dock glass; at progress 0 it matches the button exactly.
-        val containerAlpha = 0.4f + (0.72f - 0.4f) * bounds.coerceIn(0f, 1f)
-        val containerColor = if (!isSystemInDarkTheme()) {
-            Color(0xFFFAFAFA).copy(containerAlpha)
-        } else {
-            Color(0xFF121212).copy(containerAlpha)
-        }
+        val panelSurface: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit =
+            remember(darkTheme, boundsProgress, backProgress) {
+                {
+                    val back = backProgress.value.coerceIn(0f, 1f)
+                    val bounds = boundsProgress.value * (1f - back)
+                    val containerAlpha = 0.4f + (0.72f - 0.4f) * bounds.coerceIn(0f, 1f)
+                    drawRect(
+                        if (!darkTheme) {
+                            Color(0xFFFAFAFA).copy(containerAlpha)
+                        } else {
+                            Color(0xFF121212).copy(containerAlpha)
+                        },
+                    )
+                }
+            }
 
         // Transparent dismiss scrim above page and dock, upstream
         // gesture: consume the down, dismiss on the matching up
@@ -1889,38 +1947,81 @@ private fun LiquidPlatformMorphPanel(
                 // places the panel at rounded bounds but compensates the
                 // foreground by the fractional remainder, so motion has
                 // no 1px stepping. Translating the whole panel by the
-                // exact float is the same net geometry.
+                // exact float is the same net geometry. Computed in the
+                // layer block from the springs (draw phase).
                 .graphicsLayer {
-                    translationX = left
-                    translationY = top
+                    val back = backProgress.value.coerceIn(0f, 1f)
+                    val bounds = boundsProgress.value * (1f - back)
+                    val center = centerProgress.value * (1f - back)
+                    val widthPx = btnWidth + (panelWidthPx - btnWidth) * bounds
+                    val heightPx = btnHeight + (panelHeightPx - btnHeight) * bounds
+                    val centerX = (btnLeft + btnRight) / 2f +
+                        ((panelLeft + panelRight) / 2f - (btnLeft + btnRight) / 2f) * center
+                    val centerY = (btnTop + btnBottom) / 2f +
+                        ((panelTop + panelBottom) / 2f - (btnTop + btnBottom) / 2f) * center
+                    translationX = centerX - widthPx / 2f
+                    translationY = centerY - heightPx / 2f
                 }
-                .size(
-                    with(density) { widthPx.coerceAtLeast(0f).toDp() },
-                    with(density) { heightPx.coerceAtLeast(0f).toDp() },
-                )
+                // Animated size in the measure pass (layout phase),
+                // like upstream's frame lambda: only the panel surface
+                // relayouts per frame; the rows keep their settled
+                // final size and are scaled in their layer below.
+                .layout { measurable, _ ->
+                    val back = backProgress.value.coerceIn(0f, 1f)
+                    val bounds = boundsProgress.value * (1f - back)
+                    val widthPx = btnWidth + (panelWidthPx - btnWidth) * bounds
+                    val heightPx = btnHeight + (panelHeightPx - btnHeight) * bounds
+                    val placeable = measurable.measure(
+                        Constraints.fixed(
+                            widthPx.coerceAtLeast(0f).roundToInt(),
+                            heightPx.coerceAtLeast(0f).roundToInt(),
+                        ),
+                    )
+                    layout(placeable.width, placeable.height) {
+                        placeable.place(0, 0)
+                    }
+                }
                 // Official panel shadow (GlassShadows.Regular, black
                 // 5%) fading in with morph progress; the resting Liquid
                 // button has none, so progress 0 must stay shadowless.
-                .shadow(
-                    elevation = (16f * bounds.coerceIn(0f, 1f)).dp,
-                    shape = shape,
-                    clip = false,
-                    ambientColor = Color.Black.copy(alpha = 0.05f),
-                    spotColor = Color.Black.copy(alpha = 0.05f),
-                )
+                // Layer parameters instead of Modifier.shadow with an
+                // animated elevation/shape from composition.
+                .graphicsLayer {
+                    val back = backProgress.value.coerceIn(0f, 1f)
+                    val bounds = boundsProgress.value * (1f - back)
+                    shadowElevation = (16f * bounds.coerceIn(0f, 1f)).dp.toPx()
+                    shape = panelShape()
+                    clip = false
+                    ambientShadowColor = Color.Black.copy(alpha = 0.05f)
+                    spotShadowColor = Color.Black.copy(alpha = 0.05f)
+                }
                 .drawBackdrop(
                     backdrop = backdrop,
-                    shape = { shape },
-                    effects = {
-                        vibrancy()
-                        blur(8.dp.toPx())
-                        lens(24.dp.toPx(), 24.dp.toPx())
-                    },
-                    onDrawSurface = { drawRect(containerColor) },
+                    shape = panelShape,
+                    effects = panelEffects,
+                    onDrawSurface = panelSurface,
                 )
-                .clip(shape)
                 .drawWithContent {
-                    drawContent()
+                    val back = backProgress.value.coerceIn(0f, 1f)
+                    val bounds = boundsProgress.value * (1f - back)
+                    val radiusPx = (startRadiusDp +
+                        (GlassPopupDefaults.CornerRadius.value - startRadiusDp) * bounds)
+                        .coerceAtLeast(0f).dp.toPx()
+                    // Clip the rows to the animated silhouette in the
+                    // draw pass (was Modifier.clip(shape) with a
+                    // composition-phase shape).
+                    val clip = Path().apply {
+                        addRoundRect(
+                            RoundRect(
+                                0f,
+                                0f,
+                                size.width,
+                                size.height,
+                                CornerRadius(radiusPx, radiusPx),
+                            ),
+                        )
+                    }
+                    clipPath(clip) { drawContent() }
                     // Official bloom edge stroke (Small light/dark),
                     // approximated as its base rim fading in with
                     // progress over the Liquid lens edge.
@@ -1931,7 +2032,7 @@ private fun LiquidPlatformMorphPanel(
                             color = Color.White.copy(alpha = strokeAlpha),
                             topLeft = Offset(inset, inset),
                             size = Size(size.width - inset * 2f, size.height - inset * 2f),
-                            cornerRadius = CornerRadius(radiusDp.toPx(), radiusDp.toPx()),
+                            cornerRadius = CornerRadius(radiusPx, radiusPx),
                             style = androidx.compose.ui.graphics.drawscope.Stroke(width = 0.8.dp.toPx()),
                         )
                     }
@@ -1952,6 +2053,9 @@ private fun LiquidPlatformMorphPanel(
                     .align(Alignment.TopStart)
                     .requiredSize(panelWidthDp, panelHeightDp)
                     .graphicsLayer {
+                        val back = backProgress.value.coerceIn(0f, 1f)
+                        val bounds = boundsProgress.value * (1f - back)
+                        val widthPx = btnWidth + (panelWidthPx - btnWidth) * bounds
                         val fraction = contentMaterial.value * (1f - back)
                         val scale = if (panelWidthPx > 0f) {
                             (widthPx / panelWidthPx).coerceAtLeast(0f)
@@ -2003,12 +2107,16 @@ private fun LiquidPlatformMorphPanel(
         // Button glyph dissolving out while travelling with the centre
         // spring and scaling with the growing width, the upstream
         // anchor-content copy.
-        val iconFraction = iconMaterial.value * (1f - back)
-        if (iconFraction < 0.999f) {
+        if (iconVisible) {
             Box(
                 modifier = Modifier
                     .size(28.dp)
                     .graphicsLayer {
+                        val back = backProgress.value.coerceIn(0f, 1f)
+                        val bounds = boundsProgress.value * (1f - back)
+                        val center = centerProgress.value * (1f - back)
+                        val widthPx = btnWidth + (panelWidthPx - btnWidth) * bounds
+                        val iconFraction = iconMaterial.value * (1f - back)
                         // Fractional placement like the panel: exact
                         // button centre plus centre-spring travel.
                         translationX = (btnLeft + btnRight) / 2f - 14.dp.toPx() +
@@ -2040,66 +2148,6 @@ private fun LiquidPlatformMorphPanel(
                     modifier = Modifier.size(28.dp),
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun MiuixPlatformsSheet(state: AppState, backdrop: LayerBackdrop?, onDismiss: () -> Unit) {
-    val filterField = remember { TextFieldState("") }
-    val filter = filterField.text.toString()
-    val platforms = Platform.entries.filter { filter.isBlank() || it.title.contains(filter.trim(), ignoreCase = true) }
-    GlassBottomSheet(
-        show = true,
-        onDismissRequest = onDismiss,
-        backdrop = backdrop,
-        title = "全部平台",
-    ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
-        ) {
-            GlassTextField(
-                state = filterField,
-                label = "搜索平台",
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
-                trailingIcon = {
-                    if (filter.isNotEmpty()) {
-                        SearchClearButton(onClick = { filterField.clearText() }, modifier = Modifier.size(24.dp))
-                    }
-                },
-            )
-            platforms.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
-                    row.forEach { p ->
-                        val current = state.platform == p && state.screen == Screen.PLATFORM
-                        Card(
-                            modifier = Modifier.weight(1f),
-                            insideMargin = PaddingValues(0.dp),
-                            onClick = {
-                                state.platform = p
-                                state.navigate(Screen.PLATFORM)
-                                onDismiss()
-                            },
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                Column {
-                                    Text(p.title, color = if (current) miuixColors().primary else miuixColors().onSurface, style = MiuixTheme.textStyles.body1)
-                                    val liveCount = state.rooms.count { it.platform == p && it.isLive }
-                                    Text("直播中 $liveCount 个", color = miuixColors().onSurfaceVariantSummary, style = MiuixTheme.textStyles.footnote1)
-                                }
-                            }
-                        }
-                    }
-                    if (row.size == 1) Spacer(Modifier.weight(1f))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
         }
     }
 }
@@ -2468,7 +2516,7 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         SideEffect { backToTopState.value = false to null }
         return
     }
-    LaunchedEffect(platform, sel.cate, state.remoteCategories.size) {
+    LaunchedEffect(platform, cate.id, state.remoteCategories.isNotEmpty()) {
         if (platform == Platform.DOUYU && state.remoteCategories.isNotEmpty()) {
             state.loadDouyuSubs(cate.id)
         }
@@ -3006,6 +3054,12 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
     LaunchedEffect(state.biliLoginNonce) {
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
     }
+    var douyuLogged by remember { mutableStateOf(false) }
+    var douyuUserName by remember { mutableStateOf("") }
+    LaunchedEffect(state.douyuLoginNonce) {
+        douyuLogged = !state.api.getDouyuCookie().isNullOrBlank()
+        douyuUserName = if (douyuLogged) state.api.getDouyuUserName() else ""
+    }
     val listState = remember { state.settingsListState }
     ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
@@ -3059,6 +3113,27 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                                     scope.launch {
                                         state.api.clearBilibiliCookie()
                                         biliLogged = false
+                                    }
+                                })
+                            }
+                        },
+                    )
+                    BasicComponent(
+                        title = "斗鱼账号",
+                        summary = if (douyuLogged) {
+                            if (douyuUserName.isNotBlank()) "已登录 · $douyuUserName" else "已登录 · 已保存 Cookie"
+                        } else {
+                            "未登录 · 扫码登录后可拿到原画/蓝光画质，仅保存在本机"
+                        },
+                        endActions = {
+                            if (!douyuLogged) {
+                                TextButton(text = "登录", onClick = { state.showDouyuLoginSheet = true })
+                            } else {
+                                TextButton(text = "退出登录", onClick = {
+                                    scope.launch {
+                                        state.api.clearDouyuCookie()
+                                        douyuLogged = false
+                                        douyuUserName = ""
                                     }
                                 })
                             }
@@ -3367,7 +3442,7 @@ fun MiuixThemeSettings(state: AppState, innerPadding: PaddingValues, scrollBehav
                 androidx.compose.foundation.text.input.TextFieldState((state.pageScale * 100).toInt().toString())
             }
             GlassTextField(
-                modifier = Modifier.imePadding().padding(bottom = 16.dp),
+                modifier = Modifier.padding(bottom = 16.dp),
                 state = field,
                 lineLimits = androidx.compose.foundation.text.input.TextFieldLineLimits.SingleLine,
                 inputTransformation = androidx.compose.foundation.text.input.InputTransformation {

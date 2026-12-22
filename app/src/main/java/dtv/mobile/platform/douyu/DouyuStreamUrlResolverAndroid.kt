@@ -24,6 +24,7 @@ import kotlin.math.roundToLong
 class DouyuStreamUrlResolverAndroid(
   private val appContext: Context,
   private val client: HttpClient,
+  private val cookieStore: DouyuCookieStoreAndroid,
 ) {
   private val signer = DouyuJsSignerAndroid(appContext)
   private val json = Json {
@@ -90,12 +91,20 @@ class DouyuStreamUrlResolverAndroid(
   private suspend fun buildSignParams(roomId: String): String {
     val script = getHomeH5Enc(roomId)
     val ts = (System.currentTimeMillis() / 1000.0).roundToLong()
-    return signer.signParams(
-      homeH5EncScript = script,
-      roomId = roomId,
-      did = DEFAULT_DOUYU_DID,
-      tsSeconds = ts,
-    )
+    return try {
+      signer.signParams(
+        homeH5EncScript = script,
+        roomId = roomId,
+        // Signing did must match the login cookie's dy_did, otherwise
+        // Douyu treats the session as a guest and downgrades quality.
+        did = cookieStore.did(),
+        tsSeconds = ts,
+      )
+    } catch (e: kotlinx.coroutines.CancellationException) {
+      throw e
+    } catch (e: Throwable) {
+      error("斗鱼签名失败: ${e.javaClass.simpleName} ${e.message ?: ""}".trim())
+    }
   }
 
   private suspend fun getHomeH5Enc(roomId: String): String {
@@ -161,6 +170,7 @@ class DouyuStreamUrlResolverAndroid(
     headers {
       set(HttpHeaders.Referrer, "https://www.douyu.com/$roomId")
       set(HttpHeaders.UserAgent, DOUYU_USER_AGENT)
+      set(HttpHeaders.Cookie, cookieStore.requestCookie())
     }
   }
 
@@ -239,7 +249,6 @@ class DouyuStreamUrlResolverAndroid(
 
   private companion object {
     const val DEFAULT_DOUYU_CDN = "ws-h5"
-    const val DEFAULT_DOUYU_DID = "10000000000000000000000000001501"
     const val DOUYU_WEB_VER = "Douyu_223061205"
     const val DOUYU_USER_AGENT =
       "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/114.0.0.0 Safari/537.36 Edg/114.0.1823.43"

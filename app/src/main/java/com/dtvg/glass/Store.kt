@@ -188,10 +188,12 @@ class AppState(context: Context) {
     var useRealStream by mutableStateOf(true)
     var pageLimits by mutableStateOf(mapOf<String, Int>())
     var showBiliLoginSheet by mutableStateOf(false)
+    var showDouyuLoginSheet by mutableStateOf(false)
     var showSyncSheet by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
+    var douyuLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
 
     // Snapshot refresh bookkeeping: one refresh at a time, each streamer at
     // most once per TTL unless the user pulls to refresh, and only a few
@@ -228,7 +230,12 @@ class AppState(context: Context) {
 
     init {
         runCatching {
-            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch { api }
+            kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                api
+                // Douyu login state lasts about 7 days; renew via
+                // passport safeAuth once at startup (no-op logged out).
+                api.refreshDouyuCookie()
+            }
         }
         dockPref = runCatching { DockPref.valueOf(prefs.getString("dock", "STANDARD")!!) }.getOrDefault(DockPref.STANDARD)
         uiMode = runCatching { UiModePref.valueOf(prefs.getString("ui_mode", "Miuix")!!) }.getOrDefault(UiModePref.Miuix)
@@ -689,22 +696,31 @@ class AppState(context: Context) {
         }
         toast("已清理图片缓存")
     }    suspend fun loadDouyuSubs(cate2Id: String) {
-        if (cachedSubsCate == cate2Id && remoteSubs.isNotEmpty()) return
+        // 上游按 cate2Id 变化重新拉三级分类；这里缓存只作即时占位，
+        // 每次都后台刷新，避免整场会话停留在旧三级列表。
+        val switched = cachedSubsCate != cate2Id
         cachedSubsCate = cate2Id
-        subsCache[cate2Id]?.let { cached ->
+        val cached = subsCache[cate2Id]
+        if (cached != null) {
             remoteSubs.clear(); remoteSubs.addAll(cached)
-            if (cached.isNotEmpty()) { subsLoading = false; return }
+        } else if (switched) {
+            // 切到没有缓存的二级分类时先清掉上一个分类的三级，
+            // 不能让旧三级挂在新二级下面显示/取流。
+            remoteSubs.clear()
         }
         subsLoading = true
         try {
             val subs = api.fetchDouyuThreeCateList(cate2Id)
             if (subs.isNotEmpty()) subsCache[cate2Id] = subs
-            remoteSubs.clear()
-            remoteSubs.addAll(subs)
+            // 快速切换时慢响应不能覆盖当前分类的三级列表。
+            if (cachedSubsCate == cate2Id) {
+                remoteSubs.clear()
+                remoteSubs.addAll(subs)
+            }
         } catch (_: Throwable) {
-            remoteSubs.clear()
+            if (cachedSubsCate == cate2Id && cached == null) remoteSubs.clear()
         } finally {
-            subsLoading = false
+            if (cachedSubsCate == cate2Id) subsLoading = false
         }
     }
 

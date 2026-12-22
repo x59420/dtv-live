@@ -88,6 +88,19 @@ data class BilibiliQrPollResult(
   val message: String? = null,
 )
 
+data class DouyuQrCode(
+  val url: String,
+  val code: String,
+)
+
+enum class DouyuQrStatus { Waiting, Scanned, Confirmed, Expired, Failed }
+
+data class DouyuQrPollResult(
+  val status: DouyuQrStatus,
+  val message: String? = null,
+  val userName: String? = null,
+)
+
 interface DtvRepository {
   suspend fun searchAnchors(platform: Platform, keyword: String): List<Streamer>
 
@@ -161,4 +174,18 @@ interface DtvRepository {
   suspend fun mergeBilibiliCookie(cookieHeader: String)
 
   suspend fun clearBilibiliCookie()
+
+  suspend fun generateDouyuQrCode(): DouyuQrCode
+
+  suspend fun pollDouyuQrCode(code: String): DouyuQrPollResult
+
+  /** Login cookie when logged in, null otherwise. */
+  suspend fun getDouyuCookie(): String?
+
+  suspend fun getDouyuUserName(): String
+
+  suspend fun clearDouyuCookie()
+
+  /** passport safeAuth renewal of the Douyu login state. */
+  suspend fun refreshDouyuCookie()
 }

@@ -174,7 +174,6 @@ private fun MaterialBilibiliLoginSheet(
   var qrVisited by remember { mutableStateOf(false) }
   val focusManager = LocalFocusManager.current
   val loginSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-  MaterialSheetDismissOnCollapse(loginSheetState, onDismissRequest)
   ModalBottomSheet(
     onDismissRequest = onDismissRequest,
     sheetState = loginSheetState,

@@ -108,6 +108,26 @@ class PlatformApi(context: Context) {
         runCatching { repo.clearBilibiliCookie() }
     }
 
+    suspend fun generateDouyuQrCode() = withContext(Dispatchers.IO) {
+        runCatching { repo.generateDouyuQrCode() }.getOrNull()
+    }
+
+    suspend fun pollDouyuQrCode(code: String) = withContext(Dispatchers.IO) {
+        runCatching { repo.pollDouyuQrCode(code) }.getOrNull()
+    }
+
+    suspend fun getDouyuCookie(): String? = withContext(Dispatchers.IO) { runCatching { repo.getDouyuCookie() }.getOrNull() }
+
+    suspend fun getDouyuUserName(): String = withContext(Dispatchers.IO) { runCatching { repo.getDouyuUserName() }.getOrDefault("") }
+
+    suspend fun clearDouyuCookie() = withContext(Dispatchers.IO) {
+        runCatching { repo.clearDouyuCookie() }
+    }
+
+    suspend fun refreshDouyuCookie() = withContext(Dispatchers.IO) {
+        runCatching { repo.refreshDouyuCookie() }
+    }
+
     suspend fun fetchDouyuThreeCateList(cate2Id: String): List<Category> = withContext(Dispatchers.IO) {
         repo.fetchDouyuThreeCate(cate2Id).filter { it.id.isNotBlank() && it.name.isNotBlank() }
             .map { Category(it.name, emptyList(), "c3:" + it.id) }

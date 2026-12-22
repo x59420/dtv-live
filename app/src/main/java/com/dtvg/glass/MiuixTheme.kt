@@ -313,13 +313,6 @@ fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
         val pureBlack = state.miuixPureBlack && pref.isMonet && dark
         val colors = when {
             pureBlack -> base.copy(background = Color.Black, surface = Color.Black)
-            // Miuix light page surface (#F7F7F7) sits almost on the white
-            // cards; deepen the page one step (to about #E8E8E8, the
-            // surfaceContainerHighest grey) so white cards stand out.
-            // Blending keeps any Monet tint. Miuix interface only: the
-            // Material interface and dark mode keep their own colours.
-            !dark && state.uiMode != UiModePref.Material ->
-                base.copy(surface = androidx.compose.ui.graphics.lerp(base.surface, Color.Black, 0.06f))
             else -> base
         }
         MiuixTheme(colors = colors) {

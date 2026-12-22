@@ -86,50 +86,35 @@
 -adaptresourcefilenames okhttp3/internal/publicsuffix/PublicSuffixDatabase.gz
 
 # ---------------------------------------------------------------------------
-# Rhino (Douyu signing)
+# Rhino (Douyu signing) — keep the WHOLE library, do not narrow this.
 #
 # DouyuJsSignerAndroid evaluates assets/douyu/cryptojs.min.js plus the
 # server-supplied homeH5Enc script with optimizationLevel = -1
-# (interpreted mode, required on Android). Reflective surfaces inside
-# Rhino that R8 cannot see:
-#   - ScriptableObject.defineClass(...) scans the Native* host classes for
+# (interpreted mode, required on Android). Rhino loads/reflects on its
+# own classes by name all over the standard-library bootstrap, in ways
+# R8 cannot see:
+#   - VMBridge: Context.<clinit> reflectively instantiates
+#     org.mozilla.javascript.VMBridge_jdk* subclasses by class-name
+#     string. 1.1.10 shipped with "-keep class ...VMBridge* { *; }"
+#     and still crashed on device with
+#     "播放失败 org.mozilla.javascript.VMBridge" — the narrow keeps
+#     were not enough (R8 class merging/renaming around the abstract
+#     VMBridge hierarchy breaks the by-name lookup).
+#   - LazilyLoadedCtor loads standard classes by name, including the
+#     regexp subpackage (NativeRegExp; Context.getRegExpProxy() loads
+#     regexp.RegExpImpl via Kit.classOrNull) and the typedarrays
+#     subpackage (cryptojs probes typeof ArrayBuffer/Uint8Array).
+#     1.1.9 broke exactly there before those keeps were added.
+#   - ScriptableObject.defineClass(...) scans Native* host classes for
 #     jsConstructor / jsFunction_* / jsGet_* / jsSet_* members by name
-#     prefix when initStandardObjects() builds the standard library.
-#   - LazilyLoadedCtor loads some standard classes by class-name string.
-#     The ones in subpackages are NOT matched by the Native* rule below
-#     (a ProGuard * does not cross a package separator), and both are on
-#     the Douyu signing path: RegExp is registered as
-#     org.mozilla.javascript.regexp.NativeRegExp, Context.getRegExpProxy()
-#     loads org.mozilla.javascript.regexp.RegExpImpl by name via
-#     Kit.classOrNull(...), and the homeH5Enc script uses regex literals;
-#     ArrayBuffer / the typed arrays are registered as
-#     org.mozilla.javascript.typedarrays.Native*, and cryptojs.min.js
-#     probes typeof ArrayBuffer / Uint8Array at load time. Without these
-#     two package keeps R8 renames the classes, the by-name lookups miss,
-#     and Douyu signing throws before getH5Play is ever called (this is
-#     what broke Douyu playback in the first minified build, 1.1.9).
-#   - VMBridge loads org.mozilla.javascript.VMBridge_jdk* by name.
-#   - The E4X XML implementation org.mozilla.javascript.xmlimpl.XMLLibImpl
-#     is loaded by name if a script touches XML.
-# Keeping Native* + the two subpackages + the defineClass machinery
-# preserves exactly those names. The rest of Rhino (parser, interpreter,
-# AST) is reached by direct references and may be shrunk/renamed; the bytecode
-# optimizer (org.mozilla.javascript.optimizer.Codegen, loaded by name only
-# when optimizationLevel >= 0) and the tools/shell/debugger packages are
-# never used here and are left for R8 to remove.
+#     prefix during initStandardObjects().
+#   - xmlimpl.XMLLibImpl is loaded by name if a script touches XML;
+#     optimizer.Codegen is loaded by name at optimizationLevel >= 0.
+# Two releases in a row broke Douyu by narrowing this. Rhino is small
+# next to the rest of the APK; keep every class and member under
+# org.mozilla.javascript.** verbatim.
 # ---------------------------------------------------------------------------
--keep class org.mozilla.javascript.Native* { *; }
--keep class org.mozilla.javascript.regexp.** { *; }
--keep class org.mozilla.javascript.typedarrays.** { *; }
--keep class org.mozilla.javascript.VMBridge* { *; }
--keep class org.mozilla.javascript.ScriptableObject { *; }
--keep class org.mozilla.javascript.IdScriptableObject { *; }
--keep class org.mozilla.javascript.FunctionObject { *; }
--keep class org.mozilla.javascript.IdFunctionObject { *; }
--keep class org.mozilla.javascript.BaseFunction { *; }
--keep class org.mozilla.javascript.LazilyLoadedCtor { *; }
--keep class org.mozilla.javascript.JavaAdapter { *; }
--keep class org.mozilla.javascript.xmlimpl.XMLLibImpl { *; }
+-keep class org.mozilla.javascript.** { *; }
 -dontwarn org.mozilla.javascript.**
 
 # ---------------------------------------------------------------------------
