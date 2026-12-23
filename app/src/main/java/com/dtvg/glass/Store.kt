@@ -154,8 +154,13 @@ class AppState(context: Context) {
     val followed = mutableStateListOf<String>().apply {
         addAll(prefs.getStringSet("followed", emptySet())!!.filter { !isLegacyDemoKey(it) })
     }
+    // 置顶顺序持久化：有序字符串存储（旧版 StringSet 无序，迁移时兜底读旧值）。
     val pinned = mutableStateListOf<String>().apply {
-        addAll(prefs.getStringSet("pinned", emptySet())!!.filter { !isLegacyDemoKey(it) }.sorted())
+        val ordered = prefs.getString("pinned_ordered", "")!!.split("\n")
+            .filter { it.isNotBlank() && !isLegacyDemoKey(it) }
+        addAll(ordered.ifEmpty {
+            prefs.getStringSet("pinned", emptySet())!!.filter { !isLegacyDemoKey(it) }.sorted()
+        })
     }
     /** 特别关注 keys (subset of followed). */
     val specialFollowed = mutableStateListOf<String>().apply {
@@ -342,7 +347,7 @@ class AppState(context: Context) {
             .putString("remarks", JSONObject(remarks as Map<*, *>).toString())
             .putBoolean("live_notify", liveNotify)
             .putBoolean("live_notify_special_only", liveNotifySpecialOnly)
-            .putStringSet("pinned", pinned.toSet())
+            .putString("pinned_ordered", pinned.joinToString("\n"))
             .putString("recent", recent.joinToString(","))
             .putString("history", searchHistory.joinToString("|"))
             .putString("default_ratio", defaultRatio)

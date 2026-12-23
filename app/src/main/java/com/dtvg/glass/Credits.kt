@@ -5,7 +5,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -159,17 +164,27 @@ private fun MiuixCreditsSheet(
     onDismissRequest: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
-    top.yukonga.miuix.kmp.glass.GlassBottomSheet(
-        show = true,
-        onDismissRequest = onDismissRequest,
-        backdrop = backdrop,
-        title = "鸣谢",
+    // 独立全屏页（不再是 bottom sheet）：顶栏返回 + 列表。
+    Box(
+        Modifier.fillMaxSize()
+            .background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.statusBars)
+            .windowInsetsPadding(WindowInsets.navigationBars),
     ) {
+      Column(Modifier.fillMaxSize()) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onDismissRequest) { androidx.compose.material3.Text("‹ 返回") }
+            top.yukonga.miuix.kmp.basic.Text(
+                "鸣谢",
+                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.title3,
+                fontWeight = FontWeight.Bold,
+            )
+        }
         LazyColumn(
-            modifier = Modifier.fillMaxWidth()
-                .heightIn(max = maxHeight)
-                .windowInsetsPadding(WindowInsets.navigationBars)
+            modifier = Modifier.fillMaxWidth().weight(1f)
                 .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
@@ -207,4 +222,5 @@ private fun MiuixCreditsSheet(
             }
         }
     }
-}
+      }
+    }
