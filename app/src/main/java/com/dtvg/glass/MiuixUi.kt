@@ -1706,6 +1706,7 @@ fun MiuixListRow(
     onOpen: () -> Unit,
     onToggleFollow: () -> Unit,
     modifier: Modifier = Modifier,
+    showFollowHeart: Boolean = true,
 ) {
     val c = miuixColors()
     // Popularity capsule uses footnote2 at its spec size (no extra scaling
@@ -1752,7 +1753,7 @@ fun MiuixListRow(
                     }
                 }
             }
-            FollowHeart(followed = followed, onToggle = onToggleFollow)
+            if (showFollowHeart) FollowHeart(followed = followed, onToggle = onToggleFollow)
         }
       }
     }
@@ -2290,6 +2291,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         s, state.isFollowed(s),
                         onOpen = { onOpen(s) },
                         onToggleFollow = { state.toggleFollow(s) },
+                        showFollowHeart = false,
                     )
                 }
                 IconButton(onClick = { state.removeRecent(s) }) {
