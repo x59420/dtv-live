@@ -1,5 +1,3 @@
-import ActivityKit
-import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -122,82 +120,9 @@ struct DTVFollowsWidget: Widget {
     }
 }
 
-/// 播放实时活动：锁屏卡片 + 灵动岛（展开/紧凑/最小），带播放暂停按钮。
-/// 由主应用 PlayerEngine 在播放时启动，停止时结束。
-struct DTVPlaybackActivity: Widget {
-    var body: some WidgetConfiguration {
-        ActivityConfiguration(for: PlaybackActivityAttributes.self) { context in
-            HStack(spacing: 12) {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .font(.title3).foregroundStyle(.red)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(context.attributes.streamerName)
-                        .font(.headline).lineLimit(1)
-                    Text(context.attributes.title.isEmpty
-                         ? context.attributes.platform : context.attributes.title)
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                }
-                Spacer(minLength: 0)
-                Text(context.state.isPlaying ? "直播中" : "已暂停")
-                    .font(.caption).foregroundStyle(.secondary)
-                playPauseButton(isPlaying: context.state.isPlaying)
-                    .font(.title2)
-            }
-            .padding()
-            .activityBackgroundTint(.black.opacity(0.6))
-            .activitySystemActionForegroundColor(.white)
-            .widgetURL(URL(string: "dtv://player"))
-        } dynamicIsland: { context in
-            DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "dot.radiowaves.left.and.right")
-                        .foregroundStyle(.red)
-                }
-                DynamicIslandExpandedRegion(.trailing) {
-                    playPauseButton(isPlaying: context.state.isPlaying)
-                        .font(.title3)
-                }
-                DynamicIslandExpandedRegion(.center) {
-                    VStack(spacing: 2) {
-                        Text(context.attributes.streamerName)
-                            .font(.headline).lineLimit(1)
-                        Text(context.attributes.title.isEmpty
-                             ? context.attributes.platform : context.attributes.title)
-                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                    }
-                }
-                DynamicIslandExpandedRegion(.bottom) {
-                    Text(context.state.isPlaying
-                         ? "\(context.attributes.platform) · 直播中"
-                         : "\(context.attributes.platform) · 已暂停")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-            } compactLeading: {
-                Image(systemName: "dot.radiowaves.left.and.right")
-                    .foregroundStyle(.red)
-            } compactTrailing: {
-                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
-            } minimal: {
-                Image(systemName: context.state.isPlaying
-                      ? "dot.radiowaves.left.and.right" : "pause.fill")
-                    .foregroundStyle(.red)
-            }
-            .keylineTint(.red)
-        }
-    }
-
-    private func playPauseButton(isPlaying: Bool) -> some View {
-        Button(intent: TogglePlaybackIntent()) {
-            Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
-        }
-        .buttonStyle(.plain)
-    }
-}
-
 @main
 struct DTVWidgetBundle: WidgetBundle {
     var body: some Widget {
         DTVFollowsWidget()
-        DTVPlaybackActivity()
     }
 }
