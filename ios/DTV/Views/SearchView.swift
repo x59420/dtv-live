@@ -409,7 +409,6 @@ struct LibraryView: View {
                         Button("清空", systemImage: "trash") { confirmClearRecent = true }
                             .labelStyle(.iconOnly)
                     }
-                    EditButton()
                 }
             }
             .overlay {
