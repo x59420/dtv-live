@@ -232,6 +232,56 @@ struct SearchView: View {
     }
 }
 
+/// 最近紧凑行：小头像 + 主播名/标题两行，右边平台与直播状态。
+struct CompactRecentRow: View {
+    let streamer: Streamer
+    @Environment(LibraryStore.self) private var library
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 40
+    var body: some View {
+        HStack(spacing: 10) {
+            Color.clear
+                .overlay {
+                    AsyncImage(url: streamer.avatarURL ?? streamer.coverURL) { image in
+                        image.resizable().scaledToFill()
+                    } placeholder: {
+                        Circle().fill(.quaternary)
+                            .overlay { Image(systemName: "person").foregroundStyle(.secondary) }
+                    }
+                }
+                .frame(width: avatarSize, height: avatarSize)
+                .clipShape(Circle())
+                .overlay {
+                    Circle().stroke(streamer.isLive ? Color.red : Color.secondary.opacity(0.35),
+                                    lineWidth: streamer.isLive ? 2 : 1)
+                }
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 4) {
+                    if library.isSpecial(streamer) {
+                        Image(systemName: "star.fill").foregroundStyle(.yellow)
+                            .font(.caption2).accessibilityLabel("特别关注")
+                    }
+                    Text(library.note(for: streamer).isEmpty ? streamer.name : library.note(for: streamer))
+                        .font(.subheadline.weight(.semibold)).lineLimit(1)
+                }
+                Text(streamer.title.isEmpty ? streamer.platform.rawValue : streamer.title)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(streamer.platform.rawValue)
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                HStack(spacing: 4) {
+                    Circle().fill(streamer.isLive ? .red : .gray).frame(width: 6, height: 6)
+                    Text(streamer.isLive ? "\(streamer.viewerText) 人气" : "未开播")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(streamer.accessibilityText)
+    }
+}
+
 struct LibraryView: View {
     enum Kind { case recent, follows }
     let kind: Kind
@@ -287,7 +337,14 @@ struct LibraryView: View {
                 if !visibleItems.isEmpty {
                     Section(kind == .recent ? "最近观看" : "全部关注") {
                         ForEach(visibleItems) { streamer in
-                            NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+                            NavigationLink(value: streamer) {
+                                if kind == .recent {
+                                    CompactRecentRow(streamer: streamer)
+                                } else {
+                                    StreamerRow(streamer: streamer)
+                                }
+                            }
+                                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
                                 .streamerContextMenu(streamer)
                                 .swipeActions {
                                     if kind == .recent {
