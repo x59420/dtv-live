@@ -96,8 +96,10 @@ struct StreamerCard: View {
 }
 
 /// 卡片/行长按菜单：关注、置顶、分享。
+/// 最近观看（inRecent）里未关注的主播不给备注/置顶，已关注的保留。
 struct StreamerContextMenu: ViewModifier {
     let streamer: Streamer
+    var inRecent = false
     @Environment(LibraryStore.self) private var library
     @State private var showNoteEditor = false
     @State private var noteDraft = ""
@@ -107,15 +109,17 @@ struct StreamerContextMenu: ViewModifier {
             Button(followLabel, systemImage: followIcon) {
                 library.cycleFollowState(streamer)
             }
-            Button("编辑备注", systemImage: "pencil") {
-                noteDraft = library.note(for: streamer)
-                showNoteEditor = true
+            if showNoteAndPin {
+                Button("编辑备注", systemImage: "pencil") {
+                    noteDraft = library.note(for: streamer)
+                    showNoteEditor = true
+                }
+                Button(library.isPinned(streamer) ? "取消置顶" : "置顶",
+                       systemImage: library.isPinned(streamer) ? "pin.slash" : "pin") {
+                    library.togglePin(streamer)
+                }
             }
-            Button(library.isPinned(streamer) ? "取消置顶" : "置顶",
-                   systemImage: library.isPinned(streamer) ? "pin.slash" : "pin") {
-                library.togglePin(streamer)
-            }
-            if let index = library.pinnedIndex(of: streamer) {
+            if showNoteAndPin, let index = library.pinnedIndex(of: streamer) {
                 Button("置顶左移", systemImage: "arrow.left") {
                     library.movePinned(streamer, offset: -1)
                 }
@@ -151,6 +155,10 @@ struct StreamerContextMenu: ViewModifier {
             .presentationDetents([.medium])
         }
     }
+    /// 最近里只有已关注（含特别关注）才显示备注/置顶；其它页面照旧全显示。
+    private var showNoteAndPin: Bool {
+        !inRecent || library.followState(streamer) != .none
+    }
     private var followLabel: String {
         switch library.followState(streamer) {
         case .none: "关注"
@@ -167,8 +175,8 @@ struct StreamerContextMenu: ViewModifier {
     }
 }
 extension View {
-    func streamerContextMenu(_ streamer: Streamer) -> some View {
-        modifier(StreamerContextMenu(streamer: streamer))
+    func streamerContextMenu(_ streamer: Streamer, inRecent: Bool = false) -> some View {
+        modifier(StreamerContextMenu(streamer: streamer, inRecent: inRecent))
     }
 }
 

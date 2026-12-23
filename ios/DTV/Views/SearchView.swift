@@ -345,7 +345,7 @@ struct LibraryView: View {
                                 }
                             }
                                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                                .streamerContextMenu(streamer)
+                                .streamerContextMenu(streamer, inRecent: kind == .recent)
                                 .swipeActions {
                                     if kind == .recent {
                                         Button("删除", role: .destructive) { library.deleteRecent(streamer) }
