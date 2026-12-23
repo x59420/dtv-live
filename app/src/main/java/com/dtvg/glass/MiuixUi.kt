@@ -848,7 +848,7 @@ private fun MiuixAppContent(state: AppState) {
                                     }
                                 },
                             )
-                        } else if (shellScreen in tabScreens) {
+                        } else if (shellScreen in tabScreens && forced == null) {
                             // KernelSU keeps each pager page's own top bar
                             // inside the page, so the title (and the
                             // platform search button) travels with the
@@ -972,9 +972,18 @@ private fun MiuixAppContent(state: AppState) {
                     ) {
                         // scaffold content insets: top bar height already includes status bar
                         val contentPad = innerPadding
-                        when (shellScreen) {
-                            Screen.SEARCH -> MiuixSearch(state, contentPad, searchScrollBehavior, onOpen = { state.openPlayer(it) })
-                            Screen.THEME -> MiuixThemeSettings(state, contentPad, themeScrollBehavior, backdrop)
+                        when {
+                            // Search is the fifth dock tab now: it must render
+                            // as a pager page like the other tabs. The old
+                            // standalone branch unmounted the pager the moment
+                            // state.screen became SEARCH, so the top-bar title
+                            // Layout (translated by pager offset) froze on the
+                            // previous tab's title/offset while the search page
+                            // appeared underneath it. Only a forced subpage
+                            // entry (never pushed anymore) keeps standalone.
+                            shellScreen == Screen.SEARCH && forced != null ->
+                                MiuixSearch(state, contentPad, searchScrollBehavior, onOpen = { state.openPlayer(it) })
+                            shellScreen == Screen.THEME -> MiuixThemeSettings(state, contentPad, themeScrollBehavior, backdrop)
                             else -> {
                                 // KernelSU 页面切换手势: 默认 = native pager gesture,
                                 // 跨轴拦截 = miuix pagerGestureOverride + nested-scroll connection
