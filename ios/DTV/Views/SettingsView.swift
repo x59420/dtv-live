@@ -90,9 +90,9 @@ struct SettingsView: View {
     @AppStorage("danmakuOpacity") private var danmakuOpacity = 0.9
     @AppStorage("danmakuFontSize") private var danmakuFontSize = 15.0
     @AppStorage("autoPiP") private var autoPiP = true
+    @AppStorage("backgroundPlay") private var backgroundPlay = true
     @AppStorage("autoRecover") private var autoRecover = true
     @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
-    @AppStorage("playerVolume") private var playerVolume = 1.0
     @AppStorage("danmakuSpeed") private var danmakuSpeed = 8.0
     @AppStorage("danmakuPosition") private var danmakuPosition = "top"
     @AppStorage("danmakuStyle") private var danmakuStyle = "shadow"
@@ -102,100 +102,112 @@ struct SettingsView: View {
     @AppStorage("liveNotify") private var liveNotify = false
     @AppStorage("liveNotifySpecialOnly") private var liveNotifySpecialOnly = false
 
-    var body: some View {
-            Form {
-                Section {
-                    Toggle(isOn: $danmakuEnabled) {
-                        Label("显示弹幕", systemImage: "captions.bubble")
-                    }
-                    VStack(alignment: .leading) {
-                        LabeledContent("弹幕不透明度", value: "\(Int(danmakuOpacity * 100))%")
-                        Slider(value: $danmakuOpacity, in: 0.2...1)
-                            .accessibilityLabel("弹幕不透明度")
-                    }
-                    VStack(alignment: .leading) {
-                        LabeledContent("弹幕字号", value: "\(Int(danmakuFontSize))")
-                        Slider(value: $danmakuFontSize, in: 11...24, step: 1)
-                            .accessibilityLabel("弹幕字号")
-                    }
-                    Toggle(isOn: $autoPiP) {
-                        Label("自动小窗", systemImage: "pip")
-                    }
-                    Toggle(isOn: $autoRecover) {
-                        Label("断流自动恢复", systemImage: "arrow.clockwise")
-                    }
-                    Toggle(isOn: $autoSwitchStreamer) {
-                        Label("恢复不了自动换台", systemImage: "arrow.right.circle")
-                    }
-                    VStack(alignment: .leading) {
-                        LabeledContent("播放音量", value: "\(Int(playerVolume * 100))%")
-                        Slider(value: $playerVolume, in: 0...1)
-                            .accessibilityLabel("播放音量")
-                    }
-                } header: {
-                    Text("播放")
-                } footer: {
-                    Text("自动小窗在离开应用时把画面缩小悬浮；FLV 线路（斗鱼、虎牙）受内核限制不支持小窗，HLS 线路支持。外观跟随系统深浅色。")
+    private var playbackSection: some View {
+            Section {
+                Toggle(isOn: $danmakuEnabled) {
+                    Label("显示弹幕", systemImage: "captions.bubble")
                 }
-                Section {
-                    VStack(alignment: .leading) {
-                        LabeledContent("飘屏时长", value: "\(Int(danmakuSpeed)) 秒")
-                        Slider(value: $danmakuSpeed, in: 4...14, step: 1)
-                            .accessibilityLabel("弹幕飘屏时长")
-                    }
-                    Picker("显示区域", selection: $danmakuPosition) {
-                        Text("顶部").tag("top")
-                        Text("全屏").tag("full")
-                        Text("底部").tag("bottom")
-                    }
-                    Picker("文字样式", selection: $danmakuStyle) {
-                        Text("阴影").tag("shadow")
-                        Text("描边").tag("stroke")
-                        Text("无").tag("none")
-                    }
-                    Picker("文字颜色", selection: $danmakuColor) {
-                        Text("白色").tag("white")
-                        Text("黄色").tag("yellow")
-                        Text("青色").tag("cyan")
-                        Text("粉色").tag("pink")
-                    }
-                    Toggle(isOn: $danmakuMerge) {
-                        Label("合并相同弹幕", systemImage: "square.stack.3d.up")
-                    }
-                    Toggle(isOn: $danmakuPowerSave) {
-                        Label("弹幕省电", systemImage: "leaf")
-                    }
-                } header: {
-                    Text("弹幕样式")
-                } footer: {
-                    Text("省电时飘屏限条并降帧，系统低电量模式也会自动省电。发弹幕哔哩哔哩、斗鱼登录后可用，其余平台发送协议未接。")
+                VStack(alignment: .leading) {
+                    LabeledContent("弹幕不透明度", value: "\(Int(danmakuOpacity * 100))%")
+                    Slider(value: $danmakuOpacity, in: 0.2...1)
+                        .accessibilityLabel("弹幕不透明度")
                 }
-                Section {
-                    Toggle(isOn: $liveNotify) {
-                        Label("开播提醒", systemImage: "bell")
-                    }
-                    .onChange(of: liveNotify) { _, enabled in
-                        if enabled {
-                            Task {
-                                _ = await LiveNotifier.requestAuthorization()
-                                LiveNotifier.scheduleBackgroundRefresh()
-                            }
+                VStack(alignment: .leading) {
+                    LabeledContent("弹幕字号", value: "\(Int(danmakuFontSize))")
+                    Slider(value: $danmakuFontSize, in: 11...24, step: 1)
+                        .accessibilityLabel("弹幕字号")
+                }
+                Toggle(isOn: $autoPiP) {
+                    Label("自动小窗", systemImage: "pip")
+                }
+                Toggle(isOn: $backgroundPlay) {
+                    Label("后台播放", systemImage: "play.circle")
+                }
+                Toggle(isOn: $autoRecover) {
+                    Label("断流自动恢复", systemImage: "arrow.clockwise")
+                }
+                Toggle(isOn: $autoSwitchStreamer) {
+                    Label("恢复不了自动换台", systemImage: "arrow.right.circle")
+                }
+            } header: {
+                Text("播放")
+            } footer: {
+                Text("自动小窗在离开应用时把画面缩小悬浮；FLV 线路（斗鱼、虎牙）受内核限制不支持小窗，HLS 线路支持。外观跟随系统深浅色。")
+            }
+    }
+
+    private var danmakuStyleSection: some View {
+            Section {
+                VStack(alignment: .leading) {
+                    LabeledContent("飘屏时长", value: "\(Int(danmakuSpeed)) 秒")
+                    Slider(value: $danmakuSpeed, in: 4...14, step: 1)
+                        .accessibilityLabel("弹幕飘屏时长")
+                }
+                Picker("显示区域", selection: $danmakuPosition) {
+                    Text("顶部").tag("top")
+                    Text("全屏").tag("full")
+                    Text("底部").tag("bottom")
+                }
+                Picker("文字样式", selection: $danmakuStyle) {
+                    Text("阴影").tag("shadow")
+                    Text("描边").tag("stroke")
+                    Text("无").tag("none")
+                }
+                Picker("文字颜色", selection: $danmakuColor) {
+                    Text("白色").tag("white")
+                    Text("黄色").tag("yellow")
+                    Text("青色").tag("cyan")
+                    Text("粉色").tag("pink")
+                }
+                Toggle(isOn: $danmakuMerge) {
+                    Label("合并相同弹幕", systemImage: "square.stack.3d.up")
+                }
+                Toggle(isOn: $danmakuPowerSave) {
+                    Label("弹幕省电", systemImage: "leaf")
+                }
+            } header: {
+                Text("弹幕样式")
+            } footer: {
+                Text("省电时飘屏限条并降帧，系统低电量模式也会自动省电。发弹幕哔哩哔哩、斗鱼登录后可用，其余平台发送协议未接。")
+            }
+    }
+
+    private var notifySection: some View {
+            Section {
+                Toggle(isOn: $liveNotify) {
+                    Label("开播提醒", systemImage: "bell")
+                }
+                .onChange(of: liveNotify) { _, enabled in
+                    if enabled {
+                        Task {
+                            _ = await LiveNotifier.requestAuthorization()
+                            LiveNotifier.scheduleBackgroundRefresh()
                         }
                     }
-                    Toggle(isOn: $liveNotifySpecialOnly) {
-                        Label("只提醒特别关注", systemImage: "star")
-                    }
-                    .disabled(!liveNotify)
-                } header: {
-                    Text("提醒")
-                } footer: {
-                    Text("关注的人开播时发本地通知。后台靠系统周期刷新，调度不保证准时；打开应用或下拉刷新时发现开播会立即提醒。")
                 }
+                Toggle(isOn: $liveNotifySpecialOnly) {
+                    Label("只提醒特别关注", systemImage: "star")
+                }
+                .disabled(!liveNotify)
+            } header: {
+                Text("提醒")
+            } footer: {
+                Text("关注的人开播时发本地通知。后台靠系统周期刷新，调度不保证准时；打开应用或下拉刷新时发现开播会立即提醒。")
+            }
+    }
+
+
+    var body: some View {
+            Form {
+                playbackSection
+                danmakuStyleSection
+                notifySection
                 BlockWordsEditor()
                 BlockUsersEditor()
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
     }
 
 }

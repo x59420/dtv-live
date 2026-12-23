@@ -1,27 +1,28 @@
 import Foundation
 
 /// 链接直达：粘贴各平台直播间链接（或 dtv:// 深链）直接进播放页。
-/// 短链（b23.tv、v.douyin.com 等）先跟随跳转拿到真实地址再解析。
+/// 识别规则与安卓 parseLiveLink 对齐并收紧：只认直播间形态的地址
+/// （哔哩哔哩/斗鱼房间号纯数字、抖音只认 live 子域、快手只认 /u/），
+/// 视频页/主页等非直播链接不再误认成房间号进播放页播不了。
+/// 分享文案里夹带的链接（带中文、没协议头）也能认；
+/// 短链（b23.tv、v.douyin.com、v.kuaishou.com 等）先跟随跳转再解析。
 enum LinkParser {
     static func parse(_ text: String) -> Streamer? {
-        guard let url = extractURL(text) else { return nil }
-        return parse(url: url)
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("dtv://"), let url = URL(string: trimmed) {
+            return parse(url: url)
+        }
+        // 先按直播间形态在整段文本里找（分享文案、裸域名都覆盖）。
+        if let streamer = parsePatterns(trimmed) { return streamer }
+        // 形态没命中再试 URL 查询参数（?room_id= / ?rid= / ?web_rid= 等）。
+        if let url = extractURL(trimmed) { return queryFallback(url) }
+        return nil
     }
 
     static func parse(url: URL) -> Streamer? {
-        let host = (url.host ?? "").lowercased()
-        let parts = url.path.split(separator: "/").map(String.init)
-        func make(_ platform: Platform, _ roomId: String) -> Streamer? {
-            let id = roomId.trimmingCharacters(in: .whitespaces)
-            guard !id.isEmpty else { return nil }
-            return Streamer(platform: platform, roomId: id,
-                            name: "\(platform.rawValue)主播", title: "直播中", isLive: true)
-        }
         if url.scheme == "dtv" {
             // dtv://player?platform=KUAISHOU&room=123（小组件/快捷方式用）
-            let query = Dictionary(uniqueKeysWithValues:
-                (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
-                    .map { ($0.name, $0.value ?? "") })
+            let query = queryItems(url)
             let platform: Platform? = switch (query["platform"] ?? "").uppercased() {
             case "BILIBILI": .bilibili
             case "DOUYU": .douyu
@@ -33,26 +34,41 @@ enum LinkParser {
             guard let platform else { return nil }
             return make(platform, query["room"] ?? "")
         }
-        if host.contains("bilibili.com") {
-            // live.bilibili.com/12345（短号也行，取流接口认）
-            return parts.first.flatMap { make(.bilibili, $0) }
+        // 普通链接同样走严格形态，避免 www 站视频页被误认。
+        if let streamer = parsePatterns(url.absoluteString) { return streamer }
+        return queryFallback(url)
+    }
+
+    private static func parsePatterns(_ text: String) -> Streamer? {
+        for entry in patterns {
+            let platform = entry.platform
+            guard let regex = try? NSRegularExpression(pattern: entry.regex),
+                  let match = regex.firstMatch(
+                    in: text, range: NSRange(text.startIndex..., in: text)),
+                  match.numberOfRanges > 1,
+                  let range = Range(match.range(at: 1), in: text) else { continue }
+            let roomId = String(text[range])
+            if platform == .huya, reservedHuyaPaths.contains(roomId.lowercased()) { continue }
+            return make(platform, roomId)
         }
-        if host.contains("douyu.com") {
-            return parts.first.flatMap { make(.douyu, $0) }
+        return nil
+    }
+
+    /// 查询参数兜底：各平台分享落地页常把房间号放 query 里。
+    private static func queryFallback(_ url: URL) -> Streamer? {
+        let host = (url.host ?? "").lowercased()
+        let query = queryItems(url)
+        if host.contains("bilibili.com"), let id = query["room_id"] ?? query["roomId"] {
+            return make(.bilibili, id)
         }
-        if host.contains("huya.com") {
-            return parts.first.flatMap { make(.huya, $0) }
+        if host.contains("douyu.com"), let id = query["rid"] ?? query["room_id"] {
+            return make(.douyu, id)
         }
-        if host.contains("douyin.com") {
-            // live.douyin.com/{web_rid}
-            return parts.first.flatMap { make(.douyin, $0) }
+        if host.contains("douyin.com"), let id = query["web_rid"] ?? query["room_id"] {
+            return make(.douyin, id)
         }
-        if host.contains("kuaishou.com") {
-            // live.kuaishou.com/u/{id}、www.kuaishou.com/profile/{id}
-            if parts.count >= 2, ["u", "profile"].contains(parts[0]) {
-                return make(.kuaishou, parts[1])
-            }
-            return parts.first.flatMap { make(.kuaishou, $0) }
+        if host.contains("kuaishou.com"), let id = query["authorId"] ?? query["userId"] {
+            return make(.kuaishou, id)
         }
         return nil
     }
@@ -68,15 +84,53 @@ enum LinkParser {
         return parse(url: final)
     }
 
+    // MARK: - 识别规则
+
+    /// 直播间形态（顺序即优先级，与安卓一致）。
+    private struct Pattern: Sendable {
+        let platform: Platform
+        let regex: String
+    }
+    private static let patterns: [Pattern] = [
+        Pattern(platform: .kuaishou, regex: #"(?:live\.)?kuaishou\.com/u/([A-Za-z0-9_\-]+)"#),
+        Pattern(platform: .bilibili, regex: #"live\.bilibili\.com/(\d+)"#),
+        Pattern(platform: .douyin, regex: #"live\.douyin\.com/([A-Za-z0-9_\-]+)"#),
+        Pattern(platform: .douyu, regex: #"(?:www\.|m\.)?douyu\.com/(?:room/)?(\d+)"#),
+        Pattern(platform: .huya, regex: #"(?:www\.|m\.)?huya\.com/([A-Za-z0-9_\-]+)"#),
+    ]
+
+    /// 虎牙站内非房间路径，长得像房间号也不能认。
+    private static let reservedHuyaPaths: Set<String> = [
+        "l", "g", "video", "search", "my", "index", "download", "act", "live",
+    ]
+
+    private static func make(_ platform: Platform, _ roomId: String) -> Streamer? {
+        let id = roomId.trimmingCharacters(in: .whitespaces)
+            .removingPercentEncoding ?? roomId
+        guard !id.isEmpty else { return nil }
+        return Streamer(platform: platform, roomId: id,
+                        name: "\(platform.rawValue)主播", title: "直播中", isLive: true)
+    }
+
+    private static func queryItems(_ url: URL) -> [String: String] {
+        Dictionary(uniqueKeysWithValues:
+            (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+                .map { ($0.name, $0.value ?? "") })
+    }
+
     private static func extractURL(_ text: String) -> URL? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if trimmed.hasPrefix("dtv://") { return URL(string: trimmed) }
-        guard let regex = try? NSRegularExpression(pattern: "https?://[^\\s]+"),
-              let match = regex.firstMatch(in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
-              let range = Range(match.range, in: trimmed) else {
-            // 没协议头时按域名补 https 再试（如 live.bilibili.com/123）。
-            return URL(string: "https://\(trimmed)")
-        }
-        return URL(string: String(trimmed[range]))
+        // 分享文案里找第一个链接；没协议头的短链域名也认。
+        let pattern = #"https?://[^\s]+|(?:b23\.tv|v\.douyin\.com|v\.kuaishou\.com|live\.[a-z]+\.com|(?:www\.|m\.)?(?:douyu|huya)\.com)/[^\s]+"#
+        guard let regex = try? NSRegularExpression(pattern: pattern),
+              let match = regex.firstMatch(
+                in: trimmed, range: NSRange(trimmed.startIndex..., in: trimmed)),
+              let range = Range(match.range, in: trimmed) else { return nil }
+        var link = String(trimmed[range])
+        // 去掉分享文案粘连的尾部标点。
+        while let last = link.last, ")）】，。！？、\"'".contains(last) { link.removeLast() }
+        if !link.hasPrefix("http") { link = "https://" + link }
+        return URL(string: link)
     }
 }
