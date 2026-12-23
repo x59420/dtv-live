@@ -35,3 +35,5 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - 小组件 App Group、后台开播提醒、WebDAV/互推/加密均未真机联调；未签名构建下小组件与后台任务可能不工作。
 - 虎牙礼物提示（WUP 协议）与醒目留言未做：太复杂，只解聊天弹幕。
 - Tab 共 6 个（含搜索 role .search），iPhone 上底栏呈现待真机确认是否符合预期。
+
+<!-- ci retrigger 2026-12-23 -->
