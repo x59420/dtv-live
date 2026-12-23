@@ -43,17 +43,20 @@ data class DouyuPlayInfo(
   val variants: List<DouyuPlayVariant>,
 )
 
+@androidx.compose.runtime.Immutable
 data class PlaybackQuality(
   val id: String,
   val label: String,
 )
 
+@androidx.compose.runtime.Immutable
 data class PlaybackLine(
   val id: String,
   val label: String,
   val qualities: List<PlaybackQuality> = emptyList(),
 )
 
+@androidx.compose.runtime.Immutable
 data class PlaybackOptions(
   val lines: List<PlaybackLine> = emptyList(),
   val defaultLineId: String? = null,

@@ -1,14 +1,18 @@
 package com.dtvg.glass
 
+import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 enum class Platform(val title: String) {
     DOUYU("斗鱼"), HUYA("虎牙"), DOUYIN("抖音"), BILIBILI("B站"), KUAISHOU("快手")
 }
 
+@Immutable
 data class Category(val name: String, val subs: List<String> = emptyList(), val id: String = name, val extra: String = "")
+@Immutable
 data class CategoryGroup(val name: String, val cates: List<Category>, val id: String = name)
 
+@Immutable
 data class Streamer(
     val platform: Platform,
     val roomId: String,

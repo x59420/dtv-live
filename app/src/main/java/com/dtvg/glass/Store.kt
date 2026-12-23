@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.Stable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
@@ -63,6 +64,11 @@ fun ColorModePref.toNonMonetMode(): ColorModePref = when (this) {
 
 data class CatSel(val group: Int = 0, val cate: Int = 0, val sub: Int? = null)
 
+// All observable state is snapshot state, so readers still invalidate
+// precisely; @Stable lets composables taking AppState skip when the
+// instance is unchanged (the player settings sheet was recomposing
+// its whole content on every player-screen recomposition).
+@Stable
 class AppState(context: Context) {
     val localContext: Context = context.applicationContext
     private val prefs = context.getSharedPreferences("dtv_glass", Context.MODE_PRIVATE)

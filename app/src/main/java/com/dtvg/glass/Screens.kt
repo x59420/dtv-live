@@ -105,6 +105,7 @@ fun PlayerScreen(state: AppState, onExit: () -> Unit) {
  * player state field plus the stream reload/refresh and HUD-timing actions;
  * contains no layout, colour, typography or component.
  * One instance per streamer key (see rememberPlayerLogic). */
+@androidx.compose.runtime.Stable
 private class PlayerLogic(
     val state: AppState,
     val streamer: Streamer,
@@ -1035,9 +1036,16 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
             val sheetCapDp = remember(sheetHalfCapDp) { mutableFloatStateOf(sheetHalfCapDp) }
             val sheetDensity = androidx.compose.ui.platform.LocalDensity.current
             val sheetExpandScope = rememberCoroutineScope()
+            val dismissSheet = remember(logic) { { logic.showSheet = false } }
+            val reloadSheet = remember(logic) { { line: String?, quality: String? -> logic.reloadWith(line, quality) } }
+            val danmakuSheetChange = remember(logic, state) { { on: Boolean ->
+                logic.showDanmaku = on
+                state.danmakuOn = on
+                state.persist()
+            } }
             top.yukonga.miuix.kmp.glass.GlassBottomSheet(
                 show = true,
-                onDismissRequest = { logic.showSheet = false },
+                onDismissRequest = dismissSheet,
                 backdrop = playerBackdrop,
                 title = "播放设置",
                 // Handle pull-up expand, intercepted on the sheet root in
@@ -1111,19 +1119,29 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                     }
                 },
             ) {
-                MiuixPlayerSettings(
-                    state, { logic.showSheet = false }, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, logic::reloadWith,
-                    streamer = s,
-                    logic = logic,
-                    capDp = sheetCapDp,
-                    backdrop = playerBackdrop,
-                    showDanmaku = logic.showDanmaku,
-                    onShowDanmakuChange = { on ->
-                        logic.showDanmaku = on
-                        state.danmakuOn = on
-                        state.persist()
-                    },
-                )
+                // Mount the heavy settings content one frame after the
+                // sheet starts opening: composing ~15 glass option
+                // groups in the same frame as the open animation was
+                // the visible stutter. The placeholder keeps the
+                // half-screen height so the sheet does not jump.
+                var sheetContentReady by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    withFrameNanos { }
+                    sheetContentReady = true
+                }
+                if (sheetContentReady) {
+                    MiuixPlayerSettings(
+                        state, dismissSheet, logic.playbackOptions, logic.selectedLine, logic.selectedQuality, reloadSheet,
+                        streamer = s,
+                        logic = logic,
+                        capDp = sheetCapDp,
+                        backdrop = playerBackdrop,
+                        showDanmaku = logic.showDanmaku,
+                        onShowDanmakuChange = danmakuSheetChange,
+                    )
+                } else {
+                    Spacer(Modifier.fillMaxWidth().height(sheetHalfCapDp.dp))
+                }
             }
         }
     }
@@ -1226,7 +1244,7 @@ private fun MiuixPlayerSettings(
     ) {
         top.yukonga.miuix.kmp.basic.SmallTitle("画面比例")
         MiuixOptionTabs(
-            tabs = listOf("自动", "16:9", "4:3"),
+            tabs = remember { listOf("自动", "16:9", "4:3") },
             selected = listOf("自动", "16:9", "4:3").indexOf(state.layoutSeg).coerceAtLeast(0),
             backdrop = backdrop,
         ) { state.layoutSeg = listOf("自动", "16:9", "4:3")[it]; state.persist() }
@@ -1237,7 +1255,7 @@ private fun MiuixPlayerSettings(
             if (qs.isNotEmpty()) {
                 top.yukonga.miuix.kmp.basic.SmallTitle("清晰度")
                 MiuixOptionTabs(
-                    tabs = qs.map { it.label },
+                    tabs = remember(qs) { qs.map { it.label } },
                     selected = qs.indexOfFirst { it.id == selectedQuality }.coerceAtLeast(0),
                     backdrop = backdrop,
                     // Quality labels can be long and must look like the other
@@ -1248,7 +1266,7 @@ private fun MiuixPlayerSettings(
             }
             top.yukonga.miuix.kmp.basic.SmallTitle("线路")
             MiuixOptionTabs(
-                tabs = o.lines.map { it.label },
+                tabs = remember(o) { o.lines.map { it.label } },
                 selected = o.lines.indexOfFirst { it.id == selectedLine }.coerceAtLeast(0),
                 backdrop = backdrop,
             ) { idx ->
@@ -1296,30 +1314,30 @@ private fun MiuixPlayerSettings(
             }
         }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕字号")
-        val sizes = listOf(12f to "小", 15f to "中", 18f to "大", 22f to "特大")
+        val sizes = remember { listOf(12f to "小", 15f to "中", 18f to "大", 22f to "特大") }
         MiuixOptionTabs(
-            tabs = sizes.map { it.second },
+            tabs = remember(sizes) { sizes.map { it.second } },
             selected = sizes.indexOfFirst { it.first == state.dmSize }.coerceAtLeast(0),
             backdrop = backdrop,
         ) { state.dmSize = sizes[it].first; state.persist() }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕不透明度")
-        val opacities = listOf(1f to "100%", 0.8f to "80%", 0.6f to "60%", 0.4f to "40%")
+        val opacities = remember { listOf(1f to "100%", 0.8f to "80%", 0.6f to "60%", 0.4f to "40%") }
         MiuixOptionTabs(
-            tabs = opacities.map { it.second },
+            tabs = remember(opacities) { opacities.map { it.second } },
             selected = opacities.indexOfFirst { it.first == state.dmOpacity }.coerceAtLeast(0),
             backdrop = backdrop,
         ) { state.dmOpacity = opacities[it].first; state.persist() }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕区域")
-        val areas = listOf(1 to "上1/4", 2 to "上1/2", 3 to "上3/4", 4 to "全屏")
+        val areas = remember { listOf(1 to "上1/4", 2 to "上1/2", 3 to "上3/4", 4 to "全屏") }
         MiuixOptionTabs(
-            tabs = areas.map { it.second },
+            tabs = remember(areas) { areas.map { it.second } },
             selected = areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
             backdrop = backdrop,
         ) { state.dmArea = areas[it].first; state.persist() }
         top.yukonga.miuix.kmp.basic.SmallTitle("弹幕速度")
-        val speeds = listOf(0.7f to "慢", 1f to "正常", 1.4f to "快")
+        val speeds = remember { listOf(0.7f to "慢", 1f to "正常", 1.4f to "快") }
         MiuixOptionTabs(
-            tabs = speeds.map { it.second },
+            tabs = remember(speeds) { speeds.map { it.second } },
             selected = speeds.indexOfFirst { it.first == state.dmSpeed }.coerceAtLeast(0),
             backdrop = backdrop,
         ) { state.dmSpeed = speeds[it].first; state.persist() }
@@ -1384,7 +1402,7 @@ private fun MiuixPlayerSettings(
         }
         if (streamer != null) {
             top.yukonga.miuix.kmp.basic.SmallTitle("关注状态")
-            val followTabs = listOf("未关注", "关注", "特别关注")
+            val followTabs = remember { listOf("未关注", "关注", "特别关注") }
             MiuixOptionTabs(
                 tabs = followTabs,
                 selected = state.followState(streamer).ordinal,
@@ -1405,16 +1423,16 @@ private fun MiuixPlayerSettings(
         }
         if (logic != null) {
             top.yukonga.miuix.kmp.basic.SmallTitle("定时关闭")
-            val sleepTabs = listOf(0 to "关闭", 15 to "15分钟", 30 to "30分钟", 60 to "60分钟", 90 to "90分钟")
+            val sleepTabs = remember { listOf(0 to "关闭", 15 to "15分钟", 30 to "30分钟", 60 to "60分钟", 90 to "90分钟") }
             MiuixOptionTabs(
-                tabs = sleepTabs.map { it.second },
+                tabs = remember(sleepTabs) { sleepTabs.map { it.second } },
                 selected = sleepTabs.indexOfFirst { it.first == logic.sleepMinutes }.coerceAtLeast(0),
                 backdrop = backdrop,
             ) { logic.setSleepTimer(sleepTabs[it].first) }
             top.yukonga.miuix.kmp.basic.SmallTitle("音量增强")
-            val boostTabs = listOf(0 to "关闭", 6 to "+6dB", 12 to "+12dB")
+            val boostTabs = remember { listOf(0 to "关闭", 6 to "+6dB", 12 to "+12dB") }
             MiuixOptionTabs(
-                tabs = boostTabs.map { it.second },
+                tabs = remember(boostTabs) { boostTabs.map { it.second } },
                 selected = boostTabs.indexOfFirst { it.first == logic.volumeBoostDb }.coerceAtLeast(0),
                 backdrop = backdrop,
             ) { logic.volumeBoostDb = boostTabs[it].first; logic.applyVolumeBoost() }
