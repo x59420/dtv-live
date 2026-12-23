@@ -19,13 +19,3 @@ dependencyResolutionManagement {
 rootProject.name = "DtvGlass"
 include(":app")
 
-gradle.buildFinished {
-    val f = failure
-    if (f != null) {
-        var e: Throwable? = f
-        while (e != null) {
-            println("::error::BUILDFAIL " + (e.message ?: e.javaClass.name).replace("%", "%25").replace("\n", " | ").take(900))
-            e = e.cause
-        }
-    }
-}

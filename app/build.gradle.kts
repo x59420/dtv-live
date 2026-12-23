@@ -18,8 +18,8 @@ android {
         // miuix-blur (same as KernelSU) requires API 33+
         minSdk = 33
         targetSdk = 36
-        versionCode = 59
-        versionName = "1.5.6"
+        versionCode = 60
+        versionName = "1.5.7"
     }
 
     buildFeatures { compose = true; buildConfig = true }
@@ -129,18 +129,3 @@ dependencies {
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
 }
 
-// TEMP diagnostic: surface Kotlin compile errors as workflow annotations
-tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    logging.addStandardErrorListener { raw ->
-        val line = raw.toString()
-        if (line.startsWith("e:") || line.contains("error:")) {
-            println("::error::" + line.replace("%", "%25").replace("\n", "%0A"))
-        }
-    }
-    logging.addStandardOutputListener { raw ->
-        val line = raw.toString()
-        if (line.startsWith("e:") || line.contains("error:")) {
-            println("::error::" + line.replace("%", "%25").replace("\n", "%0A"))
-        }
-    }
-}
