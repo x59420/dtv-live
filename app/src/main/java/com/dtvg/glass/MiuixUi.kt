@@ -485,6 +485,7 @@ private fun MiuixAppContent(state: AppState) {
     // popup's morph to that button.
     var showPlatformPopup by remember { mutableStateOf(false) }
     var showHomeFilterPopup by remember { mutableStateOf(false) }
+    var showRecentFilterPopup by remember { mutableStateOf(false) }
     // The morph menu stays composed with show=false (upstream wiring):
     // GlassTransformPopup drives its transition from the show flag, so
     // composing it only once show is already true starts the transition
@@ -493,6 +494,7 @@ private fun MiuixAppContent(state: AppState) {
     // in the touch path; closing keeps the shrink-back exit.
     val platformAnchor = rememberGlassPopupAnchor()
     val homeFilterAnchor = rememberGlassPopupAnchor()
+    val recentFilterAnchor = rememberGlassPopupAnchor()
     // Home pinned-row add button morphs into the picker popup the same
     // way (GlassTransformPopup, always composed with show=false while
     // closed, last child of the full-page Box). Pending pins reset on
@@ -874,6 +876,10 @@ private fun MiuixAppContent(state: AppState) {
                                                 onSearch = { navigateSubpage(Screen.SEARCH) },
                                     homeFilterAnchor = homeFilterAnchor,
                                     onHomeFilter = { showHomeFilterPopup = true },
+                                    recentFilterAnchor = recentFilterAnchor,
+                                    onRecentFilter = { showRecentFilterPopup = true },
+                                                recentFilterAnchor = recentFilterAnchor,
+                                                onRecentFilter = { showRecentFilterPopup = true },
                                                 homeFilterAnchor = homeFilterAnchor,
                                                 onHomeFilter = { showHomeFilterPopup = true },
                                                 onBack = { if (state.screen == shellScreen) handleBack() },
@@ -1163,6 +1169,26 @@ private fun MiuixAppContent(state: AppState) {
                             GlassPopupItem(text = label, selected = state.homeStateFilter == idx, onClick = { state.homeStateFilter = idx })
                         }
                     }
+                    // Recent-page platform filter morph popup (top-right).
+                    GlassTransformPopup(
+                        show = showRecentFilterPopup,
+                        onDismissRequest = { showRecentFilterPopup = false },
+                        anchor = recentFilterAnchor,
+                        backdrop = backdrop,
+                        anchorContent = {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                                contentDescription = "筛选",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        },
+                    ) {
+                        GlassPopupItem(text = "全部平台", selected = state.recentFilter == null, onClick = { state.recentFilter = null; showRecentFilterPopup = false })
+                        Platform.entries.forEach { p ->
+                            GlassPopupItem(text = p.title, selected = state.recentFilter == p, onClick = { state.recentFilter = p; showRecentFilterPopup = false })
+                        }
+                    }
                     // Pinned-picker morph popup, anchored to the home
                     // add button. Default GlassPopupSizing (official
                     // spec): width 200-288dp, height follows content up
@@ -1398,6 +1424,8 @@ private fun MiuixTopBar(
     onBack: () -> Unit,
     homeFilterAnchor: GlassPopupAnchor? = null,
     onHomeFilter: () -> Unit = {},
+    recentFilterAnchor: GlassPopupAnchor? = null,
+    onRecentFilter: () -> Unit = {},
 ) {
     val screen = screenOverride ?: state.screen
     val title = when (screen) {
@@ -1447,6 +1475,19 @@ private fun MiuixTopBar(
             }
         },
         actions = {
+            if (screen == Screen.RECENT && recentFilterAnchor != null) {
+                GlassIconButton(
+                    onClick = onRecentFilter,
+                    modifier = Modifier.glassPopupAnchor(recentFilterAnchor, cornerRadius = 22.dp),
+                ) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                        contentDescription = "筛选",
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(28.dp).glassPopupAnchorContent(recentFilterAnchor),
+                    )
+                }
+            }
             if (screen == Screen.HOME) {
                 // 关注 top-right: filter morph popup + edit toggle.
                 if (homeFilterAnchor != null) {
@@ -2205,13 +2246,6 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
         verticalArrangement = Arrangement.spacedBy(12.dp),
         overscrollEffect = null,
     ) {
-        item {
-            CategoryTabs(
-                tabs = listOf("全部") + Platform.entries.map { it.title },
-                selectedIndex = state.recentFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
-                onSelect = { idx -> state.recentFilter = if (idx == 0) null else Platform.entries[idx - 1] },
-            )
-        }
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) { SmallTitle("最近播放 · ${items.size} 条") }
