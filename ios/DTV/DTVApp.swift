@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
-    static var orientationMask: UIInterfaceOrientationMask = .portrait
+    nonisolated(unsafe) static var orientationMask: UIInterfaceOrientationMask = .portrait
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         LiveNotifier.registerBackgroundRefresh()

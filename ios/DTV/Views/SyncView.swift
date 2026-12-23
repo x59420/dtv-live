@@ -498,11 +498,15 @@ private final class LanSyncDiscovery: NSObject, @preconcurrency NetServiceBrowse
 
     func discover(timeout: TimeInterval = 3) async throws -> [LanSync.Peer] {
         try await withCheckedThrowingContinuation { continuation in
-            self.continuation = continuation
-            browser.delegate = self
-            browser.searchForServices(ofType: LanSync.serviceType + ".", inDomain: "local.")
+            MainActor.assumeIsolated {
+                self.continuation = continuation
+                browser.delegate = self
+                browser.searchForServices(ofType: LanSync.serviceType + ".", inDomain: "local.")
+            }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) { [weak self] in
-                self?.finish(with: .success(self?.sortedPeers ?? []))
+                MainActor.assumeIsolated {
+                    self?.finish(with: .success(self?.sortedPeers ?? []))
+                }
             }
         }
     }

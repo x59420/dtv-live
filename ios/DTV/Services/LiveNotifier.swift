@@ -34,9 +34,10 @@ enum LiveNotifier {
     static func registerBackgroundRefresh() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskId, using: nil) { task in
             scheduleBackgroundRefresh()
+            nonisolated(unsafe) let bgTask = task
             let work = Task { @MainActor in
                 await LibraryStore().refreshFollows(force: true)
-                task.setTaskCompleted(success: true)
+                bgTask.setTaskCompleted(success: true)
             }
             task.expirationHandler = { work.cancel() }
         }

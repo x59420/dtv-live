@@ -17,8 +17,8 @@ enum PendingNavigation {
 }
 
 struct OpenHomeIntent: AppIntent {
-    static var title: LocalizedStringResource = "打开首页"
-    static var openAppWhenRun = true
+    static let title: LocalizedStringResource = "打开首页"
+    static let openAppWhenRun = true
     func perform() async throws -> some IntentResult {
         PendingNavigation.request(tab: 0)
         return .result()
@@ -26,8 +26,8 @@ struct OpenHomeIntent: AppIntent {
 }
 
 struct OpenFollowsIntent: AppIntent {
-    static var title: LocalizedStringResource = "打开关注"
-    static var openAppWhenRun = true
+    static let title: LocalizedStringResource = "打开关注"
+    static let openAppWhenRun = true
     func perform() async throws -> some IntentResult {
         PendingNavigation.request(tab: 1)
         return .result()
@@ -35,8 +35,8 @@ struct OpenFollowsIntent: AppIntent {
 }
 
 struct OpenSearchIntent: AppIntent {
-    static var title: LocalizedStringResource = "搜索直播"
-    static var openAppWhenRun = true
+    static let title: LocalizedStringResource = "搜索直播"
+    static let openAppWhenRun = true
     func perform() async throws -> some IntentResult {
         PendingNavigation.request(tab: 4)
         return .result()
