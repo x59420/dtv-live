@@ -530,15 +530,16 @@ private fun MiuixAppContent(state: AppState) {
         Screen.THEME -> themeScrollBehavior
         else -> homeScrollBehavior
     }
-    // Tab order: 首页 (platform page) / 关注 / 最近 / 设置. Labels and icons
+    // Tab order: 首页 (platform page) / 关注 / 最近 / 设置 / 搜索. Labels and icons
     // come from DockTabFor/dockSymbolIcons in Components.kt.
     val tabs = listOf(
         DockTabFor(Screen.PLATFORM, state.platform),
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.RECENT, state.platform),
         DockTabFor(Screen.SETTINGS, state.platform),
+        DockTabFor(Screen.SEARCH, state.platform),
     )
-    val tabScreens = listOf(Screen.PLATFORM, Screen.HOME, Screen.RECENT, Screen.SETTINGS)
+    val tabScreens = listOf(Screen.PLATFORM, Screen.HOME, Screen.RECENT, Screen.SETTINGS, Screen.SEARCH)
     val dockIndex = tabs.indexOfFirst { it.screen == state.screen }.let { if (it >= 0) it else 0 }
     // KernelSU main pager: the four tabs are swipeable pages, dock taps animate to the page
     val pagerState = rememberPagerState(
@@ -676,12 +677,12 @@ private fun MiuixAppContent(state: AppState) {
             return
         }
         when (state.screen) {
-            Screen.SEARCH, Screen.THEME -> {
+            Screen.THEME -> {
                 // lastTabScreen was captured in navigateSubpage from the tab
                 // actually on screen; do not re-derive it from
                 // state.backStack here -- that list can hold stale entries
                 // from earlier subpage trips exited by other paths.
-                val route = if (state.screen == Screen.SEARCH) DtvRoute.Search else DtvRoute.Theme
+                val route = DtvRoute.Theme
                 if (navBackStack.lastOrNull() != route) {
                     // Replace a stale subpage entry instead of stacking two.
                     if (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
@@ -713,9 +714,9 @@ private fun MiuixAppContent(state: AppState) {
                 c.stopService(android.content.Intent(c, PlaybackService::class.java))
                 state.backFromPlayer()
             }
-            Screen.SEARCH, Screen.THEME -> {
+            Screen.THEME -> {
                 if (!state.goBack()) {
-                    state.screen = if (state.screen == Screen.THEME) Screen.SETTINGS else Screen.PLATFORM
+                    state.screen = Screen.SETTINGS
                 }
                 // Pop in the same call: NavDisplay commit expects onBack to
                 // have popped already (see syncNavStack).
@@ -739,7 +740,7 @@ private fun MiuixAppContent(state: AppState) {
     if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.PLATFORM) ||
         // Predictive back off: no NavDisplay entry to pop, so subpages need
         // their own back handling or system back would exit the app.
-        (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
+        (!state.enablePredictiveBack && state.screen == Screen.THEME)
     ) {
         androidx.activity.compose.BackHandler { handleBack() }
     }
@@ -795,7 +796,7 @@ private fun MiuixAppContent(state: AppState) {
             val shellScreen = forced ?: when {
                 state.screen in tabScreens -> state.screen
                 // Predictive back off: Main renders the subpage itself, no underlay.
-                !state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME) -> state.screen
+                !state.enablePredictiveBack && state.screen == Screen.THEME -> state.screen
                 // Underneath is the tab page captured in navigateSubpage
                 // when the subpage was pushed; it stays fixed for the whole
                 // gesture/transition and is never re-derived mid-flight.
@@ -805,7 +806,7 @@ private fun MiuixAppContent(state: AppState) {
             // both entries would compose them (two sheets, two mini players) mid-transition.
             val shellActive = if (forced == null) {
                 state.screen in tabScreens ||
-                    (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
+                    (!state.enablePredictiveBack && state.screen == Screen.THEME)
             } else state.screen == forced
             // Credits is its own page: title 鸣谢, no dock, plain top bar
             // (no background blur) instead of the settings shell's.
@@ -937,7 +938,7 @@ private fun MiuixAppContent(state: AppState) {
                         if (shellActive) top.yukonga.miuix.kmp.basic.SnackbarHost(state = snackbarHostState)
                     },
                     bottomBar = {
-                        if (!creditsOpen && shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
+                        if (!creditsOpen && shellScreen != Screen.THEME) {
                             // Both docks live in the Scaffold bottom-bar slot:
                             // the Scaffold popup host (GlassBottomSheet /
                             // GlassDialog: 哔哩哔哩登录、清理缓存、清空最近播放)
@@ -1011,6 +1012,7 @@ private fun MiuixAppContent(state: AppState) {
                                         Screen.HOME -> MiuixHome(state, contentPad, homeScrollBehavior, pickerAnchor)
                                         Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, platformBackToTop, cateAnchor, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
+                                        Screen.SEARCH -> MiuixSearch(state, contentPad, searchScrollBehavior, onOpen = { state.openPlayer(it) })
                                         else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) })
                                     }
                                 }
@@ -1375,7 +1377,7 @@ private fun MiuixTopBar(
         Screen.THEME -> "主题设置"
         else -> ""
     }
-    val showBack = screen == Screen.SEARCH || screen == Screen.THEME
+    val showBack = screen == Screen.THEME
     GlassTopAppBar(
         contentModifier = Modifier.miuixPageTopBarInsets(),
         defaultWindowInsetsPadding = false,
@@ -1406,9 +1408,12 @@ private fun MiuixTopBar(
                         )
                     }
                 }
-            } else if (screen == Screen.PLATFORM) {
-                // All-platforms entry, top-left of the platform page only
-                // (search stays top-right; the category entry is in-page).
+            }
+        },
+        actions = {
+            if (screen == Screen.PLATFORM) {
+                // All-platforms entry, top-right of the platform page only
+                // (search is the fifth dock tab; the category entry is in-page).
                 // Morph anchor wiring as on the category button: whole
                 // glass circle grows into the platform popup and shrinks
                 // back on close. No backdrop arg, like the back/search
@@ -1424,19 +1429,7 @@ private fun MiuixTopBar(
                         modifier = Modifier.size(28.dp).glassPopupAnchorContent(platformAnchor),
                     )
                 }
-            }
-        },
-        actions = {
-            if (screen == Screen.PLATFORM) {
-                GlassIconButton(onClick = onSearch) {
-                    Icon(
-                        imageVector = MiuixIcons.Symbol.Search.toImageVector(),
-                        contentDescription = "搜索",
-                        tint = miuixColors().onBackground,
-                        modifier = Modifier.size(28.dp),
-                    )
-                }
-            }
+                        }
         },
     )
 }

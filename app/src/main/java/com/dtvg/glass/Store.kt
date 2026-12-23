@@ -98,7 +98,7 @@ class AppState(context: Context) {
     fun navigate(target: Screen) {
         if (target == screen) return
         // main tabs are pager pages now; only subpages (search / theme) go on the back stack
-        if (target == Screen.SEARCH || target == Screen.THEME) {
+        if (target == Screen.THEME) {
             backStack.add(screen)
             if (backStack.size > 20) backStack.removeAt(0)
         }

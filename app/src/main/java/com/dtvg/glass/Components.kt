@@ -205,13 +205,14 @@ fun DockTabFor(screen: Screen, platform: Platform): DockTab = when (screen) {
 /**
  * One solid Symbol icon set for both docks （默认 Miuix bar and Liquid dock):
  * same glyphs, all at SymbolWeights.Max so they read as solid, KernelSU-style.
- * 首页（平台页）HomeScreen / 关注 Favorites / 最近 RecentTasks / 设置 AppSettings.
+ * 首页（平台页）HomeScreen / 关注 Favorites / 最近 RecentTasks / 设置 AppSettings / 搜索 Search.
  */
 fun dockSymbolIcons(): List<ImageVector> = listOf(
     MiuixIcons.Symbol.HomeScreen.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.Favorites.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.RecentTasks.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.AppSettings.toImageVector(weight = SymbolWeights.Max),
+    MiuixIcons.Symbol.Search.toImageVector(weight = SymbolWeights.Max),
 )
 
 /** 全部平台 icon for the platform page top bar, solid Symbol style. */
@@ -231,6 +232,7 @@ fun FloatingDock(
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.RECENT, state.platform),
         DockTabFor(Screen.SETTINGS, state.platform),
+        DockTabFor(Screen.SEARCH, state.platform),
     )
     // Kyant original driving: the dock owns the selected index. Tap/drag moves
     // the capsule first; onTabSelected (after the capsule animation) switches
