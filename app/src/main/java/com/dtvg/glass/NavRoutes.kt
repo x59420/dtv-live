@@ -24,4 +24,7 @@ sealed interface DtvRoute : NavKey {
 
     @Serializable
     data object Credits : DtvRoute
+
+    @Serializable
+    data object Settings : DtvRoute
 }

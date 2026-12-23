@@ -1299,141 +1299,6 @@ private fun MiuixPlayerSettings(
                 onCheckedChange = onShowDanmakuChange,
             )
         }
-        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕屏蔽关键词")
-        top.yukonga.miuix.kmp.glass.GlassTextField(
-            state = newKwState,
-            label = "输入关键词",
-            modifier = Modifier.fillMaxWidth(),
-            trailingIcon = {
-                if (newKwState.text.isNotBlank()) {
-                    top.yukonga.miuix.kmp.basic.TextButton(text = "添加", onClick = { state.addBlockKeyword(newKwState.text.toString()); newKwState.setTextAndPlaceCursorAtEnd("") })
-                }
-            },
-        )
-        if (state.danmuBlockKeywords.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.danmuBlockKeywords) { kw ->
-                    top.yukonga.miuix.kmp.basic.Card(
-                        cornerRadius = 999.dp,
-                        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        onClick = { state.removeBlockKeyword(kw) },
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            top.yukonga.miuix.kmp.basic.Text(kw, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
-                            MiuixIcon(miuixSym("close"), contentDescription = "删除关键词", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        }
-        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕字号")
-        val sizes = remember { listOf(12f to "小", 15f to "中", 18f to "大", 22f to "特大") }
-        MiuixOptionTabs(
-            tabs = remember(sizes) { sizes.map { it.second } },
-            selected = sizes.indexOfFirst { it.first == state.dmSize }.coerceAtLeast(0),
-            backdrop = backdrop,
-        ) { state.dmSize = sizes[it].first; state.persist() }
-        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕不透明度")
-        val opacities = remember { listOf(1f to "100%", 0.8f to "80%", 0.6f to "60%", 0.4f to "40%") }
-        MiuixOptionTabs(
-            tabs = remember(opacities) { opacities.map { it.second } },
-            selected = opacities.indexOfFirst { it.first == state.dmOpacity }.coerceAtLeast(0),
-            backdrop = backdrop,
-        ) { state.dmOpacity = opacities[it].first; state.persist() }
-        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕区域")
-        val areas = remember { listOf(1 to "上1/4", 2 to "上1/2", 3 to "上3/4", 4 to "全屏") }
-        MiuixOptionTabs(
-            tabs = remember(areas) { areas.map { it.second } },
-            selected = areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
-            backdrop = backdrop,
-        ) { state.dmArea = areas[it].first; state.persist() }
-        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕速度")
-        val speeds = remember { listOf(0.7f to "慢", 1f to "正常", 1.4f to "快") }
-        MiuixOptionTabs(
-            tabs = remember(speeds) { speeds.map { it.second } },
-            selected = speeds.indexOfFirst { it.first == state.dmSpeed }.coerceAtLeast(0),
-            backdrop = backdrop,
-        ) { state.dmSpeed = speeds[it].first; state.persist() }
-        top.yukonga.miuix.kmp.basic.SmallTitle("弹幕样式")
-        top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
-            top.yukonga.miuix.kmp.preference.SwitchPreference(
-                title = "合并重复弹幕",
-                summary = "相同内容合并为一条并显示 ×N",
-                checked = state.dmMerge,
-                onCheckedChange = { state.dmMerge = it; state.persist() },
-            )
-            top.yukonga.miuix.kmp.preference.SwitchPreference(
-                title = "彩色弹幕",
-                summary = "滚动弹幕使用多色文字",
-                checked = state.dmColorful,
-                onCheckedChange = { state.dmColorful = it; state.persist() },
-            )
-            top.yukonga.miuix.kmp.preference.SwitchPreference(
-                title = "弹幕底衬",
-                summary = "滚动弹幕文字后的深色底",
-                checked = state.dmBackdrop,
-                onCheckedChange = { state.dmBackdrop = it; state.persist() },
-            )
-            top.yukonga.miuix.kmp.preference.SwitchPreference(
-                title = "弹幕省电模式",
-                summary = "减少同屏弹幕与列表条数",
-                checked = state.dmPowerSave,
-                onCheckedChange = { state.dmPowerSave = it; state.persist() },
-            )
-        }
-        if (state.danmuBlockedUsers.isNotEmpty()) {
-            top.yukonga.miuix.kmp.basic.SmallTitle("已屏蔽用户（点按解除）")
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(state.danmuBlockedUsers) { user ->
-                    top.yukonga.miuix.kmp.basic.Card(
-                        cornerRadius = 999.dp,
-                        insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        onClick = { state.unblockDanmakuUser(user) },
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            top.yukonga.miuix.kmp.basic.Text(user, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
-                            MiuixIcon(miuixSym("close"), contentDescription = "解除屏蔽", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
-                        }
-                    }
-                }
-            }
-        }
-        top.yukonga.miuix.kmp.basic.SmallTitle("播放续流")
-        top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
-            top.yukonga.miuix.kmp.preference.SwitchPreference(
-                title = "自动续流",
-                summary = "播放出错或卡顿时自动重新取流",
-                checked = state.autoHeal,
-                onCheckedChange = { state.autoHeal = it; state.persist() },
-            )
-            top.yukonga.miuix.kmp.preference.SwitchPreference(
-                title = "自动换台",
-                summary = "续流多次失败后自动换线路、降画质",
-                checked = state.autoSwitchLine,
-                onCheckedChange = { state.autoSwitchLine = it; state.persist() },
-            )
-        }
-        if (streamer != null) {
-            top.yukonga.miuix.kmp.basic.SmallTitle("关注状态")
-            val followTabs = remember { listOf("未关注", "关注", "特别关注") }
-            MiuixOptionTabs(
-                tabs = followTabs,
-                selected = state.followState(streamer).ordinal,
-                backdrop = backdrop,
-            ) { state.setFollowState(streamer, FollowState.entries[it]) }
-            top.yukonga.miuix.kmp.basic.SmallTitle("备注名")
-            val remarkState = androidx.compose.foundation.text.input.rememberTextFieldState(streamer.remark)
-            top.yukonga.miuix.kmp.glass.GlassTextField(
-                state = remarkState,
-                label = "给 ${streamer.name} 起个备注名",
-                modifier = Modifier.fillMaxWidth(),
-                trailingIcon = {
-                    top.yukonga.miuix.kmp.basic.TextButton(text = "保存", onClick = {
-                        state.setRemark(streamer, remarkState.text.toString())
-                    })
-                },
-            )
-        }
         if (logic != null) {
             top.yukonga.miuix.kmp.basic.SmallTitle("定时关闭")
             val sleepTabs = remember { listOf(0 to "关闭", 15 to "15分钟", 30 to "30分钟", 60 to "60分钟", 90 to "90分钟") }
@@ -1466,6 +1331,158 @@ private fun MiuixPlayerSettings(
                     style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1,
                     color = c.onSurface,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                )
+            }
+        }
+        // 精简: secondary/global prefs (danmaku style, block words,
+        // follow state, remark) stay collapsed behind 更多设置 so the
+        // sheet opens/drags with only the immediate controls composed.
+        var showMoreSettings by remember { mutableStateOf(false) }
+        top.yukonga.miuix.kmp.basic.Card(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = { showMoreSettings = !showMoreSettings },
+        ) {
+            top.yukonga.miuix.kmp.basic.Text(
+                if (showMoreSettings) "收起更多设置" else "更多设置（弹幕样式 / 屏蔽 / 关注备注）",
+                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.body1,
+                color = c.onSurface,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            )
+        }
+        if (showMoreSettings) {
+            top.yukonga.miuix.kmp.basic.SmallTitle("弹幕屏蔽关键词")
+            top.yukonga.miuix.kmp.glass.GlassTextField(
+                state = newKwState,
+                label = "输入关键词",
+                modifier = Modifier.fillMaxWidth(),
+                trailingIcon = {
+                    if (newKwState.text.isNotBlank()) {
+                        top.yukonga.miuix.kmp.basic.TextButton(text = "添加", onClick = { state.addBlockKeyword(newKwState.text.toString()); newKwState.setTextAndPlaceCursorAtEnd("") })
+                    }
+                },
+            )
+            if (state.danmuBlockKeywords.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.danmuBlockKeywords) { kw ->
+                        top.yukonga.miuix.kmp.basic.Card(
+                            cornerRadius = 999.dp,
+                            insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = { state.removeBlockKeyword(kw) },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                top.yukonga.miuix.kmp.basic.Text(kw, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
+                                MiuixIcon(miuixSym("close"), contentDescription = "删除关键词", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            top.yukonga.miuix.kmp.basic.SmallTitle("弹幕字号")
+            val sizes = remember { listOf(12f to "小", 15f to "中", 18f to "大", 22f to "特大") }
+            MiuixOptionTabs(
+                tabs = remember(sizes) { sizes.map { it.second } },
+                selected = sizes.indexOfFirst { it.first == state.dmSize }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { state.dmSize = sizes[it].first; state.persist() }
+            top.yukonga.miuix.kmp.basic.SmallTitle("弹幕不透明度")
+            val opacities = remember { listOf(1f to "100%", 0.8f to "80%", 0.6f to "60%", 0.4f to "40%") }
+            MiuixOptionTabs(
+                tabs = remember(opacities) { opacities.map { it.second } },
+                selected = opacities.indexOfFirst { it.first == state.dmOpacity }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { state.dmOpacity = opacities[it].first; state.persist() }
+            top.yukonga.miuix.kmp.basic.SmallTitle("弹幕区域")
+            val areas = remember { listOf(1 to "上1/4", 2 to "上1/2", 3 to "上3/4", 4 to "全屏") }
+            MiuixOptionTabs(
+                tabs = remember(areas) { areas.map { it.second } },
+                selected = areas.indexOfFirst { it.first == state.dmArea }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { state.dmArea = areas[it].first; state.persist() }
+            top.yukonga.miuix.kmp.basic.SmallTitle("弹幕速度")
+            val speeds = remember { listOf(0.7f to "慢", 1f to "正常", 1.4f to "快") }
+            MiuixOptionTabs(
+                tabs = remember(speeds) { speeds.map { it.second } },
+                selected = speeds.indexOfFirst { it.first == state.dmSpeed }.coerceAtLeast(0),
+                backdrop = backdrop,
+            ) { state.dmSpeed = speeds[it].first; state.persist() }
+            top.yukonga.miuix.kmp.basic.SmallTitle("弹幕样式")
+            top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "合并重复弹幕",
+                    summary = "相同内容合并为一条并显示 ×N",
+                    checked = state.dmMerge,
+                    onCheckedChange = { state.dmMerge = it; state.persist() },
+                )
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "彩色弹幕",
+                    summary = "滚动弹幕使用多色文字",
+                    checked = state.dmColorful,
+                    onCheckedChange = { state.dmColorful = it; state.persist() },
+                )
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "弹幕底衬",
+                    summary = "滚动弹幕文字后的深色底",
+                    checked = state.dmBackdrop,
+                    onCheckedChange = { state.dmBackdrop = it; state.persist() },
+                )
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "弹幕省电模式",
+                    summary = "减少同屏弹幕与列表条数",
+                    checked = state.dmPowerSave,
+                    onCheckedChange = { state.dmPowerSave = it; state.persist() },
+                )
+            }
+            if (state.danmuBlockedUsers.isNotEmpty()) {
+                top.yukonga.miuix.kmp.basic.SmallTitle("已屏蔽用户（点按解除）")
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.danmuBlockedUsers) { user ->
+                        top.yukonga.miuix.kmp.basic.Card(
+                            cornerRadius = 999.dp,
+                            insideMargin = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            onClick = { state.unblockDanmakuUser(user) },
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                top.yukonga.miuix.kmp.basic.Text(user, style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.footnote1, color = c.onSurfaceContainer, maxLines = 1, softWrap = false)
+                                MiuixIcon(miuixSym("close"), contentDescription = "解除屏蔽", tint = c.onSurfaceVariantSummary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            top.yukonga.miuix.kmp.basic.SmallTitle("播放续流")
+            top.yukonga.miuix.kmp.basic.Card(Modifier.fillMaxWidth()) {
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "自动续流",
+                    summary = "播放出错或卡顿时自动重新取流",
+                    checked = state.autoHeal,
+                    onCheckedChange = { state.autoHeal = it; state.persist() },
+                )
+                top.yukonga.miuix.kmp.preference.SwitchPreference(
+                    title = "自动换台",
+                    summary = "续流多次失败后自动换线路、降画质",
+                    checked = state.autoSwitchLine,
+                    onCheckedChange = { state.autoSwitchLine = it; state.persist() },
+                )
+            }
+            if (streamer != null) {
+                top.yukonga.miuix.kmp.basic.SmallTitle("关注状态")
+                val followTabs = remember { listOf("未关注", "关注", "特别关注") }
+                MiuixOptionTabs(
+                    tabs = followTabs,
+                    selected = state.followState(streamer).ordinal,
+                    backdrop = backdrop,
+                ) { state.setFollowState(streamer, FollowState.entries[it]) }
+                top.yukonga.miuix.kmp.basic.SmallTitle("备注名")
+                val remarkState = androidx.compose.foundation.text.input.rememberTextFieldState(streamer.remark)
+                top.yukonga.miuix.kmp.glass.GlassTextField(
+                    state = remarkState,
+                    label = "给 ${streamer.name} 起个备注名",
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        top.yukonga.miuix.kmp.basic.TextButton(text = "保存", onClick = {
+                            state.setRemark(streamer, remarkState.text.toString())
+                        })
+                    },
                 )
             }
         }

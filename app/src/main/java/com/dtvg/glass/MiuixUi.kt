@@ -523,6 +523,8 @@ private fun MiuixAppContent(state: AppState) {
     val themeScrollBehavior = MiuixScrollBehavior(themeScrollBehaviorState)
     val creditsScrollBehaviorState = rememberTopAppBarState()
     val creditsScrollBehavior = MiuixScrollBehavior(creditsScrollBehaviorState)
+    val moreScrollBehaviorState = rememberTopAppBarState()
+    val moreScrollBehavior = MiuixScrollBehavior(moreScrollBehaviorState)
     fun scrollBehaviorFor(screen: Screen): ScrollBehavior = when (screen) {
         Screen.HOME -> homeScrollBehavior
         Screen.PLATFORM -> platformScrollBehavior
@@ -531,6 +533,7 @@ private fun MiuixAppContent(state: AppState) {
         Screen.SEARCH -> searchScrollBehavior
         Screen.THEME -> themeScrollBehavior
         Screen.CREDITS -> creditsScrollBehavior
+        Screen.MORE -> moreScrollBehavior
         else -> homeScrollBehavior
     }
     // Tab order: 首页 (platform page) / 关注 / 最近 / 设置 / 搜索. Labels and icons
@@ -539,10 +542,10 @@ private fun MiuixAppContent(state: AppState) {
         DockTabFor(Screen.PLATFORM, state.platform),
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.RECENT, state.platform),
-        DockTabFor(Screen.SETTINGS, state.platform),
+        DockTabFor(Screen.MORE, state.platform),
         DockTabFor(Screen.SEARCH, state.platform),
     )
-    val tabScreens = listOf(Screen.PLATFORM, Screen.HOME, Screen.RECENT, Screen.SETTINGS, Screen.SEARCH)
+    val tabScreens = listOf(Screen.PLATFORM, Screen.HOME, Screen.RECENT, Screen.MORE, Screen.SEARCH)
     val dockIndex = tabs.indexOfFirst { it.screen == state.screen }.let { if (it >= 0) it else 0 }
     // KernelSU main pager: the four tabs are swipeable pages, dock taps animate to the page
     val pagerState = rememberPagerState(
@@ -680,12 +683,16 @@ private fun MiuixAppContent(state: AppState) {
             return
         }
         when (state.screen) {
-            Screen.THEME, Screen.CREDITS -> {
+            Screen.THEME, Screen.CREDITS, Screen.SETTINGS -> {
                 // lastTabScreen was captured in navigateSubpage from the tab
                 // actually on screen; do not re-derive it from
                 // state.backStack here -- that list can hold stale entries
                 // from earlier subpage trips exited by other paths.
-                val route: DtvRoute = if (state.screen == Screen.THEME) DtvRoute.Theme else DtvRoute.Credits
+                val route: DtvRoute = when (state.screen) {
+                    Screen.THEME -> DtvRoute.Theme
+                    Screen.SETTINGS -> DtvRoute.Settings
+                    else -> DtvRoute.Credits
+                }
                 if (navBackStack.lastOrNull() != route) {
                     // Replace a stale subpage entry instead of stacking two.
                     if (navBackStack.size > 1) navBackStack.removeAt(navBackStack.lastIndex)
@@ -717,9 +724,9 @@ private fun MiuixAppContent(state: AppState) {
                 c.stopService(android.content.Intent(c, PlaybackService::class.java))
                 state.backFromPlayer()
             }
-            Screen.THEME, Screen.CREDITS -> {
+            Screen.THEME, Screen.CREDITS, Screen.SETTINGS -> {
                 if (!state.goBack()) {
-                    state.screen = Screen.SETTINGS
+                    state.screen = Screen.MORE
                 }
                 // Pop in the same call: NavDisplay commit expects onBack to
                 // have popped already (see syncNavStack).
@@ -743,7 +750,7 @@ private fun MiuixAppContent(state: AppState) {
     if (state.screen == Screen.PLAYER || (state.screen in tabScreens && state.screen != Screen.PLATFORM) ||
         // Predictive back off: no NavDisplay entry to pop, so subpages need
         // their own back handling or system back would exit the app.
-        (!state.enablePredictiveBack && (state.screen == Screen.THEME || state.screen == Screen.CREDITS))
+        (!state.enablePredictiveBack && (state.screen == Screen.THEME || state.screen == Screen.CREDITS || state.screen == Screen.SETTINGS))
     ) {
         androidx.activity.compose.BackHandler { handleBack() }
     }
@@ -799,7 +806,7 @@ private fun MiuixAppContent(state: AppState) {
             val shellScreen = forced ?: when {
                 state.screen in tabScreens -> state.screen
                 // Predictive back off: Main renders the subpage itself, no underlay.
-                !state.enablePredictiveBack && (state.screen == Screen.THEME || state.screen == Screen.CREDITS) -> state.screen
+                !state.enablePredictiveBack && (state.screen == Screen.THEME || state.screen == Screen.CREDITS || state.screen == Screen.SETTINGS) -> state.screen
                 // Underneath is the tab page captured in navigateSubpage
                 // when the subpage was pushed; it stays fixed for the whole
                 // gesture/transition and is never re-derived mid-flight.
@@ -809,7 +816,7 @@ private fun MiuixAppContent(state: AppState) {
             // both entries would compose them (two sheets, two mini players) mid-transition.
             val shellActive = if (forced == null) {
                 state.screen in tabScreens ||
-                    (!state.enablePredictiveBack && (state.screen == Screen.THEME || state.screen == Screen.CREDITS))
+                    (!state.enablePredictiveBack && (state.screen == Screen.THEME || state.screen == Screen.CREDITS || state.screen == Screen.SETTINGS))
             } else state.screen == forced
             // Tap selection follows state.screen at once (see pager sync
             // above). A user swipe previews with currentPage (flips as the
@@ -919,7 +926,7 @@ private fun MiuixAppContent(state: AppState) {
                         if (shellActive) top.yukonga.miuix.kmp.basic.SnackbarHost(state = snackbarHostState)
                     },
                     bottomBar = {
-                        if (shellScreen != Screen.THEME && shellScreen != Screen.CREDITS) {
+                        if (shellScreen != Screen.THEME && shellScreen != Screen.CREDITS && shellScreen != Screen.SETTINGS) {
                             // Both docks live in the Scaffold bottom-bar slot:
                             // the Scaffold popup host (GlassBottomSheet /
                             // GlassDialog: 哔哩哔哩登录、清理缓存、清空最近播放)
@@ -966,6 +973,7 @@ private fun MiuixAppContent(state: AppState) {
                                 MiuixSearch(state, contentPad, searchScrollBehavior, onOpen = { state.openPlayer(it) })
                             shellScreen == Screen.THEME -> MiuixThemeSettings(state, contentPad, themeScrollBehavior, backdrop)
                             shellScreen == Screen.CREDITS -> CreditsPage(contentPad, creditsScrollBehavior)
+                            shellScreen == Screen.SETTINGS -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) })
                             else -> {
                                 // KernelSU 页面切换手势: 默认 = native pager gesture,
                                 // 跨轴拦截 = miuix pagerGestureOverride + nested-scroll connection
@@ -1004,7 +1012,7 @@ private fun MiuixAppContent(state: AppState) {
                                         Screen.PLATFORM -> MiuixPlatform(state, contentPad, platformScrollBehavior, platformBackToTop, cateAnchor, onOpen = { state.openPlayer(it) })
                                         Screen.RECENT -> MiuixRecent(state, contentPad, recentScrollBehavior, onOpen = { state.openPlayer(it) })
                                         Screen.SEARCH -> MiuixSearch(state, contentPad, searchScrollBehavior, onOpen = { state.openPlayer(it) })
-                                        else -> MiuixSettings(state, contentPad, settingsScrollBehavior, backdrop, onOpenTheme = { navigateSubpage(Screen.THEME) }, onOpenCredits = { navigateSubpage(Screen.CREDITS) })
+                                        else -> MiuixMore(state, contentPad, moreScrollBehavior, onOpenSettings = { navigateSubpage(Screen.SETTINGS) }, onOpenCredits = { navigateSubpage(Screen.CREDITS) })
                                     }
                                 }
                             }
@@ -1336,6 +1344,7 @@ private fun MiuixAppContent(state: AppState) {
             entry<DtvRoute.Search>(swipeDismiss = swipeDismiss) { Shell(Screen.SEARCH) }
             entry<DtvRoute.Theme>(swipeDismiss = swipeDismiss) { Shell(Screen.THEME) }
             entry<DtvRoute.Credits>(swipeDismiss = swipeDismiss) { Shell(Screen.CREDITS) }
+            entry<DtvRoute.Settings>(swipeDismiss = swipeDismiss) { Shell(Screen.SETTINGS) }
         }
     }
 }
@@ -1362,9 +1371,10 @@ private fun MiuixTopBar(
         Screen.SEARCH -> "搜索"
         Screen.THEME -> "主题设置"
         Screen.CREDITS -> "鸣谢"
+        Screen.MORE -> "More"
         else -> ""
     }
-    val showBack = screen == Screen.THEME || screen == Screen.CREDITS
+    val showBack = screen == Screen.THEME || screen == Screen.CREDITS || screen == Screen.SETTINGS
     GlassTopAppBar(
         contentModifier = Modifier.miuixPageTopBarInsets(),
         defaultWindowInsetsPadding = false,
@@ -1378,7 +1388,7 @@ private fun MiuixTopBar(
                 // onBack (from the shell) ignores taps on the exiting entry
                 // mid-transition and pops the NavDisplay stack synchronously.
                 GlassIconButton(onClick = onBack) {
-                    if (screen == Screen.THEME || screen == Screen.CREDITS) {
+                    if (screen == Screen.THEME || screen == Screen.CREDITS || screen == Screen.SETTINGS) {
                         // KernelSU subpage back: ChevronBackward 28dp in a glass round button
                         Icon(
                             imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
@@ -2161,13 +2171,25 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             }
         }
         items(items, key = { it.key }) { s ->
-            SwipeToDeleteRow(
-                streamer = s,
-                followed = state.isFollowed(s),
-                onOpen = { onOpen(s) },
-                onToggleFollow = { state.toggleFollow(s) },
-                onDelete = { state.removeRecent(s) },
-            )
+            // Delete is a visible button on the row, not hidden behind
+            // a swipe (swipe-to-reveal also fought the tab pager).
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) {
+                    MiuixListRow(
+                        s, state.isFollowed(s),
+                        onOpen = { onOpen(s) },
+                        onToggleFollow = { state.toggleFollow(s) },
+                    )
+                }
+                IconButton(onClick = { state.removeRecent(s) }) {
+                    Icon(
+                        imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                        contentDescription = "删除这条最近播放",
+                        tint = miuixColors().onSurfaceVariantSummary,
+                        modifier = Modifier.size(24.dp),
+                    )
+                }
+            }
         }
     }
     if (confirmClearRecent) {
@@ -2428,10 +2450,11 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
 
 // ---------------- Settings ----------------
 
+/** More tab (same structure as iOS): 设置 / 账号登录 / 数据同步 / 关于鸣谢.
+ * Settings itself is a subpage holding only preferences. */
 @Composable
-fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?, onOpenTheme: () -> Unit, onOpenCredits: () -> Unit) {
+fun MiuixMore(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpenSettings: () -> Unit, onOpenCredits: () -> Unit) {
     val scope = rememberCoroutineScope()
-    var confirmClear by remember { mutableStateOf(false) }
     var biliLogged by remember { mutableStateOf(false) }
     LaunchedEffect(state.biliLoginNonce) {
         biliLogged = !state.api.getBilibiliCookie().isNullOrBlank()
@@ -2447,7 +2470,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         webLogged = listOf(Platform.HUYA, Platform.DOUYIN, Platform.KUAISHOU)
             .associateWith { !state.api.getWebLoginCookie(it).isNullOrBlank() }
     }
-    val listState = remember { state.settingsListState }
+    val listState = rememberLazyListState()
     ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
@@ -2468,9 +2491,14 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         item {
             Card(Modifier.fillMaxWidth()) {
                 ArrowPreference(
-                    title = "主题设置",
-                    summary = "自定义更多主题选项",
-                    onClick = onOpenTheme,
+                    title = "设置",
+                    summary = "主题、播放与提醒偏好",
+                    onClick = onOpenSettings,
+                )
+                ArrowPreference(
+                    title = "数据同步",
+                    summary = "局域网同步关注和弹幕屏蔽词",
+                    onClick = { state.showSyncSheet = true },
                 )
             }
         }
@@ -2540,6 +2568,55 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         }
         item {
             Column {
+                SmallTitle("关于")
+                Card(Modifier.fillMaxWidth()) {
+                    BasicComponent(title = "DTV", summary = BuildConfig.VERSION_NAME)
+                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / 哔哩哔哩 / 快手 接口")
+                    ArrowPreference(
+                        title = "鸣谢",
+                        summary = "上游项目与所用开源库",
+                        onClick = onOpenCredits,
+                    )
+                    BasicComponent(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, backdrop: LayerBackdrop?, onOpenTheme: () -> Unit) {
+    val scope = rememberCoroutineScope()
+    var confirmClear by remember { mutableStateOf(false) }
+    val listState = remember { state.settingsListState }
+    ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
+    LaunchedEffect(state.scrollTopRequest) {
+        if (state.scrollTopRequest > 0) {
+            listState.animateScrollToItem(0)
+            state.scrollTopRequest = 0
+        }
+    }
+    LazyColumn(
+        state = listState,
+        modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+        contentPadding = PaddingValues(
+            top = innerPadding.calculateTopPadding() + 6.dp,
+            bottom = innerPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        overscrollEffect = null,
+    ) {
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                ArrowPreference(
+                    title = "主题设置",
+                    summary = "自定义更多主题选项",
+                    onClick = onOpenTheme,
+                )
+            }
+        }
+        item {
+            Column {
                 SmallTitle("播放")
                 Card(Modifier.fillMaxWidth()) {
                     SwitchPreference(
@@ -2581,30 +2658,10 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 SmallTitle("数据")
                 Card(Modifier.fillMaxWidth()) {
                     ArrowPreference(
-                        title = "导入 / 共享",
-                        summary = "局域网同步关注和弹幕屏蔽词",
-                        onClick = { state.showSyncSheet = true },
-                    )
-                    ArrowPreference(
                         title = "清理缓存",
                         summary = "直播封面 · 头像图片",
                         onClick = { confirmClear = true },
                     )
-                }
-            }
-        }
-        item {
-            Column {
-                SmallTitle("关于")
-                Card(Modifier.fillMaxWidth()) {
-                    BasicComponent(title = "DTV", summary = BuildConfig.VERSION_NAME)
-                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / 哔哩哔哩 / 快手 接口")
-                    ArrowPreference(
-                        title = "鸣谢",
-                        summary = "上游项目与所用开源库",
-                        onClick = onOpenCredits,
-                    )
-                    BasicComponent(title = "说明", summary = "直播内容来自第三方平台，本应用仅作演示")
                 }
             }
         }

@@ -39,14 +39,14 @@ import com.dtvg.glass.official.LiquidBottomTab
 import com.dtvg.glass.official.LiquidBottomTabs
 import com.kyant.backdrop.Backdrop
 import top.yukonga.miuix.kmp.icon.MiuixIcons
-import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Favorites
 import top.yukonga.miuix.kmp.icon.symbol.FavoritesFill
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.HomeScreen
 import top.yukonga.miuix.kmp.icon.symbol.Movie
-import top.yukonga.miuix.kmp.icon.symbol.RecentTasks
+import top.yukonga.miuix.kmp.icon.symbol.More
+import top.yukonga.miuix.kmp.icon.symbol.Timer
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.toImageVector
@@ -199,6 +199,7 @@ fun DockTabFor(screen: Screen, platform: Platform): DockTab = when (screen) {
     Screen.HOME -> DockTab(Screen.HOME, "关注")
     Screen.RECENT -> DockTab(Screen.RECENT, "最近")
     Screen.SETTINGS -> DockTab(Screen.SETTINGS, "设置")
+    Screen.MORE -> DockTab(Screen.MORE, "More")
     Screen.SEARCH -> DockTab(Screen.SEARCH, "搜索")
     else -> DockTab(Screen.PLATFORM, "首页", platform = platform)
 }
@@ -211,8 +212,8 @@ fun DockTabFor(screen: Screen, platform: Platform): DockTab = when (screen) {
 fun dockSymbolIcons(): List<ImageVector> = listOf(
     MiuixIcons.Symbol.HomeScreen.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.Favorites.toImageVector(weight = SymbolWeights.Max),
-    MiuixIcons.Symbol.RecentTasks.toImageVector(weight = SymbolWeights.Max),
-    MiuixIcons.Symbol.AppSettings.toImageVector(weight = SymbolWeights.Max),
+    MiuixIcons.Symbol.Timer.toImageVector(weight = SymbolWeights.Max),
+    MiuixIcons.Symbol.More.toImageVector(weight = SymbolWeights.Max),
     MiuixIcons.Symbol.Search.toImageVector(weight = SymbolWeights.Max),
 )
 
@@ -232,7 +233,7 @@ fun FloatingDock(
         DockTabFor(Screen.PLATFORM, state.platform),
         DockTabFor(Screen.HOME, state.platform),
         DockTabFor(Screen.RECENT, state.platform),
-        DockTabFor(Screen.SETTINGS, state.platform),
+        DockTabFor(Screen.MORE, state.platform),
         DockTabFor(Screen.SEARCH, state.platform),
     )
     // Kyant original driving: the dock owns the selected index. Tap/drag moves
