@@ -117,20 +117,379 @@ struct DouyinService {
 
     // MARK: - 搜索 / 进房（room/web/enter）
 
-    /// 与安卓 searchAnchors 一致：抖音没有关键词搜索，输入按 web_rid（房间号）直接进房查。
-    /// 差异：安卓查不到也回一张兜底卡片，这里无任何房间信息时回空数组。
+    /// 一次抖音搜索的结果：notice 是给界面看的降级提示（如未登录只能分区检索），
+    /// 不是失败——有结果时照常展示结果并附带提示，无结果时提示登录/重试。
+    struct SearchOutcome {
+        var items: [Streamer] = []
+        var notice: String? = nil
+    }
+
     func search(keyword: String) async throws -> [Streamer] {
-        let webRid = keyword.trimmingCharacters(in: .whitespaces)
-        guard !webRid.isEmpty else { return [] }
+        try await searchOutcome(keyword: keyword).items
+    }
+
+    /// 抖音关键词搜索，照 Focus Live `douyin_search.dart`：
+    /// 有登录 Cookie（sessionid 等标记，见 LoginService）时走
+    /// www.douyin.com/aweme/v1/web/live/search/ 按主播名/标题搜直播间，
+    /// 空/被风控（verify_check）再试 general/search/stream/，参数与
+    /// a_bogus 签名（DouyinSearchSign，bdms 1.0.1.19）与请求头 UA 配套。
+    /// 未登录时抖音对游客一律回 2483「请先登录」，不白打这两条接口，
+    /// 直接走 live.douyin.com/webcast/web/partition/search/ 分区检索兜底
+    /// （只能按分区名找相关直播），并用 notice 提示登录后可按主播/标题搜；
+    /// 已登录但服务端回 2483（登录失效）同样降级分区检索并提示重新登录。
+    /// 关键词全无结果且长得像 web_rid 时保留旧行为：按房间号进房查一张卡。
+    func searchOutcome(keyword: String) async throws -> SearchOutcome {
+        let kw = keyword.trimmingCharacters(in: .whitespaces)
+        guard !kw.isEmpty else { return SearchOutcome() }
+
+        let loginCookie = LoginService.shared.hasLogin(.douyin)
+            ? LoginService.shared.webCookieHeader(.douyin) : nil
+        var notice: String? = nil
+        var verifyBlocked = false
+        var lastError: Error? = nil
+
+        if let loginCookie {
+            // 登录 Cookie 常不带 ttwid，缺了会被判 verify_check：
+            // 以已存/兜底游客 cookie 打底，登录字段覆盖同名。
+            var cookie = Self.mergeCookies(existing: await cookieHeader(forceRefresh: false),
+                                           incoming: loginCookie)
+            if !Self.hasTtwid(cookie) {
+                cookie = Self.mergeCookies(existing: cookie, incoming: Self.fallbackCookie)
+            }
+            for liveApi in [true, false] {
+                do {
+                    let page = try await requestSearchPage(keyword: kw, liveApi: liveApi, cookie: cookie)
+                    if page.requiresLogin {
+                        notice = "抖音登录已失效，已改用分区检索；重新登录抖音后可按主播名/标题搜索。"
+                        break
+                    }
+                    if page.verifyCheck {
+                        verifyBlocked = true
+                        continue
+                    }
+                    if !page.items.isEmpty {
+                        return SearchOutcome(items: page.items)
+                    }
+                } catch {
+                    lastError = error
+                }
+            }
+        } else {
+            notice = "抖音未登录，只能按分区检索；登录抖音后可按主播名/标题搜索。"
+        }
+
+        // 分区检索兜底（未登录 / 登录失效 / 关键词接口空或被风控）。
+        var partitionItems: [Streamer] = []
+        var partitionFailed = false
+        do {
+            partitionItems = try await searchByPartition(keyword: kw, loginCookie: loginCookie)
+        } catch {
+            partitionFailed = true
+            if lastError == nil { lastError = error }
+        }
+        if !partitionItems.isEmpty {
+            if notice == nil {
+                notice = verifyBlocked
+                    ? "抖音关键词搜索被风控拦截，已显示分区相关直播；稍后重试或重新登录抖音。"
+                    : "抖音关键词搜索无结果，已显示分区相关直播。"
+            }
+            return SearchOutcome(items: partitionItems, notice: notice)
+        }
+
+        // 旧行为兜底：输入像房间号（web_rid）时直接进房查。
+        if let room = try? await searchByRoomId(kw) {
+            return SearchOutcome(items: [room], notice: notice)
+        }
+        if verifyBlocked && notice == nil {
+            throw APIError.unsupported("抖音关键词搜索被风控拦截，分区检索也无结果；稍后重试或重新登录抖音。")
+        }
+        if let lastError, notice == nil { throw lastError }
+        if partitionFailed, let existing = notice {
+            // 分区检索本身也失败（多半网络）：别只提示登录误导用户。
+            notice = existing + "分区检索也失败了，检查网络后重试。"
+        }
+        return SearchOutcome(items: [], notice: notice)
+    }
+
+    /// 按 web_rid（房间号）进房查一张卡；不像房间号或查不到房间信息回 nil。
+    private func searchByRoomId(_ webRid: String) async throws -> Streamer? {
+        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "_-"))
+        guard webRid.count >= 5,
+              webRid.unicodeScalars.allSatisfy({ allowed.contains($0) }) else { return nil }
         let info = try await fetchEnter(webRid: webRid, retryWhenNoStream: false)
-        guard info.hasRoomInfo else { return [] }
-        return [Streamer(platform: .douyin, roomId: webRid,
-                         name: info.anchorName ?? "抖音主播",
-                         title: info.title ?? "直播中",
-                         coverURL: nil,
-                         avatarURL: info.avatarURL.flatMap { URL(string: $0) },
-                         viewers: Self.parseViewerCount(info.viewerCountStr ?? ""),
-                         isLive: info.isLive)]
+        guard info.hasRoomInfo else { return nil }
+        return Streamer(platform: .douyin, roomId: webRid,
+                        name: info.anchorName ?? "抖音主播",
+                        title: info.title ?? "直播中",
+                        coverURL: info.coverURL.flatMap { URL(string: $0) },
+                        avatarURL: info.avatarURL.flatMap { URL(string: $0) },
+                        viewers: Self.parseViewerCount(info.viewerCountStr ?? ""),
+                        isLive: info.isLive)
+    }
+
+    private struct SearchPage {
+        var items: [Streamer] = []
+        var statusCode: Int = 0
+        var verifyCheck: Bool = false
+        var requiresLogin: Bool { statusCode == 2483 }
+    }
+
+    /// 请求 live/search 或 general/search/stream 一页（首屏 30 条，搜索页无分页）。
+    /// verify_check 常是会话级偶发状态：换一个 msToken 再试一次，仍不过原样返回。
+    private func requestSearchPage(keyword: String, liveApi: Bool, cookie: String) async throws -> SearchPage {
+        let verifyFp = Self.cookieValue(cookie, name: "s_v_web_id") ?? ""
+        var page = SearchPage()
+        for attempt in 0..<2 {
+            let msToken = DouyinSearchMsToken.shared.resolve(
+                cookie: cookie, refresh: attempt > 0,
+                fromCookie: Self.cookieValue(cookie, name: "msToken"))
+            var params: [(String, String)] = [
+                ("device_platform", "webapp"),
+                ("aid", "6383"),
+                ("channel", "channel_pc_web"),
+                ("search_channel", "aweme_live"),
+            ]
+            if liveApi {
+                params += [("search_source", "switch_tab"),
+                           ("query_correct_type", "1"),
+                           ("is_filter_search", "0"),
+                           ("from_group_id", "")]
+            }
+            params += [
+                ("keyword", keyword),
+                ("offset", "0"),
+                ("count", "30"),
+                // 与签名 browserInfo 对齐的指纹参数（桌面 Chrome 116 / QQ 浏览器）
+                ("pc_client_type", "1"),
+                ("version_code", "190500"),
+                ("version_name", "19.5.0"),
+                ("cookie_enabled", "true"),
+                ("screen_width", "1920"),
+                ("screen_height", "1080"),
+                ("browser_language", "zh-CN"),
+                ("browser_platform", "Win32"),
+                ("browser_name", "Chrome"),
+                ("browser_version", "116.0.0.0"),
+                ("browser_online", "true"),
+                ("engine_name", "Blink"),
+                ("engine_version", "116.0.0.0"),
+                ("os_name", "Windows"),
+                ("os_version", "10"),
+                ("platform", "PC"),
+            ]
+            if !verifyFp.isEmpty {
+                params += [("verifyFp", verifyFp), ("fp", verifyFp)]
+            }
+            params.append(("msToken", msToken))
+
+            // 签名覆盖最终发出的 query 串，签完不能再排序/重新编码；
+            // UA 必须与请求头完全一致（参与签名摘要）。
+            let query = Self.buildQuery(params)
+            let sign = DouyinSearchSign.sign(query: query, userAgent: Self.userAgent)
+            let path = liveApi ? "/aweme/v1/web/live/search/" : "/aweme/v1/web/general/search/stream/"
+            let url = "https://www.douyin.com\(path)?\(query)&a_bogus=\(Self.encode(sign))"
+            let response = try await get(url, headers: [
+                "User-Agent": Self.userAgent,
+                "Accept": "application/json, text/plain, */*",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+                "Referer": "https://www.douyin.com/search/\(Self.encode(keyword))?type=live",
+                "Origin": "https://www.douyin.com",
+                "Sec-Fetch-Dest": "empty",
+                "Sec-Fetch-Mode": "cors",
+                "Sec-Fetch-Site": "same-origin",
+                "Cookie": cookie,
+            ])
+            updateCookie(from: response.setCookies)
+            // 服务端通过 x-ms-token 下发本轮会话 token，后续重试沿用它。
+            if let issued = response.headers["x-ms-token"], !issued.isEmpty {
+                DouyinSearchMsToken.shared.store(issued, cookie: cookie)
+            }
+            page = Self.parseSearchDocuments(Self.decodeHttpChunks(response.text))
+            if page.requiresLogin || !page.verifyCheck { return page }
+        }
+        return page
+    }
+
+    /// general/search/stream 返回 chunked 原始响应（十六进制长度行 + JSON 文档流），
+    /// URLSession 不会替我们拆应用层 chunk；非 chunked 按单个 JSON 文档处理。
+    private static func decodeHttpChunks(_ body: String) -> [String] {
+        let bytes = Array(body.utf8)
+        func isHex(_ byte: UInt8) -> Bool {
+            (0x30...0x39).contains(byte) || (0x41...0x46).contains(byte) || (0x61...0x66).contains(byte)
+        }
+        guard let firstNewline = bytes.firstIndex(of: 0x0A), firstNewline > 0,
+              bytes[..<firstNewline].allSatisfy({ isHex($0) || $0 == 0x0D }) else {
+            return [body]
+        }
+        var documents: [String] = []
+        var position = 0
+        while position < bytes.count {
+            guard let end = bytes[position...].firstIndex(of: 0x0A) else { break }
+            let sizeText = String(decoding: bytes[position..<end], as: UTF8.self)
+                .trimmingCharacters(in: .whitespaces)
+                .split(separator: ";").first.map(String.init) ?? ""
+            guard let size = Int(sizeText, radix: 16), size > 0 else { break }
+            let start = end + 1
+            guard start + size <= bytes.count else { break }
+            documents.append(String(decoding: bytes[start..<(start + size)], as: UTF8.self))
+            position = start + size
+            if position < bytes.count && bytes[position] == 0x0D { position += 1 }
+            if position < bytes.count && bytes[position] == 0x0A { position += 1 }
+        }
+        return documents.isEmpty ? [body] : documents
+    }
+
+    /// 逐文档聚合：data 数组交 normalize；业务状态码取非 0 的那个
+    /// （2483 = 要求登录），search_nil_type=verify_check 标记风控拦截。
+    private static func parseSearchDocuments(_ documents: [String]) -> SearchPage {
+        var page = SearchPage()
+        var seen = Set<String>()
+        for document in documents {
+            guard let root = jsonObject(document) else { continue }
+            let code = (root["status_code"] as? NSNumber)?.intValue
+                ?? Int(root.string("status_code")) ?? 0
+            if code != 0 { page.statusCode = code }
+            if root.dict("search_nil_info").string("search_nil_type") == "verify_check" {
+                page.verifyCheck = true
+            }
+            for item in root.array("data") {
+                guard let streamer = normalizeSearchItem(item),
+                      seen.insert(streamer.roomId).inserted else { continue }
+                page.items.append(streamer)
+            }
+        }
+        return page
+    }
+
+    /// 搜索条目里直播间数据埋在 lives/live/live_info(.rawdata) 等多层里，
+    /// rawdata 还可能是 JSON 字符串；按 Focus Live 的候选顺序逐个试。
+    private static func normalizeSearchItem(_ item: [String: Any]) -> Streamer? {
+        func nested(_ dict: [String: Any], _ keys: [String]) -> Any? {
+            var current: Any = dict
+            for key in keys {
+                guard let map = current as? [String: Any], let next = map[key] else { return nil }
+                current = next
+            }
+            return current
+        }
+        let candidates: [[String]] = [
+            ["lives", "rawdata"], ["lives", "raw_data"], ["live", "rawdata"],
+            ["live_info", "rawdata"], ["aweme_info", "live_info", "rawdata"],
+            ["data", "rawdata"], ["rawdata"], ["lives"], ["live"], ["live_info"],
+            ["aweme_info", "live_info"], ["aweme_info"], ["data"], [],
+        ]
+        var raw: [String: Any]? = nil
+        for keys in candidates {
+            guard let candidate = nested(item, keys) else { continue }
+            if let text = candidate as? String, let decoded = jsonObject(text) {
+                raw = decoded
+                break
+            }
+            if let map = candidate as? [String: Any] {
+                raw = map
+                break
+            }
+        }
+        guard let raw else { return nil }
+
+        let room = raw.dict("room")
+        let owner = raw.dict("owner")
+        let roomOwner = room.dict("owner")
+        func firstNonEmpty(_ values: [String]) -> String {
+            values.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }?
+                .trimmingCharacters(in: .whitespaces) ?? ""
+        }
+        let internalId = firstNonEmpty([raw.string("id_str"), raw.string("room_id_str"),
+                                        room.string("id_str"), room.string("id"),
+                                        raw.string("room_id"), raw.string("roomId")])
+        guard !internalId.isEmpty else { return nil }
+        let webRid = firstNonEmpty([owner.string("web_rid"), raw.string("web_rid"),
+                                    roomOwner.string("web_rid")])
+        let nickname = firstNonEmpty([owner.string("nickname"), raw.string("nickname"),
+                                      roomOwner.string("nickname"), item.string("nickname")])
+        let title = firstNonEmpty([raw.string("title"), room.string("title"),
+                                   item.string("title"), item.string("desc"), nickname])
+        let status = (raw["status"] as? NSNumber)?.intValue
+            ?? (room["status"] as? NSNumber)?.intValue
+        return Streamer(
+            platform: .douyin,
+            roomId: webRid.isEmpty ? internalId : webRid,
+            name: nickname.isEmpty ? "抖音主播" : nickname,
+            title: title.isEmpty ? "直播中" : title,
+            coverURL: firstURL(room.dict("cover")) ?? firstURL(raw.dict("cover"))
+                ?? firstURL(owner.dict("avatar_large"))
+                ?? nonEmpty(raw.string("cover_url")).flatMap { URL(string: $0) },
+            avatarURL: firstURL(owner.dict("avatar_thumb")) ?? firstURL(owner.dict("avatar_large")),
+            viewers: parseViewerCount(audienceText(raw: raw, room: room)),
+            isLive: status.map { $0 == 2 } ?? true)
+    }
+
+    /// 在线人数优先（user_count*），没有再用累计人气（total_user*）。
+    private static func audienceText(raw: [String: Any], room: [String: Any]) -> String {
+        let candidates = [
+            room.string("user_count_str"), room.dict("stats").string("user_count_str"),
+            raw.string("user_count_str"), raw.dict("stats").string("user_count_str"),
+            room.string("total_user_str"), room.dict("stats").string("total_user_str"),
+            room.dict("room_view_stats").string("display_value"),
+            raw.string("total_user_str"), raw.dict("stats").string("total_user_str"),
+        ]
+        return candidates.first { $0.contains(where: { $0.isNumber }) } ?? ""
+    }
+
+    /// 分区检索兜底：partition/search 按关键词找分区，取前 3 个分区的
+    /// 直播列表合并去重（复用分类列表 list()）。只能找到分区相关直播，
+    /// 不是按主播名/标题搜——未登录时界面会提示这一点。
+    private func searchByPartition(keyword: String, loginCookie: String?) async throws -> [Streamer] {
+        var cookie = await cookieHeader(forceRefresh: false)
+        if let loginCookie {
+            cookie = Self.mergeCookies(existing: cookie, incoming: loginCookie)
+        }
+        let query = Self.buildQuery([("keyword", keyword), ("aid", "6383")])
+        let response = try await get(
+            "https://live.douyin.com/webcast/web/partition/search/?\(query)",
+            headers: [
+                "User-Agent": Self.userAgent,
+                "Accept": "application/json, text/plain, */*",
+                "Accept-Language": "zh-CN,zh;q=0.9",
+                "Referer": "https://www.douyin.com/search/\(Self.encode(keyword))?source=switch_tab&type=live",
+                "Origin": "https://www.douyin.com",
+                "Sec-Fetch-Dest": "empty",
+                "Sec-Fetch-Mode": "cors",
+                "Sec-Fetch-Site": "same-origin",
+                "Cookie": cookie,
+            ])
+        updateCookie(from: response.setCookies)
+        guard let root = jsonObject(response.text) else { return [] }
+        let partitions = root.dict("data").array("SearchResult")
+        var merged: [Streamer] = []
+        var seen = Set<String>()
+        for entry in partitions.prefix(3) {
+            let partition = entry.dict("partition")
+            let partitionId = partition.string("id_str")
+            let partitionType = partition.string("type")
+            guard !partitionId.isEmpty, !partitionType.isEmpty else { continue }
+            let rooms = (try? await list(partition: partitionId,
+                                         partitionType: partitionType,
+                                         offset: 0, limit: 30)) ?? []
+            for room in rooms where seen.insert(room.roomId).inserted {
+                merged.append(room)
+                if merged.count >= 30 { return merged }
+            }
+        }
+        return merged
+    }
+
+    private static func cookieValue(_ cookie: String, name: String) -> String? {
+        for segment in cookie.split(separator: ";") {
+            let pair = segment.trimmingCharacters(in: .whitespaces)
+            guard let index = pair.firstIndex(of: "="), index != pair.startIndex else { continue }
+            if String(pair[..<index]) == name {
+                let value = String(pair[pair.index(after: index)...])
+                    .trimmingCharacters(in: .whitespaces)
+                return value.isEmpty ? nil : value
+            }
+        }
+        return nil
     }
 
     /// 取流：与安卓 resolveDouyinStreamUrl 一致，HLS 优先（ORIGIN 原画优先），FLV 兜底。
@@ -318,6 +677,8 @@ struct DouyinService {
         var status: Int
         var text: String
         var setCookies: [HTTPCookie]
+        /// 响应头（键已小写），搜索接口靠 x-ms-token 下发会话 token。
+        var headers: [String: String] = [:]
     }
 
     private func get(_ urlString: String, headers: [String: String]) async throws -> HTTPText {
@@ -332,7 +693,9 @@ struct DouyinService {
         }
         return HTTPText(status: http?.statusCode ?? 0,
                         text: String(data: data, encoding: .utf8) ?? "",
-                        setCookies: HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url))
+                        setCookies: HTTPCookie.cookies(withResponseHeaderFields: headerFields, for: url),
+                        headers: Dictionary(headerFields.map { ($0.key.lowercased(), $0.value) },
+                                            uniquingKeysWith: { first, _ in first }))
     }
 
     private static func buildQuery(_ params: [(String, String)]) -> String {
@@ -428,7 +791,8 @@ enum DouyinABogus {
     }
 
     /// SM3（国密哈希），安卓 ABogus.kt 内 Sm3 类的等价实现。
-    private static func sm3(_ data: [UInt8]) -> [UInt8] {
+    /// 搜索签名 DouyinSearchSign 共用同一份 SM3。
+    static func sm3(_ data: [UInt8]) -> [UInt8] {
         var reg: [UInt32] = [0x7380166F, 0x4914B2B9, 0x172442D7, 0xDA8A0600,
                              0xA96F30BC, 0x163138AA, 0xE38DEE4D, 0xB0FB0E4E]
         var message = data
@@ -594,5 +958,212 @@ enum DouyinABogus {
                      49, 50, 24, 25, 65, 66, 70, 71]
         let plaintext = order.map { UInt8(b[$0] & 0xFF) } + windowEnvList + [UInt8(checksum & 0xFF)]
         return rc4(plaintext, key: [121])
+    }
+}
+
+// MARK: - 搜索 a_bogus 签名（bdms 1.0.1.19）
+
+/// 抖音搜索接口专用签名，与上面取流/列表用的旧版 DouyinABogus 不是同一套：
+/// 搜索接口校验更严，query 必须带与请求头 UA、浏览器指纹参数
+/// （Chrome 116 / version_code 190500）配套的签名，否则回
+/// status 0 + 空 data（verify_check）。照 Focus Live
+/// `douyin_search_sign.dart` 移植（其上游为 Evil0ctal
+/// Douyin_TikTok_Download_API 的 Apache-2.0 实现，bdms.js 1.0.1.19-fix.01）。
+enum DouyinSearchSign {
+    /// 与搜索参数和 Windows UA 对齐的屏幕信息。
+    private static let browserInfo = "1920|1080|1920|1080|1920|1080|1920|1080|Win32"
+    private static let epochMs: Int64 = 1_721_836_800_000
+    private static let s3 = Array("ckdp1h4ZKsUB80/Mfvw36XIgR25+WQAlEi7NLboqYTOPuzmFjJnryx9HVGDaStCe".utf8)
+    private static let s4 = Array("Dkdpgh2ZmsQB80/MfvV36XI1R45-WUAlEixNLwoqYTOPuzKFjJnry79HbGcaStCe".utf8)
+    private static let fieldOrder = [
+        34, 44, 56, 61, 73, 29, 70, 45, 35, 49, 38, 66, 51, 68, 28, 48,
+        64, 47, 30, 71, 26, 55, 31, 69, 59, 40, 62, 63, 27, 72, 41, 74,
+        57, 52, 42, 39, 33, 67, 53, 43, 65, 46, 36, 24, 60, 32, 79, 80,
+        84, 85,
+    ]
+
+    /// 签名已经完成 URL 编码的原始 query（不含问号和 a_bogus）。
+    /// query 必须包含即将发送的 msToken，签名后不能再排序/重新编码；
+    /// userAgent 必须与实际请求头一致。返回值尚未做 URL 百分号编码。
+    static func sign(query: String, userAgent: String) -> String {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        let info = jsBytes(browserInfo)
+        let tail = jsBytes("\((now + 3) & 0xFF),")
+        var fields = [Int](repeating: 0, count: 86)
+        fields[24] = 41
+        fields[26] = Int((now - epochMs) / (1000 * 60 * 60 * 24 * 14))
+        fields[27] = 6
+        fields[28] = 3
+        fields[35] = 1
+        fields[38] = 0x21
+        fields[66] = 3
+        writeLittleEndian(&fields, offset: 29, value: now, count: 6)
+        writeLittleEndian(&fields, offset: 44, value: 14, count: 4)
+        writeLittleEndian(&fields, offset: 60, value: now - 1, count: 6)
+        writeLittleEndian(&fields, offset: 67, value: 6241, count: 4) // pageId
+        writeLittleEndian(&fields, offset: 71, value: 6383, count: 4) // aid
+        writeLittleEndian(&fields, offset: 79, value: Int64(info.count), count: 2)
+        writeLittleEndian(&fields, offset: 84, value: Int64(tail.count), count: 2)
+
+        let queryDigest = digest(query)
+        fields[48] = Int(queryDigest[9])
+        fields[49] = Int(queryDigest[18])
+        fields[51] = canary(queryDigest, start: 11, sentinel: 3, fallback: 12)
+        let bodyDigest = digest("")
+        fields[52] = Int(bodyDigest[10])
+        fields[53] = Int(bodyDigest[19])
+        fields[55] = canary(bodyDigest, start: 8, sentinel: 4, fallback: 9)
+        let uaDigest = DouyinABogus.sm3(Array(
+            base64(rc4(key: [0, 1, 14],
+                       data: jsBytes(userAgent.trimmingCharacters(in: .whitespaces))),
+                   alphabet: s3).utf8))
+        fields[56] = Int(uaDigest[11])
+        fields[57] = Int(uaDigest[21])
+        fields[59] = canary(uaDigest, start: 12, sentinel: 5, fallback: 13)
+
+        var probe = Int(Double.random(in: 0..<1) * 240)
+        if probe > 109 { probe += probe % 2 + 1 }
+        let tripwire = (Int(Double.random(in: 0..<1) * 255) & 0x4D) | 0xB2
+        let version = maskPair(1, 0) + maskPair(1, 0, low: probe, high: tripwire)
+        let ordered = fieldOrder.map { fields[$0] }
+        var checksum = 0
+        for byte in version + ordered { checksum ^= byte }
+        let payload = ordered + info.map { Int($0) } + tail.map { Int($0) } + [checksum]
+        let header = maskPair(3, 82, high: headerNoise(userAgent))
+        let sealed = rc4(key: [0xD3], data: (version + expandNoise(payload)).map { UInt8($0 & 0xFF) })
+        return base64(header.map { UInt8($0 & 0xFF) } + sealed, alphabet: s4)
+    }
+
+    /// 107 位随机字母数字 msToken（与 Focus Live 旧搜索路径策略一致）。
+    static func generateMsToken(length: Int = 107) -> String {
+        let characters = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
+        return String((0..<length).map { _ in characters.randomElement()! })
+    }
+
+    private static func writeLittleEndian(_ target: inout [Int], offset: Int,
+                                          value: Int64, count: Int) {
+        var remaining = value
+        for index in 0..<count {
+            target[offset + index] = Int(remaining % 256)
+            remaining /= 256
+        }
+    }
+
+    /// JS 字符串字节：UTF-16 code unit 大于 0xFF 时拆高低两字节。
+    private static func jsBytes(_ text: String) -> [UInt8] {
+        text.utf16.flatMap { unit -> [UInt8] in
+            unit > 0xFF ? [UInt8(unit >> 8), UInt8(unit & 0xFF)] : [UInt8(unit)]
+        }
+    }
+
+    private static func digest(_ text: String) -> [UInt8] {
+        DouyinABogus.sm3(DouyinABogus.sm3(Array((text + "dhzx").utf8)))
+    }
+
+    private static func canary(_ digest: [UInt8], start: Int, sentinel: Int, fallback: Int) -> Int {
+        for index in start..<digest.count where Int(digest[index]) != sentinel {
+            return Int(digest[index])
+        }
+        return fallback
+    }
+
+    private static func headerNoise(_ userAgent: String) -> Int {
+        let bands: [(String, Int)] = [("edg", 125), ("huawei", 170), ("firefox", 40),
+                                      ("chrome", 0), ("safari", 81)]
+        let ua = userAgent.lowercased()
+        let base = bands.first { ua.contains($0.0) }?.1 ?? 210
+        return (base + Int(Double.random(in: 0..<1) * 40)) & 0xFF
+    }
+
+    private static func maskPair(_ first: Int, _ second: Int,
+                                 low: Int? = nil, high: Int? = nil) -> [Int] {
+        let noise = Int(Double.random(in: 0..<1) * 65535)
+        let lo = (low ?? noise) & 0xFF
+        let hi = (high ?? (noise >> 8)) & 0xFF
+        return [(lo & 0xAA) | (first & 0x55),
+                (lo & 0x55) | (first & 0xAA),
+                (hi & 0xAA) | (second & 0x55),
+                (hi & 0x55) | (second & 0xAA)]
+    }
+
+    private static func expandNoise(_ payload: [Int]) -> [Int] {
+        let noiseMasks = [0x91, 0x42, 0x2C]
+        let dataMasks = [0x6E, 0xBD, 0xD3]
+        var result: [Int] = []
+        var offset = 0
+        while offset < payload.count {
+            if offset + 2 >= payload.count {
+                result.append(payload[offset])
+                if offset + 1 < payload.count && payload[offset + 1] != 0 {
+                    result.append(payload[offset + 1])
+                }
+                break
+            }
+            let noise = Int(Double.random(in: 0..<1) * 1000) & 0xFF
+            for index in 0..<3 {
+                result.append((noise & noiseMasks[index])
+                              | (payload[offset + index] & dataMasks[index]))
+            }
+            result.append((payload[offset] & noiseMasks[0])
+                          | (payload[offset + 1] & noiseMasks[1])
+                          | (payload[offset + 2] & noiseMasks[2]))
+            offset += 3
+        }
+        return result
+    }
+
+    /// SDK 变体 RC4：S 盒降序初始化，密钥调度包含乘法（与旧版签名不同）。
+    private static func rc4(key: [Int], data: [UInt8]) -> [UInt8] {
+        var box = (0..<256).map { 255 - $0 }
+        var j = 0
+        for i in 0..<256 {
+            j = (j * box[i] + j + key[i % key.count]) & 0xFF
+            box.swapAt(i, j)
+        }
+        var i = 0
+        j = 0
+        return data.map { byte in
+            i = (i + 1) & 0xFF
+            j = (j + box[i]) & 0xFF
+            box.swapAt(i, j)
+            return byte ^ UInt8(box[(box[i] + box[j]) & 0xFF])
+        }
+    }
+
+    /// 标准 base64 后按自定义字母表逐字映射（填充 "=" 保留）。
+    private static func base64(_ data: [UInt8], alphabet: [UInt8]) -> String {
+        let standard = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".utf8)
+        var mapping: [UInt8: UInt8] = [:]
+        for (index, byte) in standard.enumerated() { mapping[byte] = alphabet[index] }
+        let encoded = Data(data).base64EncodedString()
+        return String(decoding: encoded.utf8.map { mapping[$0] ?? $0 }, as: UTF8.self)
+    }
+}
+
+/// 搜索 msToken 会话缓存：同一账号（cookie 快照）复用同一个 token，
+/// 签名与 Cookie 必须一致，每次请求都换新会被服务端判会话不一致；
+/// 服务端 x-ms-token 下发的新 token 覆盖缓存。
+final class DouyinSearchMsToken: @unchecked Sendable {
+    static let shared = DouyinSearchMsToken()
+    private let lock = NSLock()
+    private var token = ""
+    private var owner = ""
+
+    func resolve(cookie: String, refresh: Bool, fromCookie: String?) -> String {
+        if let fromCookie, !fromCookie.isEmpty { return fromCookie }
+        lock.lock()
+        defer { lock.unlock() }
+        if refresh || token.isEmpty || owner != cookie {
+            token = DouyinSearchSign.generateMsToken()
+            owner = cookie
+        }
+        return token
+    }
+
+    func store(_ issued: String, cookie: String) {
+        lock.lock()
+        token = issued
+        owner = cookie
+        lock.unlock()
     }
 }

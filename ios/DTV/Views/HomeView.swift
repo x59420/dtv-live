@@ -185,7 +185,8 @@ struct HomeView: View {
     @Environment(LibraryStore.self) private var library
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
-    @State private var platform: Platform = .bilibili
+    /// 当前平台持久化：搜索页读同一 key，把该平台结果分组排第一。
+    @AppStorage("homePlatform") private var platform: Platform = .bilibili
     @State private var items: [Streamer] = []
     @State private var error: String?
     @State private var loading = false

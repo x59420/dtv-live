@@ -2,8 +2,9 @@ import SwiftUI
 
 /// 搜索：五平台（哔哩哔哩/抖音/斗鱼/虎牙/快手）一次并发搜完，
 /// 结果按平台分组展示，不再切换平台；单平台失败只在底部提示，
-/// 不影响其他平台结果。抖音仍是按房间号查（无关键词搜索），
-/// 输关键词时抖音多半无结果/失败，属正常，不单独报错遮挡。
+/// 不影响其他平台结果。抖音登录后按主播名/标题搜，未登录只能
+/// 分区检索兜底，降级提示（notice）跟在抖音分组下/空状态里，
+/// 不当失败处理，有分区结果照常展示。
 struct SearchView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -15,17 +16,28 @@ struct SearchView: View {
     @State private var searchTask: Task<Void, Never>?
     @State private var generation = 0
     @AppStorage("searchHistory") private var historyRaw = ""
+    /// 首页当前平台（HomeView 同 key 写入）：其结果分组排第一，其余顺序不变。
+    @AppStorage("homePlatform") private var currentPlatform: Platform = .bilibili
     @State private var confirmClearHistory = false
 
     private var history: [String] {
         historyRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
     private var resultSections: [PlatformSearchSection] {
-        sections.filter { !$0.items.isEmpty }
+        let visible = sections.filter { !$0.items.isEmpty }
+        return visible.filter { $0.platform == currentPlatform }
+            + visible.filter { $0.platform != currentPlatform }
     }
     private var failedPlatforms: [Platform] {
         sections.filter { $0.error != nil }.map(\.platform)
     }
+    /// 降级提示（如抖音未登录只能分区检索）：有结果的分组内已展示，
+    /// 这里只收无结果分组的，免得抖音空结果时提示被吞掉。
+    private var emptyNotices: [PlatformSearchSection] {
+        sections.filter { $0.items.isEmpty && $0.notice != nil }
+    }
+    /// 抖音是否已登录（决定空状态文案；进页时刷新，登录页回来能更新）。
+    @State private var douyinLoggedIn = false
     private var allFailed: Bool {
         searched && !sections.isEmpty && sections.allSatisfy { $0.error != nil }
     }
@@ -45,6 +57,11 @@ struct SearchView: View {
                                             .font(.subheadline)
                                             .foregroundStyle(.secondary)
                                     }
+                                    if let notice = section.notice {
+                                        Label(notice, systemImage: "info.circle")
+                                            .font(.footnote)
+                                            .foregroundStyle(.secondary)
+                                    }
                                     LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
                                               alignment: .top, spacing: 20) {
                                         ForEach(section.items) { streamer in
@@ -54,6 +71,12 @@ struct SearchView: View {
                                         }
                                     }
                                 }
+                            }
+                            ForEach(emptyNotices) { section in
+                                Label("\(section.platform.rawValue)：\(section.notice ?? "")",
+                                      systemImage: "info.circle")
+                                    .font(.footnote)
+                                    .foregroundStyle(.secondary)
                             }
                             if !failedPlatforms.isEmpty {
                                 HStack(spacing: 8) {
@@ -91,7 +114,7 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
-            .searchable(text: $keyword, prompt: "搜索五平台主播（抖音输房间号）")
+            .searchable(text: $keyword, prompt: "搜索五平台主播/标题")
             .searchSuggestions {
                 ForEach(history.filter { keyword.isEmpty || $0.localizedStandardContains(keyword) }, id: \.self) { entry in
                     Label(entry, systemImage: "clock.arrow.circlepath").searchCompletion(entry)
@@ -118,7 +141,18 @@ struct SearchView: View {
                         Button("重试") { startSearch() }.buttonStyle(.glassProminent)
                     }
                 } else if searched && resultSections.isEmpty {
-                    if failedPlatforms.isEmpty {
+                    if !emptyNotices.isEmpty {
+                        ContentUnavailableView {
+                            Label("没有结果", systemImage: "magnifyingglass")
+                        } description: {
+                            Text((emptyNotices.map { "\($0.platform.rawValue)：\($0.notice ?? "")" }
+                                + (failedPlatforms.isEmpty ? []
+                                   : ["\(failedPlatforms.map(\.rawValue).joined(separator: "、"))搜索失败，可重试。"]))
+                                .joined(separator: "\n"))
+                        } actions: {
+                            Button("重试") { startSearch() }.buttonStyle(.glassProminent)
+                        }
+                    } else if failedPlatforms.isEmpty {
                         ContentUnavailableView.search(text: keyword)
                     } else {
                         ContentUnavailableView {
@@ -131,13 +165,16 @@ struct SearchView: View {
                     }
                 } else if !searched && history.isEmpty {
                     ContentUnavailableView("搜索主播", systemImage: "magnifyingglass",
-                                           description: Text("输入关键词，一次搜索五个平台"))
+                                           description: Text(douyinLoggedIn
+                                               ? "输入主播名或标题关键词，一次搜索五个平台"
+                                               : "输入主播名或标题关键词，一次搜索五个平台；抖音未登录时只能按分区检索，登录后可按主播名/标题搜索"))
                 }
             }
             .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory, titleVisibility: .visible) {
                 Button("清空", role: .destructive) { historyRaw = "" }
                 Button("取消", role: .cancel) { }
             }
+            .onAppear { douyinLoggedIn = LoginService.shared.hasLogin(.douyin) }
             .onChange(of: keyword) { _, value in
                 if value.isEmpty { clearResults() }
             }

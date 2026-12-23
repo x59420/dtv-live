@@ -89,6 +89,7 @@ struct PlayerView: View {
             }
         }
         .background(isFullscreen ? Color.black : Color(.systemBackground))
+        .ignoresSafeArea(edges: isFullscreen ? .all : [])
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.hidden, for: .tabBar)
@@ -149,6 +150,11 @@ struct PlayerView: View {
         }
         .onChange(of: engine.failure) { _, failure in
             if failure != nil { scheduleRecovery() }
+        }
+        .onChange(of: engine.videoAspect) { _, _ in
+            // 进全屏时还没拿到视频尺寸（默认 16:9 先横屏），
+            // 尺寸后到若是竖屏流，立即转回竖屏，反之亦然。
+            if isFullscreen { applyOrientation() }
         }
         .onChange(of: playerVolume) { _, value in engine.setVolume(Float(value)) }
         .onChange(of: audioOnly) { _, value in engine.setAudioOnly(value) }
@@ -239,7 +245,7 @@ struct PlayerView: View {
             recoveryTask?.cancel(); recoveryTask = nil
             sleepTask?.cancel(); sleepTask = nil
             danmakuService.stop()
-            setFullscreen(false)
+            if isFullscreen { setFullscreen(false) }
             stopTask?.cancel()
             stopTask = Task {
                 try? await Task.sleep(for: .seconds(1))
@@ -317,7 +323,7 @@ struct PlayerView: View {
                     Spacer()
                 }
                 .padding(.leading, 12)
-                .padding(.bottom, controlsVisible ? 64 : 12)
+                .padding(.bottom, controlsVisible ? 52 : 12)
             }
             if controlsVisible {
                 VStack {
@@ -328,7 +334,7 @@ struct PlayerView: View {
             }
         }
         .aspectRatio(isFullscreen ? nil : engine.videoAspect, contentMode: .fit)
-        .frame(maxHeight: isFullscreen ? .infinity : nil)
+        .frame(maxWidth: .infinity, maxHeight: isFullscreen ? .infinity : nil)
         .clipped()
         .contentShape(Rectangle())
         .onTapGesture {
@@ -379,23 +385,29 @@ struct PlayerView: View {
     }
 
     private var controlsBar: some View {
-        HStack(spacing: 8) {
+        // 胶囊矮版：图标按钮 34x38、间距收紧，给清晰度留够横向宽度；
+        // 清晰度/线路文字固定单行不换行（此前被挤成竖排并撑高胶囊）。
+        HStack(spacing: 2) {
             Button(engine.isPlaying ? "暂停" : "播放",
                    systemImage: engine.isPlaying ? "pause.fill" : "play.fill") {
                 engine.togglePlay()
                 scheduleHideControls()
             }
             .labelStyle(.iconOnly)
-            .frame(minWidth: 44, minHeight: 44)
+            .frame(width: 34, height: 38)
             if let line = currentLine, !line.qualities.isEmpty {
                 Menu {
                     Picker("画质", selection: qualityBinding) {
                         ForEach(line.qualities) { quality in Text(quality.label).tag(quality.id) }
                     }
                 } label: {
-                    Text(qualityLabel).font(.caption.weight(.semibold))
+                    Text(qualityLabel)
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .frame(minHeight: 44)
+                .frame(height: 38)
+                .layoutPriority(1)
                 .disabled(switching)
             }
             if let options, options.lines.count > 1 {
@@ -404,38 +416,43 @@ struct PlayerView: View {
                         ForEach(options.lines) { line in Text(line.label).tag(line.id) }
                     }
                 } label: {
-                    Text(currentLine?.label ?? "线路").font(.caption.weight(.semibold))
+                    Text(currentLine?.label ?? "线路")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
-                .frame(minHeight: 44)
+                .frame(height: 38)
+                .layoutPriority(1)
                 .disabled(switching)
             }
-            Spacer()
+            Spacer(minLength: 4)
             Button("发弹幕", systemImage: "paperplane") {
                 showSendDanmaku = true
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            .labelStyle(.iconOnly).frame(width: 34, height: 38)
             Button(danmakuEnabled ? "关弹幕" : "开弹幕",
                    systemImage: danmakuEnabled ? "captions.bubble.fill" : "captions.bubble") {
                 danmakuEnabled.toggle()
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            .labelStyle(.iconOnly).frame(width: 34, height: 38)
             Button("小窗", systemImage: "pip") { engine.startPiP() }
-                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                .labelStyle(.iconOnly).frame(width: 34, height: 38)
             Button("播放设置", systemImage: "slider.horizontal.3") { showSettings = true }
-                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+                .labelStyle(.iconOnly).frame(width: 34, height: 38)
             Button(isFullscreen ? "退出全屏" : "全屏",
                    systemImage: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                 setFullscreen(!isFullscreen)
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            .labelStyle(.iconOnly).frame(width: 34, height: 38)
         }
         .foregroundStyle(.white)
-        .padding(.horizontal, 12)
+        .frame(height: 38)
+        .padding(.horizontal, 6)
         .background(.ultraThinMaterial, in: Capsule())
-        .padding(.horizontal, 12).padding(.bottom, 10)
+        .padding(.horizontal, 10).padding(.bottom, 8)
     }
 
     private var onlineText: String {
@@ -508,10 +525,20 @@ struct PlayerView: View {
 
     private func setFullscreen(_ fullscreen: Bool) {
         isFullscreen = fullscreen
-        AppDelegate.orientationMask = fullscreen ? .landscape : .portrait
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: fullscreen ? .landscape : .portrait))
-        scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        applyOrientation()
+    }
+
+    /// 全屏方向按流宽高：横屏流（宽>高）才横屏，竖屏流保持竖屏铺满；
+    /// 非全屏一律竖屏。方向白名单在 Info.plist/project.yml 含横屏，
+    /// 实际允许范围由 AppDelegate.orientationMask 收窄。
+    private func applyOrientation() {
+        let landscape = isFullscreen && engine.videoAspect > 1
+        let mask: UIInterfaceOrientationMask = landscape ? .landscape : .portrait
+        AppDelegate.orientationMask = mask
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
+        }
     }
 
     private func switchToNextLine() {

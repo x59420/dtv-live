@@ -159,18 +159,22 @@ final class PlayerEngine {
         startWatchdog()
     }
 
-    /// 无画面看门狗：play 后 10 秒仍无视频尺寸判定黑屏并提示换线。
+    /// 无画面看门狗：每秒查视频尺寸，拿到即更新宽高比（全屏方向靠它
+    /// 区分竖屏/横屏流，不能等 10 秒）；10 秒仍无尺寸判定黑屏提示换线。
     private func startWatchdog() {
         watchdogTask?.cancel()
         watchdogTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(10))
-            guard let self, !Task.isCancelled, self.kind == .vlc,
-                  let player = self.vlcPlayer else { return }
-            if player.videoSize != .zero {
-                self.videoAspect = player.videoSize.width / max(player.videoSize.height, 1)
-                return
+            for _ in 0..<10 {
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !Task.isCancelled, self.kind == .vlc,
+                      let player = self.vlcPlayer else { return }
+                if player.videoSize != .zero {
+                    self.videoAspect = player.videoSize.width / max(player.videoSize.height, 1)
+                    return
+                }
             }
-            guard player.isPlaying else { return }
+            guard let self, !Task.isCancelled, self.kind == .vlc,
+                  let player = self.vlcPlayer, player.isPlaying else { return }
             self.failure = "长时间无画面，可在播放设置换线路"
             self.note = self.failure
         }

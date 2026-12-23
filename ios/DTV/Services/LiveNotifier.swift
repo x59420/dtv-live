@@ -34,10 +34,15 @@ enum LiveNotifier {
     static func registerBackgroundRefresh() {
         BGTaskScheduler.shared.register(forTaskWithIdentifier: backgroundTaskId, using: nil) { task in
             scheduleBackgroundRefresh()
-            nonisolated(unsafe) let bgTask = task
+            // BGTask 非 Sendable，用盒子带进 MainActor 任务（只在主线程调完成）。
+            final class TaskBox: @unchecked Sendable {
+                let task: BGTask
+                init(_ task: BGTask) { self.task = task }
+            }
+            let bgTask = TaskBox(task)
             let work = Task { @MainActor in
                 await LibraryStore().refreshFollows(force: true)
-                bgTask.setTaskCompleted(success: true)
+                bgTask.task.setTaskCompleted(success: true)
             }
             task.expirationHandler = { work.cancel() }
         }

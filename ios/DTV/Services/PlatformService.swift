@@ -108,7 +108,8 @@ struct PlatformService {
         case .huya:
             return try await HuyaService.shared.search(keyword: keyword)
         case .douyin:
-            // 安卓抖音搜索即按 web_rid（房间号）进房查，没有关键词搜索。
+            // 抖音关键词搜索：登录后按主播名/标题搜，未登录分区检索兜底；
+            // 降级提示（notice）只在 searchAll 的分组里带给界面，这里只要结果。
             return try await DouyinService.shared.search(keyword: keyword)
         case .kuaishou:
             return try await KuaishouService.shared.search(keyword: keyword)
@@ -117,12 +118,18 @@ struct PlatformService {
 
     /// 五平台并发搜索：每平台独立成组，单平台抛错只记在自己组里，
     /// 不影响其他平台；结果按 Platform.allCases 顺序返回
-    /// （哔哩哔哩/抖音/斗鱼/虎牙/快手）。抖音仍按房间号查。
+    /// （哔哩哔哩/抖音/斗鱼/虎牙/快手）。抖音未登录/登录失效时降级
+    /// 分区检索，提示文案记在分组 notice 里（不是失败，有结果照常展示）。
     func searchAll(keyword: String) async -> [PlatformSearchSection] {
         await withTaskGroup(of: PlatformSearchSection.self) { group in
             for platform in Platform.allCases {
                 group.addTask {
                     do {
+                        if platform == .douyin {
+                            let outcome = try await DouyinService.shared.searchOutcome(keyword: keyword)
+                            return PlatformSearchSection(platform: platform, items: outcome.items,
+                                                         error: nil, notice: outcome.notice)
+                        }
                         let items = try await PlatformService.shared.search(platform, keyword: keyword)
                         return PlatformSearchSection(platform: platform, items: items, error: nil)
                     } catch {
@@ -324,10 +331,12 @@ struct PlatformService {
 }
 
 /// 单平台搜索结果组：items 为空且 error 非空表示该平台搜索失败，
-/// items 为空且 error 为空表示搜到了但无结果。
+/// items 为空且 error 为空表示搜到了但无结果。notice 是降级提示
+/// （如抖音未登录只能分区检索），与 error 不同：有结果时也展示。
 struct PlatformSearchSection: Identifiable, Sendable {
     let platform: Platform
     let items: [Streamer]
     let error: String?
+    var notice: String? = nil
     var id: Platform { platform }
 }

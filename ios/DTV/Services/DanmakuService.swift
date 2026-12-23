@@ -290,7 +290,7 @@ final class DanmakuService {
             req.writeString(tag: 1, guid)
             req.writeString(tag: 2, huyaUA)
             req.writeString(tag: 3, appSrc)
-            return Self.huyaWupCommand(servant: "launch", func: "wsLaunch",
+            return Self.huyaWupCommand(servant: "launch", function: "wsLaunch",
                                        reqBody: req.data, requestId: 1)
         }
         func sendFrame() -> Data {
@@ -323,7 +323,7 @@ final class DanmakuService {
             req.writeStructList(tag: 9, [])
             req.writeStruct(tag: 10, scene.data)
             req.writeInt32(tag: 11, 0)
-            return Self.huyaWupCommand(servant: "liveui", func: "sendMessage",
+            return Self.huyaWupCommand(servant: "liveui", function: "sendMessage",
                                        reqBody: req.data, requestId: 2)
         }
 
@@ -363,7 +363,7 @@ final class DanmakuService {
             }
             guard frame.cmd == 4,
                   let response = Self.huyaWupResponse(frame.data) else { continue }
-            if response.func == "wsLaunch", waitingLaunch {
+            if response.function == "wsLaunch", waitingLaunch {
                 waitingLaunch = false
                 if let rspBytes = response.map["tRsp"] {
                     var wrap = TarsInput(rspBytes)
@@ -378,7 +378,7 @@ final class DanmakuService {
                 try await socket.send(verifyFrame())
                 continue
             }
-            if response.func == "sendMessage", sent {
+            if response.function == "sendMessage", sent {
                 if let retBytes = response.map[""] {
                     var ret = TarsInput(retBytes)
                     let code = ret.readInt32(tag: 0, defaultValue: 0)
@@ -982,7 +982,7 @@ extension DanmakuService {
         // 注册后拉礼物目录（6501 礼物名/图标靠它补齐），失败不影响弹幕。
         if huyaGiftCatalog.isEmpty {
             try? await socket.send(Self.huyaWupCommand(
-                servant: "PropsUIServer", func: "getPropsList",
+                servant: "PropsUIServer", function: "getPropsList",
                 reqBody: Self.huyaPropsListReqBody()))
         }
         onReady()
@@ -1119,16 +1119,16 @@ extension DanmakuService {
     // MARK: 虎牙 WUP（礼物目录 / 醒目留言板）
 
     /// WUP 请求帧：WebSocketCommand{3, 长度前缀 + RequestPacket v3}。
-    fileprivate static func huyaWupCommand(servant: String, func name: String,
+    fileprivate static func huyaWupCommand(servant: String, function name: String,
                                            reqBody: Data, requestId: Int = 0) -> Data {
         var command = TarsOutput()
         command.writeInt32(tag: 0, 3)
-        command.writeBytes(tag: 1, huyaWupPacket(servant: servant, func: name,
+        command.writeBytes(tag: 1, huyaWupPacket(servant: servant, function: name,
                                                  reqBody: reqBody, requestId: requestId))
         return command.data
     }
 
-    fileprivate static func huyaWupPacket(servant: String, func name: String,
+    fileprivate static func huyaWupPacket(servant: String, function name: String,
                                           reqBody: Data, requestId: Int = 0) -> Data {
         var reqWrap = TarsOutput()
         reqWrap.writeStruct(tag: 0, reqBody)
@@ -1152,7 +1152,7 @@ extension DanmakuService {
     }
 
     /// WUP 响应 vData -> (func 名, sBuffer map)。
-    fileprivate static func huyaWupResponse(_ vData: Data) -> (func: String, map: [String: Data])? {
+    fileprivate static func huyaWupResponse(_ vData: Data) -> (function: String, map: [String: Data])? {
         guard vData.count > 4 else { return nil }
         var packet = TarsInput(Data(vData.dropFirst(4)))
         _ = packet.readInt32(tag: 1, defaultValue: 0)
@@ -1187,7 +1187,7 @@ extension DanmakuService {
     fileprivate static func huyaParsePropsList(_ vData: Data)
         -> [Int: (name: String, iconURL: URL?, priceYb: Int)]? {
         guard let response = huyaWupResponse(vData),
-              response.func.isEmpty || response.func == "getPropsList",
+              response.function.isEmpty || response.function == "getPropsList",
               let rspBytes = response.map["tRsp"] else { return nil }
         var wrap = TarsInput(rspBytes)
         guard let rspBody = wrap.readStructRaw(tag: 0) else { return nil }
@@ -1313,7 +1313,7 @@ extension DanmakuService {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         request.httpBody = Self.huyaWupPacket(servant: "wupui",
-                                              func: "getHeadLineMessageBoard", reqBody: req.data)
+                                              function: "getHeadLineMessageBoard", reqBody: req.data)
         request.setValue(sdkUA, forHTTPHeaderField: "User-Agent")
         request.setValue("https://www.huya.com", forHTTPHeaderField: "Origin")
         request.setValue("https://www.huya.com", forHTTPHeaderField: "Referer")
