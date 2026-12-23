@@ -38,13 +38,19 @@ struct StreamerRow: View {
 struct CoverImage: View {
     let streamer: Streamer
     var body: some View {
-        AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Rectangle().fill(.quaternary)
-                .overlay { Image(systemName: "play.tv").foregroundStyle(.secondary) }
-        }
-        .accessibilityHidden(true)
+        // 尺寸由外层 frame/aspectRatio 决定，图片只填充裁剪，
+        // 不能让原图尺寸反过来撑大卡片（抖音竖版封面会撑爆网格）。
+        Color.clear
+            .overlay {
+                AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Rectangle().fill(.quaternary)
+                        .overlay { Image(systemName: "play.tv").foregroundStyle(.secondary) }
+                }
+            }
+            .clipped()
+            .accessibilityHidden(true)
     }
 }
 
@@ -54,9 +60,8 @@ struct StreamerCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             CoverImage(streamer: streamer)
-                .aspectRatio(16 / 9, contentMode: .fill)
+                .aspectRatio(16 / 9, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 4) {
@@ -188,7 +193,7 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), spacing: 20) {
+                LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), alignment: .top, spacing: 20) {
                     ForEach(items) { streamer in
                         NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
                             .buttonStyle(.plain)
@@ -198,7 +203,7 @@ struct HomeView: View {
                             }
                     }
                 }
-                .padding(.horizontal).padding(.top, 8).padding(.bottom, 24)
+                .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                 if loadingMore {
                     ProgressView().padding()
                 } else if loadMoreError != nil, !items.isEmpty {
