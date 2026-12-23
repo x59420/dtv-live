@@ -10,8 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.material3.TextButton
-import androidx.compose.foundation.layout.heightIn
+import top.yukonga.miuix.kmp.basic.TextButton
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -23,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -178,7 +176,7 @@ private fun MiuixCreditsPage(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) { androidx.compose.material3.Text("‹ 返回") }
+            TextButton(text = "‹ 返回", onClick = onBack)
             top.yukonga.miuix.kmp.basic.Text(
                 "鸣谢",
                 style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.title3,
