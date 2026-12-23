@@ -1,41 +1,5 @@
 import SwiftUI
 
-/// 底部确认弹层：标题、红色破坏性按钮、取消按钮。
-/// 不用 confirmationDialog——它在 iOS 26 上变成锚点不对的气泡。
-struct DestructiveConfirmSheet: View {
-    let title: String
-    let confirmTitle: String
-    let onConfirm: () -> Void
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        VStack(spacing: 12) {
-            Text(title)
-                .font(.headline)
-                .padding(.top, 20)
-            Button(role: .destructive) {
-                onConfirm()
-                dismiss()
-            } label: {
-                Text(confirmTitle)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 14)
-            }
-            .background(Color(.secondarySystemGroupedBackground),
-                        in: RoundedRectangle(cornerRadius: 14))
-            Button("取消") { dismiss() }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .background(Color(.secondarySystemGroupedBackground),
-                            in: RoundedRectangle(cornerRadius: 14))
-        }
-        .padding(.horizontal, 16)
-        .padding(.bottom, 16)
-        .presentationDetents([.height(230)])
-        .presentationDragIndicator(.visible)
-    }
-}
-
 /// 搜索：五平台（哔哩哔哩/抖音/斗鱼/虎牙/快手）一次并发搜完，
 /// 结果按平台分组展示，不再切换平台；单平台失败只在底部提示，
 /// 不影响其他平台结果。抖音登录后按主播名/标题搜，未登录只能
@@ -162,6 +126,11 @@ struct SearchView: View {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("清空历史", systemImage: "trash") { confirmClearHistory = true }
                             .labelStyle(.iconOnly)
+                            .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory,
+                                                titleVisibility: .visible) {
+                                Button("清空", role: .destructive) { historyRaw = "" }
+                                Button("取消", role: .cancel) { }
+                            }
                     }
                 }
             }
@@ -204,11 +173,6 @@ struct SearchView: View {
                                            description: Text(douyinLoggedIn
                                                ? "输入主播名或标题关键词，一次搜索五个平台"
                                                : "输入主播名或标题关键词，一次搜索五个平台；抖音未登录时只能按分区检索，登录后可按主播名/标题搜索"))
-                }
-            }
-            .sheet(isPresented: $confirmClearHistory) {
-                DestructiveConfirmSheet(title: "清空搜索历史？", confirmTitle: "清空") {
-                    historyRaw = ""
                 }
             }
             .onAppear { douyinLoggedIn = LoginService.shared.hasLogin(.douyin) }
@@ -448,6 +412,14 @@ struct LibraryView: View {
                     if kind == .recent && !library.recent.isEmpty {
                         Button("清空", systemImage: "trash") { confirmClearRecent = true }
                             .labelStyle(.iconOnly)
+                            .confirmationDialog("清空最近观看？", isPresented: $confirmClearRecent,
+                                                titleVisibility: .visible) {
+                                Button("清空", role: .destructive) {
+                                    clearedRecent = library.recent
+                                    library.clearRecent()
+                                }
+                                Button("取消", role: .cancel) { }
+                            }
                     }
                 }
             }
@@ -460,12 +432,6 @@ struct LibraryView: View {
                                            systemImage: kind == .recent ? "clock" : "heart")
                 } else if filtering, visibleItems.isEmpty, visiblePinned.isEmpty {
                     ContentUnavailableView.search(text: filterText)
-                }
-            }
-            .sheet(isPresented: $confirmClearRecent) {
-                DestructiveConfirmSheet(title: "清空最近观看？", confirmTitle: "清空") {
-                    clearedRecent = library.recent
-                    library.clearRecent()
                 }
             }
             .refreshable {
