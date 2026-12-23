@@ -20,7 +20,6 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -464,7 +463,7 @@ private fun MiuixAppContent(state: AppState) {
             runCatching {
                 snackbarHostState.showSnackbar(
                     msg,
-                    duration = top.yukonga.miuix.kmp.basic.SnackbarDuration.Custom(1800),
+                    duration = top.yukonga.miuix.kmp.basic.SnackbarDuration.Custom(1800L),
                 )
             }
         }
@@ -1483,16 +1482,12 @@ fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modi
     val c = miuixColors()
     // Miuix card form: cover on top, title/name in their own info area
     // below it (card surface), not overlaid on the photo.
-    // Long press (follow page menu) goes through combinedClickable on the
-    // card itself so click and long press share one gesture detector;
-    // the Card's own onClick is then disabled to avoid double handling.
+    // Long press (follow page menu) uses the Card's own onLongPress.
     Card(
-        modifier = modifier.fillMaxWidth().then(
-            if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            else Modifier,
-        ),
+        modifier = modifier.fillMaxWidth(),
         insideMargin = PaddingValues(0.dp),
-        onClick = if (onLongClick != null) null else onClick,
+        onClick = onClick,
+        onLongPress = onLongClick,
     ) {
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
