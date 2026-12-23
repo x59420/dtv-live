@@ -1711,9 +1711,16 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
             overscrollEffect = null,
         ) {
             item(span = { GridItemSpan(2) }) {
+                // Miuix card spec: pinned section sits on a Card surface
+                // (same container colour/corner as other cards), not bare
+                // on the page background.
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SmallTitle("置顶主播")
-                    MiuixPinnedRow(state, pinnedRooms, pickerAnchor, onOpen = { state.openPlayer(it) })
+                    Card(Modifier.fillMaxWidth()) {
+                        Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                            MiuixPinnedRow(state, pinnedRooms, pickerAnchor, onOpen = { state.openPlayer(it) })
+                        }
+                    }
                 }
             }
             if (live.isNotEmpty()) {
