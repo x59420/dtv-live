@@ -128,3 +128,17 @@ dependencies {
     // KernelSU's predictive-back toggle flips ApplicationInfo.setEnableOnBackInvokedCallback
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
 }
+
+// TEMP diagnostic: surface Kotlin compile errors as workflow annotations
+tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
+    logging.addStandardErrorListener { line ->
+        if (line.startsWith("e:") || line.contains("error:")) {
+            println("::error::" + line.replace("%", "%25").replace("\n", "%0A"))
+        }
+    }
+    logging.addStandardOutputListener { line ->
+        if (line.startsWith("e:") || line.contains("error:")) {
+            println("::error::" + line.replace("%", "%25").replace("\n", "%0A"))
+        }
+    }
+}
