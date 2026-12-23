@@ -2166,33 +2166,15 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                     )
                 }
                 item(span = { GridItemSpan(2) }) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CategoryTabs(
-                            tabs = group.cates.map { it.name },
-                            selectedIndex = cateIdx(sel.cate, group),
-                            onSelect = { idx ->
-                                state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), idx, null))
-                            },
-                            modifier = Modifier.weight(1f),
-                        )
-                        // Morph anchor, same wiring as the home add
-                        // button: whole glass circle grows into the
-                        // category popup and shrinks back on close. No
-                        // backdrop: inside the page layerBackdrop
-                        // capture sampling is skipped; the popup panel
-                        // itself samples the page backdrop.
-                        GlassIconButton(
-                            onClick = { state.showCateSheet = true },
-                            modifier = Modifier.glassPopupAnchor(cateAnchor, cornerRadius = 22.dp),
-                        ) {
-                            Icon(
-                                MiuixIcons.Symbol.GridView.toImageVector(),
-                                contentDescription = "全部类型",
-                                tint = miuixColors().onBackground,
-                                modifier = Modifier.size(28.dp).glassPopupAnchorContent(cateAnchor),
-                            )
-                        }
-                    }
+                    // Categories are horizontal scroll tabs only; the
+                    // top category-grid entry is removed.
+                    CategoryTabs(
+                        tabs = group.cates.map { it.name },
+                        selectedIndex = cateIdx(sel.cate, group),
+                        onSelect = { idx ->
+                            state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), idx, null))
+                        },
+                    )
                 }
                 val douyuSubs = if (platform == Platform.DOUYU && state.remoteSubs.isNotEmpty()) listOf("全部") + state.remoteSubs.map { it.name } else emptyList()
                 if (douyuSubs.isNotEmpty()) {
