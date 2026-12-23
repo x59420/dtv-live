@@ -338,7 +338,7 @@ struct PlayerView: View {
                 .transition(.opacity)
             }
         }
-        .aspectRatio(isFullscreen ? nil : engine.videoAspect, contentMode: .fit)
+        .aspectRatio(isFullscreen ? nil : min(max(engine.videoAspect, 0.3), 3), contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: isFullscreen ? .infinity : nil)
         .clipped()
         .contentShape(Rectangle())
@@ -848,15 +848,15 @@ struct DanmakuOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let laneHeight = CGFloat(fontSize) + 10
+            let laneHeight = CGFloat(min(max(fontSize, 11), 24)) + 10
             let areaHeight: CGFloat = switch position {
             case "full": proxy.size.height * 0.9
             case "bottom": proxy.size.height * 0.35
             default: proxy.size.height * 0.6
             }
-            let laneCount = max(3, Int(areaHeight / laneHeight))
+            let laneCount = min(max(3, Int(areaHeight / laneHeight)), 12)
             let topOffset: CGFloat = position == "bottom" ? proxy.size.height * 0.6 : 0
-            let velocity = max(proxy.size.width, 1) * 1.2 / CGFloat(max(speed, 1))
+            let velocity = max(proxy.size.width, 1) * 1.2 / CGFloat(min(max(speed, 4), 14))
             TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (savingPower ? 0.5 : nil),
                                     paused: reduceMotion)) { timeline in
                 if reduceMotion {

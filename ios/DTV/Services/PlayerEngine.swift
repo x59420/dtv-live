@@ -175,8 +175,11 @@ final class PlayerEngine {
                 try? await Task.sleep(for: .seconds(1))
                 guard let self, !Task.isCancelled, self.kind == .vlc,
                       let player = self.vlcPlayer else { return }
-                if player.videoSize != .zero {
-                    self.videoAspect = player.videoSize.width / max(player.videoSize.height, 1)
+                let size = player.videoSize
+                if size.width > 0, size.height > 0 {
+                    // 宽高比异常（0/NaN）会让 SwiftUI aspectRatio 布局崩，
+                    // 只接受合理范围，竖屏流约 0.56、横屏约 1.78。
+                    self.videoAspect = min(max(size.width / size.height, 0.3), 3)
                     return
                 }
             }
@@ -194,6 +197,13 @@ final class PlayerEngine {
         if view !== pipDrawableView {
             vlcView = view
             prepareFLVPiP(sourceView: view)
+            if pipController == nil {
+                // 视图还没上屏时上面会跳过，下一帧补建（自动小窗靠预建）。
+                DispatchQueue.main.async { [weak self, weak view] in
+                    guard let self, let view, self.vlcView === view else { return }
+                    self.prepareFLVPiP(sourceView: view)
+                }
+            }
             // PiP 进行中 SwiftUI 更新别把 drawable 从小窗抢回播放页。
             if pipController?.isPictureInPictureActive == true { return }
         }
@@ -248,7 +258,7 @@ final class PlayerEngine {
         Task { [weak self] in
             for await size in item.publisher(for: \.presentationSize).values {
                 guard let self, size.width > 0, size.height > 0 else { continue }
-                self.videoAspect = size.width / size.height
+                self.videoAspect = min(max(size.width / size.height, 0.3), 3)
             }
         }
     }
@@ -389,7 +399,10 @@ final class PlayerEngine {
     /// canStartPictureInPictureAutomaticallyFromInline 才能在切后台时
     /// 自动进小窗（临时建的控制器来不及）。
     private func prepareFLVPiP(sourceView: UIView) {
-        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        // 源视图还没进窗口时建 PiP 控制器会抛异常闪退（进播放页即崩），
+        // 等视图上屏后再预建；startPiP 时也会补建。
+        guard sourceView.window != nil,
+              AVPictureInPictureController.isPictureInPictureSupported() else { return }
         if pipController != nil, pipSourceView === sourceView { return }
         pipSourceView = sourceView
         let contentView = UIView()
