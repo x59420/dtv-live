@@ -131,12 +131,14 @@ dependencies {
 
 // TEMP diagnostic: surface Kotlin compile errors as workflow annotations
 tasks.withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>().configureEach {
-    logging.addStandardErrorListener { line ->
+    logging.addStandardErrorListener { raw ->
+        val line = raw.toString()
         if (line.startsWith("e:") || line.contains("error:")) {
             println("::error::" + line.replace("%", "%25").replace("\n", "%0A"))
         }
     }
-    logging.addStandardOutputListener { line ->
+    logging.addStandardOutputListener { raw ->
+        val line = raw.toString()
         if (line.startsWith("e:") || line.contains("error:")) {
             println("::error::" + line.replace("%", "%25").replace("\n", "%0A"))
         }
