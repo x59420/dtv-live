@@ -25,7 +25,7 @@ internal object BilibiliSearchParser {
       Streamer(
         platform = Platform.Bilibili,
         roomId = roomId,
-        name = stripEmTags(obj["uname"].jsonStringOrNull().orEmpty()).trim().ifBlank { "B站主播" },
+        name = stripEmTags(obj["uname"].jsonStringOrNull().orEmpty()).trim().ifBlank { "哔哩哔哩主播" },
         title = stripEmTags(obj["title"].jsonStringOrNull().orEmpty()).trim().ifBlank { "暂无标题" },
         viewerText = obj["online"].jsonStringOrNull().orEmpty(),
         avatarUrl = normalizeSearchImage(obj["uface"].jsonStringOrNull()),

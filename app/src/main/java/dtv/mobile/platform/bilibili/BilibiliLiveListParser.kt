@@ -34,7 +34,7 @@ internal object BilibiliLiveListParser {
   fun parseAreaResponse(text: String): List<JsonObject> {
     val root = json.parseToJsonElement(text).jsonObject
     val code = root["code"].longValueOrNull() ?: -1L
-    if (code != 0L) error(root["message"].stringValueOrNull() ?: "B站列表接口错误: code=$code")
+    if (code != 0L) error(root["message"].stringValueOrNull() ?: "哔哩哔哩列表接口错误: code=$code")
 
     return (root["data"] as? kotlinx.serialization.json.JsonArray)
       .orEmpty()
@@ -76,7 +76,7 @@ internal object BilibiliLiveListParser {
     return Streamer(
       platform = Platform.Bilibili,
       roomId = roomId,
-      name = name.ifBlank { "B站主播" },
+      name = name.ifBlank { "哔哩哔哩主播" },
       title = title.ifBlank { "直播中" },
       viewerText = viewerText,
       avatarUrl = avatar,

@@ -144,13 +144,13 @@ class BilibiliDanmakuClientAndroid(
     }.bodyAsText()
 
     val root = json.parseToJsonElement(text).jsonObject
-    val data = root["data"]?.jsonObject ?: error("B站 nav data 为空")
+    val data = root["data"]?.jsonObject ?: error("哔哩哔哩 nav data 为空")
     val mid = data["mid"]?.jsonPrimitive?.content?.toLongOrNull()
-    val wbi = data["wbi_img"]?.jsonObject ?: error("B站 nav wbi_img 为空")
+    val wbi = data["wbi_img"]?.jsonObject ?: error("哔哩哔哩 nav wbi_img 为空")
     val imgUrl = wbi["img_url"]?.jsonPrimitive?.content?.trim().orEmpty()
     val subUrl = wbi["sub_url"]?.jsonPrimitive?.content?.trim().orEmpty()
-    val imgKey = takeFilename(imgUrl) ?: error("B站 img_key 解析失败")
-    val subKey = takeFilename(subUrl) ?: error("B站 sub_key 解析失败")
+    val imgKey = takeFilename(imgUrl) ?: error("哔哩哔哩 img_key 解析失败")
+    val subKey = takeFilename(subUrl) ?: error("哔哩哔哩 sub_key 解析失败")
     val nav = NavInfo(imgKey = imgKey, subKey = subKey, mid = mid)
 
     cachedNavInfo = nav
@@ -192,10 +192,10 @@ class BilibiliDanmakuClientAndroid(
     val root = json.parseToJsonElement(text).jsonObject
     val code = root["code"]?.jsonPrimitive?.content?.toIntOrNull() ?: -1
     if (code != 0) {
-      error("B站弹幕参数获取失败(code=$code)")
+      error("哔哩哔哩弹幕参数获取失败(code=$code)")
     }
 
-    val data = root["data"]?.jsonObject ?: error("B站弹幕参数为空")
+    val data = root["data"]?.jsonObject ?: error("哔哩哔哩弹幕参数为空")
     val token = data["token"]?.jsonPrimitive?.content?.trim().orEmpty()
     val realRoomId = data["roomid"]?.jsonPrimitive?.content?.toIntOrNull() ?: roomId.toIntOrNull() ?: 0
 
@@ -211,7 +211,7 @@ class BilibiliDanmakuClientAndroid(
         .distinctBy { "${it.host}:${it.wssPort}" }
         .sortedWith(compareBy<Endpoint>({ if (it.wssPort == 443) 0 else 1 }, { it.host }))
         .toList()
-    if (token.isBlank()) error("B站弹幕 token 为空")
+    if (token.isBlank()) error("哔哩哔哩弹幕 token 为空")
 
     val resolvedEndpoints = endpoints.ifEmpty { listOf(Endpoint(host = "broadcastlv.chat.bilibili.com", wssPort = 443)) }
     val uid = runSuspendCatching { getNavInfo().mid }.getOrNull() ?: 0L
@@ -287,7 +287,7 @@ class BilibiliDanmakuClientAndroid(
     } catch (t: Throwable) {
       throw DanmakuConnectionException(
         failure = DanmakuFailure.Authentication,
-        message = t.message ?: "获取 B站弹幕参数失败",
+        message = t.message ?: "获取 哔哩哔哩弹幕参数失败",
         cause = t,
       )
     }
@@ -320,7 +320,7 @@ class BilibiliDanmakuClientAndroid(
 
     throw DanmakuConnectionException(
       failure = lastFailure,
-      message = "B站弹幕 WebSocket 握手失败",
+      message = "哔哩哔哩弹幕 WebSocket 握手失败",
     )
   }
 
@@ -342,7 +342,7 @@ class BilibiliDanmakuClientAndroid(
         ready.completeExceptionally(
           DanmakuConnectionException(
             failure = result.failure ?: DanmakuFailure.Network,
-            message = result.detail ?: "B站 WebSocket 在认证前关闭",
+            message = result.detail ?: "哔哩哔哩 WebSocket 在认证前关闭",
           ),
         )
       }
@@ -435,7 +435,7 @@ class BilibiliDanmakuClientAndroid(
         heartbeatJob?.cancel()
         socket.cancel()
         scope.cancel()
-        throw DanmakuConnectionException(DanmakuFailure.Network, "B站弹幕端点连接超时", t)
+        throw DanmakuConnectionException(DanmakuFailure.Network, "哔哩哔哩弹幕端点连接超时", t)
       } catch (t: Throwable) {
         heartbeatJob?.cancel()
         socket.cancel()

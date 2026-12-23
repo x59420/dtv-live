@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 enum class Platform(val title: String) {
-    DOUYU("斗鱼"), HUYA("虎牙"), DOUYIN("抖音"), BILIBILI("B站"), KUAISHOU("快手")
+    DOUYU("斗鱼"), HUYA("虎牙"), DOUYIN("抖音"), BILIBILI("哔哩哔哩"), KUAISHOU("快手")
 }
 
 @Immutable

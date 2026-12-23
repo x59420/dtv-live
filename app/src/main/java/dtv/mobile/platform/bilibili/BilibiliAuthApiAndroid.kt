@@ -36,7 +36,7 @@ class BilibiliAuthApiAndroid(
     val data = root["data"]?.jsonObject
     val qrUrl = data?.get("url").stringValueOrNull().orEmpty()
     val key = data?.get("qrcode_key").stringValueOrNull().orEmpty()
-    if (qrUrl.isBlank() || key.isBlank()) error("B站二维码生成失败")
+    if (qrUrl.isBlank() || key.isBlank()) error("哔哩哔哩二维码生成失败")
     return BilibiliQrCode(url = qrUrl, qrcodeKey = key)
   }
 

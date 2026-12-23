@@ -64,14 +64,14 @@ class BilibiliStreamUrlResolverAndroid(
 
     val root = json.parseToJsonElement(text).jsonObject
     val code = root["code"].longValueOrNull() ?: -1L
-    if (code != 0L) error("B站播放地址获取失败: code=$code")
+    if (code != 0L) error("哔哩哔哩播放地址获取失败: code=$code")
 
     val playurl = root["data"]?.jsonObject
       ?.get("playurl_info")?.jsonObject
       ?.get("playurl")?.jsonObject
     val streams =
       playurl?.get("stream")?.jsonArray
-        ?: error("B站播放数据为空")
+        ?: error("哔哩哔哩播放数据为空")
     val qualityLabels = playurl.get("g_qn_desc")?.jsonArray.orEmpty().mapNotNull { item ->
       val obj = item.jsonObject
       val id = obj["qn"].longValueOrNull()?.toString() ?: return@mapNotNull null
@@ -117,7 +117,7 @@ class BilibiliStreamUrlResolverAndroid(
     }
 
     val all = streams.flatMap { candidatesOfStream(it.jsonObject) }
-    if (all.isEmpty()) error("B站未解析到播放地址")
+    if (all.isEmpty()) error("哔哩哔哩未解析到播放地址")
     val lines = all.map {
       PlaybackLine(id = it.lineId, label = it.lineLabel, qualities = it.qualities)
     }.distinctBy { it.id }
@@ -147,7 +147,7 @@ class BilibiliStreamUrlResolverAndroid(
           qualityId == null || candidate.qualities.any { it.id.equals(qualityId, ignoreCase = true) }
         }
         .minByOrNull { score(it) }
-        ?: error(if (qualityId == null) "B站未找到可用播放地址" else "当前直播不提供所选画质")
+        ?: error(if (qualityId == null) "哔哩哔哩未找到可用播放地址" else "当前直播不提供所选画质")
     }
     if (qualityId != null) {
       PlaybackSelectionResolver.exactQualityOrThrow(
@@ -207,8 +207,8 @@ class BilibiliStreamUrlResolverAndroid(
       .removePrefix("http://")
       .substringBefore('/')
     return when {
-      "hdslb.com" in normalized -> "B站"
-      "biliapi" in normalized -> "B站"
+      "hdslb.com" in normalized -> "哔哩哔哩"
+      "biliapi" in normalized -> "哔哩哔哩"
       "szbdyd" in normalized -> "百度"
       "mcdn" in normalized -> "移动"
       else -> normalized

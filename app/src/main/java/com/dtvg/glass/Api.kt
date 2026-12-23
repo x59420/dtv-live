@@ -133,6 +133,18 @@ class PlatformApi(context: Context) {
         runCatching { repo.refreshDouyuCookie() }
     }
 
+    suspend fun getWebLoginCookie(p: Platform): String? = withContext(Dispatchers.IO) {
+        runCatching { repo.getWebLoginCookie(up(p)) }.getOrNull()
+    }
+
+    suspend fun saveWebLoginCookie(p: Platform, cookie: String) = withContext(Dispatchers.IO) {
+        runCatching { repo.saveWebLoginCookie(up(p), cookie) }
+    }
+
+    suspend fun clearWebLoginCookie(p: Platform) = withContext(Dispatchers.IO) {
+        runCatching { repo.clearWebLoginCookie(up(p)) }
+    }
+
     suspend fun fetchDouyuThreeCateList(cate2Id: String): List<Category> = withContext(Dispatchers.IO) {
         repo.fetchDouyuThreeCate(cate2Id).filter { it.id.isNotBlank() && it.name.isNotBlank() }
             .map { Category(it.name, emptyList(), "c3:" + it.id) }

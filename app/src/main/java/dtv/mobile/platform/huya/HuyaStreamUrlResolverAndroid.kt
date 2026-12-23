@@ -20,6 +20,7 @@ import kotlin.random.Random
 
 class HuyaStreamUrlResolverAndroid(
   private val client: HttpClient,
+  private val loginCookieProvider: () -> String? = { null },
 ) {
   private data class HuyaCandidate(
     val id: String,
@@ -101,7 +102,7 @@ class HuyaStreamUrlResolverAndroid(
             append("Referer", "https://www.huya.com/")
           }
           append("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.6,en;q=0.4")
-          append("Cookie", HUYA_WEBH5_COOKIE)
+          append("Cookie", listOfNotNull(HUYA_WEBH5_COOKIE, loginCookieProvider()).joinToString("; "))
         }
       }.bodyAsText()
     }
@@ -190,7 +191,7 @@ class HuyaStreamUrlResolverAndroid(
             append("Referer", "https://www.huya.com/")
           }
           append("Accept-Language", "zh-CN,zh;q=0.9,en-US;q=0.6,en;q=0.4")
-          append("Cookie", HUYA_WEBH5_COOKIE)
+          append("Cookie", listOfNotNull(HUYA_WEBH5_COOKIE, loginCookieProvider()).joinToString("; "))
         }
       }.bodyAsText()
     }

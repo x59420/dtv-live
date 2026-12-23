@@ -8,7 +8,7 @@ enum class Platform(val title: String) {
   Douyu("斗鱼"),
   Huya("虎牙"),
   Douyin("抖音"),
-  Bilibili("B站"),
+  Bilibili("哔哩哔哩"),
   Kuaishou("快手"),
 }
 

@@ -226,12 +226,15 @@ class AppState(context: Context) {
     var pageLimits by mutableStateOf(mapOf<String, Int>())
     var showBiliLoginSheet by mutableStateOf(false)
     var showDouyuLoginSheet by mutableStateOf(false)
+    /** 虎牙/抖音/快手网页登录弹层当前平台，null 关闭。 */
+    var webLoginPlatform by mutableStateOf<Platform?>(null)
     var showSyncSheet by mutableStateOf(false)
     var showCreditsPage by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
     var douyuLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
+    var webLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
 
     // Snapshot refresh bookkeeping: one refresh at a time, each streamer at
     // most once per TTL unless the user pulls to refresh, and only a few

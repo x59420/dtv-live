@@ -52,7 +52,7 @@ private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
 }
 
 /**
- * B站登录抽屉：顶部切换「网页登录 / 扫码登录」
+ * 哔哩哔哩登录抽屉：顶部切换「网页登录 / 扫码登录」
  * (GlassBottomSheet + GlassSegmentedTabRow); only the login logic holders
  * below are shared, never UI.
  *
@@ -92,7 +92,7 @@ private fun MiuixBilibiliLoginSheet(
     show = true,
     onDismissRequest = onDismissRequest,
     backdrop = backdrop,
-    title = "B站登录",
+    title = "哔哩哔哩登录",
   ) {
     Column(
       modifier = Modifier.fillMaxWidth()
@@ -153,7 +153,7 @@ private class WebLoginHolder(
   private val onDismissRequest: () -> Unit,
   private val onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
-  var status by mutableStateOf("请在网页登录 B站 账号")
+  var status by mutableStateOf("请在网页登录 哔哩哔哩 账号")
   private var lastCookie: String? = null
 
   fun probeAndMaybeFinish() {
@@ -229,7 +229,7 @@ private fun rememberQrLogin(state: AppState, onLoggedIn: () -> Unit): QrLoginHol
       return@LaunchedEffect
     }
     holder.qrUrl = code.url
-    holder.status = "请使用 B站 App 扫码登录"
+    holder.status = "请使用 哔哩哔哩 App 扫码登录"
     while (true) {
       delay(2000)
       val r = state.api.pollBilibiliQrCode(code.qrcodeKey) ?: continue
@@ -347,7 +347,7 @@ private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
     Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
       holder.qrUrl?.let { url ->
         qrBitmap(url)?.let { bmp ->
-          Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
+          Image(bitmap = bmp.asImageBitmap(), contentDescription = "哔哩哔哩登录二维码", modifier = Modifier.size(220.dp))
         }
       }
     }

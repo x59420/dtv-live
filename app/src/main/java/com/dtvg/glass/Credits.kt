@@ -69,7 +69,7 @@ val CREDITS: List<Credit> = listOf(
     ),
     Credit(
         "bilibili-API-collect",
-        "SocialSisterYi：B站 WBI 签名等接口文档",
+        "SocialSisterYi：哔哩哔哩 WBI 签名等接口文档",
         "SocialSisterYi",
         "https://github.com/SocialSisterYi/bilibili-API-collect",
     ),

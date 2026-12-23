@@ -28,7 +28,9 @@ data class KuaishouRepresentation(
  * danmaku / fall back for playback without depending solely on the
  * room page (which rate-limits anonymous scraping aggressively).
  */
-class KuaishouSessionAndroid {
+class KuaishouSessionAndroid(
+  private val loginCookieProvider: () -> String? = { null },
+) {
   private val mutex = Mutex()
   private val cookies = linkedMapOf<String, String>()
   private var bootstrappedAtMs = 0L
@@ -62,8 +64,12 @@ class KuaishouSessionAndroid {
     }
   }
 
-  fun cookieHeader(): String? =
-    cookies.entries.takeIf { it.isNotEmpty() }?.joinToString("; ") { "${it.key}=${it.value}" }
+  fun cookieHeader(): String? {
+    val anonymous = cookies.entries.takeIf { it.isNotEmpty() }
+      ?.joinToString("; ") { "${it.key}=${it.value}" }
+    return dtv.mobile.platform.common.WebLoginConfig
+      .mergeCookieHeaders(anonymous, loginCookieProvider())
+  }
 
   fun mergeSetCookies(setCookies: List<String>) {
     for (header in setCookies) {

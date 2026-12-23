@@ -14,6 +14,8 @@ import dtv.mobile.platform.douyin.DouyinWebApiAndroid
 import dtv.mobile.platform.douyin.DouyinDanmakuClientAndroid
 import dtv.mobile.platform.douyu.DouyuAuthApiAndroid
 import dtv.mobile.platform.douyu.DouyuCate2DirectoryApi
+import dtv.mobile.platform.common.WebLoginConfig
+import dtv.mobile.platform.common.WebLoginCookieStoreAndroid
 import dtv.mobile.platform.douyu.DouyuCookieStoreAndroid
 import dtv.mobile.platform.douyu.DouyuCate3DirectoryApi
 import dtv.mobile.platform.douyu.DouyuCategoriesApi
@@ -90,12 +92,16 @@ class AndroidDtvRepository(
   private val douyuDanmakuClient = DouyuDanmakuClientAndroid(cookieProvider = { douyuCookieStore.requestCookie() })
   private val douyuSearchApi = DouyuSearchApiAndroid(client, douyuCookieStore)
 
-  private val huyaLiveListApi = HuyaLiveListApiAndroid(client)
-  private val huyaStreamResolver = HuyaStreamUrlResolverAndroid(client)
-  private val huyaDanmakuClient = HuyaDanmakuClientAndroid()
-  private val huyaSearchApi = HuyaSearchApiAndroid(client)
+  private val huyaLoginStore = WebLoginCookieStoreAndroid(appContext, WebLoginConfig.HUYA)
+  private val douyinLoginStore = WebLoginCookieStoreAndroid(appContext, WebLoginConfig.DOUYIN)
+  private val kuaishouLoginStore = WebLoginCookieStoreAndroid(appContext, WebLoginConfig.KUAISHOU)
 
-  private val douyinWebApi = DouyinWebApiAndroid(client, appContext)
+  private val huyaLiveListApi = HuyaLiveListApiAndroid(client)
+  private val huyaStreamResolver = HuyaStreamUrlResolverAndroid(client) { huyaLoginStore.loginCookie() }
+  private val huyaDanmakuClient = HuyaDanmakuClientAndroid()
+  private val huyaSearchApi = HuyaSearchApiAndroid(client) { huyaLoginStore.loginCookie() }
+
+  private val douyinWebApi = DouyinWebApiAndroid(client, appContext) { douyinLoginStore.loginCookie() }
   private val douyinDanmakuClient = DouyinDanmakuClientAndroid(appContext, douyinWebApi)
 
   private val bilibiliCookieStore = BilibiliCookieStoreAndroid(appContext)
@@ -107,7 +113,7 @@ class AndroidDtvRepository(
     httpClient = client,
     cookieProvider = { bilibiliCookieStore.getCookie() },
   )
-  private val kuaishouSession = KuaishouSessionAndroid()
+  private val kuaishouSession = KuaishouSessionAndroid { kuaishouLoginStore.loginCookie() }
   private val kuaishouApi = KuaishouApiAndroid(client, kuaishouSession)
   private val kuaishouDanmakuClient = KuaishouDanmakuClientAndroid(kuaishouApi, kuaishouSession)
 
@@ -687,10 +693,10 @@ class AndroidDtvRepository(
 
   private suspend fun sendBilibiliDanmaku(roomId: String, msg: String) {
     val cookie = bilibiliCookieStore.getCookie()?.takeIf { it.isNotBlank() }
-      ?: error("请先在设置里登录B站账号再发送弹幕")
+      ?: error("请先在设置里登录哔哩哔哩账号再发送弹幕")
     val csrf = cookie.split(';').map { it.trim() }
       .firstOrNull { it.startsWith("bili_jct=") }?.substringAfter('=')?.trim().orEmpty()
-    if (csrf.isBlank()) error("B站登录状态已失效，请重新登录")
+    if (csrf.isBlank()) error("哔哩哔哩登录状态已失效，请重新登录")
     fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8")
     val body = listOf(
       "bubble" to "0", "msg" to msg, "color" to "16777215", "mode" to "1",
@@ -1099,5 +1105,23 @@ class AndroidDtvRepository(
 
   override suspend fun refreshDouyuCookie() {
     runCatching { douyuAuthApi.refreshCookie() }
+  }
+
+  private fun webLoginStore(platform: Platform): WebLoginCookieStoreAndroid? = when (platform) {
+    Platform.Huya -> huyaLoginStore
+    Platform.Douyin -> douyinLoginStore
+    Platform.Kuaishou -> kuaishouLoginStore
+    else -> null
+  }
+
+  override suspend fun getWebLoginCookie(platform: Platform): String? =
+    webLoginStore(platform)?.loginCookie()
+
+  override suspend fun saveWebLoginCookie(platform: Platform, cookieHeader: String) {
+    webLoginStore(platform)?.save(cookieHeader)
+  }
+
+  override suspend fun clearWebLoginCookie(platform: Platform) {
+    webLoginStore(platform)?.clear()
   }
 }

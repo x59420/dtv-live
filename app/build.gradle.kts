@@ -18,8 +18,8 @@ android {
         // miuix-blur (same as KernelSU) requires API 33+
         minSdk = 33
         targetSdk = 36
-        versionCode = 35
-        versionName = "1.3.2"
+        versionCode = 36
+        versionName = "1.3.3"
     }
 
     buildFeatures { compose = true; buildConfig = true }

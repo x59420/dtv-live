@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 class DouyinWebApiAndroid(
   private val client: HttpClient,
   appContext: Context,
+  private val loginCookieProvider: () -> String? = { null },
 ) {
   companion object {
     // Use the tested cookie from the desktop project to improve API success.
@@ -53,8 +54,13 @@ class DouyinWebApiAndroid(
     },
   )
 
-  suspend fun cookieHeader(forceRefresh: Boolean = false): String =
-    cookieManager.getCookie(forceRefresh)
+  suspend fun cookieHeader(forceRefresh: Boolean = false): String {
+    val anonymous = cookieManager.getCookie(forceRefresh)
+    // Logged-in cookie overlays the anonymous ttwid session (search by
+    // streamer name needs the login state).
+    return dtv.mobile.platform.common.WebLoginConfig
+      .mergeCookieHeaders(anonymous, loginCookieProvider()) ?: anonymous
+  }
 
   fun updateCookieFromSetCookie(setCookie: String?) {
     cookieManager.updateFromSetCookie(setCookie)

@@ -9,6 +9,7 @@ import io.ktor.client.statement.bodyAsText
 
 class HuyaSearchApiAndroid(
   private val client: HttpClient,
+  private val loginCookieProvider: () -> String? = { null },
 ) {
   suspend fun searchAnchors(keyword: String, page: Int = 1): List<Streamer> {
     val trimmed = keyword.trim()
@@ -30,6 +31,7 @@ class HuyaSearchApiAndroid(
         append("Referer", "https://www.huya.com/search/")
         append("Origin", "https://www.huya.com")
         append("Accept", "*/*")
+        loginCookieProvider()?.let { append("Cookie", it) }
       }
     }.bodyAsText()
 

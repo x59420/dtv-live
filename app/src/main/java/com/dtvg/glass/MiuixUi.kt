@@ -920,7 +920,7 @@ private fun MiuixAppContent(state: AppState) {
                         if (!creditsOpen && shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
                             // Both docks live in the Scaffold bottom-bar slot:
                             // the Scaffold popup host (GlassBottomSheet /
-                            // GlassDialog: B站登录、清理缓存、清空最近播放)
+                            // GlassDialog: 哔哩哔哩登录、清理缓存、清空最近播放)
                             // is placed after the bottom bar, so those sheets
                             // render above the dock. Drawing the Liquid dock
                             // outside/after the Scaffold put it above that
@@ -1011,6 +1011,19 @@ private fun MiuixAppContent(state: AppState) {
                         CreditsPage(
                             backdrop = backdrop,
                             onBack = { state.showCreditsPage = false },
+                        )
+                    }
+                    state.webLoginPlatform?.let { platform ->
+                        WebLoginSheet(
+                            platform = platform,
+                            backdrop = backdrop,
+                            onDismissRequest = { state.webLoginPlatform = null },
+                            onCookieCaptured = { cookie ->
+                                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                                    state.api.saveWebLoginCookie(platform, cookie)
+                                    state.webLoginNonce += 1
+                                }
+                            },
                         )
                     }
                     if (state.showDouyuLoginSheet) {
@@ -1593,7 +1606,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
         Box(Modifier.fillMaxSize().padding(innerPadding), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(24.dp)) {
                 Text("还没有关注的主播", style = MiuixTheme.textStyles.headline1, color = miuixColors().onBackground)
-                Text("去斗鱼、虎牙、抖音、B站或快手逛逛，点 ♡ 关注喜欢的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text("去斗鱼、虎牙、抖音、哔哩哔哩或快手逛逛，点 ♡ 关注喜欢的主播", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
         return
@@ -2290,7 +2303,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text("搜索主播或直播间", style = MiuixTheme.textStyles.headline1)
-                        Text("支持斗鱼、虎牙、抖音、B站、快手", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
+                        Text("支持斗鱼、虎牙、抖音、哔哩哔哩、快手", style = MiuixTheme.textStyles.body2, color = miuixColors().onSurfaceVariantSummary)
                     }
                 }
             }
@@ -2385,6 +2398,11 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
         douyuLogged = !state.api.getDouyuCookie().isNullOrBlank()
         douyuUserName = if (douyuLogged) state.api.getDouyuUserName() else ""
     }
+    var webLogged by remember { mutableStateOf<Map<Platform, Boolean>>(emptyMap()) }
+    LaunchedEffect(state.webLoginNonce) {
+        webLogged = listOf(Platform.HUYA, Platform.DOUYIN, Platform.KUAISHOU)
+            .associateWith { !state.api.getWebLoginCookie(it).isNullOrBlank() }
+    }
     val listState = remember { state.settingsListState }
     ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     LaunchedEffect(state.scrollTopRequest) {
@@ -2417,7 +2435,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 SmallTitle("账号")
                 Card(Modifier.fillMaxWidth()) {
                     BasicComponent(
-                        title = "B站账号",
+                        title = "哔哩哔哩账号",
                         summary = if (biliLogged) "已登录 · 已保存 Cookie" else "未登录 · 登录后搜索、直播列表和播放地址更稳定，仅保存在本机",
                         endActions = {
                             if (!biliLogged) {
@@ -2453,6 +2471,26 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                             }
                         },
                     )
+                    listOf(Platform.HUYA, Platform.DOUYIN, Platform.KUAISHOU).forEach { platform ->
+                        val logged = webLogged[platform] == true
+                        BasicComponent(
+                            title = "${platform.title}账号",
+                            summary = if (logged) "已登录 · 已保存 Cookie"
+                            else "未登录 · 网页登录后搜索和播放更稳定，仅保存在本机",
+                            endActions = {
+                                if (!logged) {
+                                    TextButton(text = "登录", onClick = { state.webLoginPlatform = platform })
+                                } else {
+                                    TextButton(text = "退出登录", onClick = {
+                                        scope.launch {
+                                            state.api.clearWebLoginCookie(platform)
+                                            state.webLoginNonce += 1
+                                        }
+                                    })
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
@@ -2471,7 +2509,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                         onCheckedChange = { state.allowBackground = it; state.persist(); state.toast("后台播放" + if (it) "已开启" else "已关闭") },
                     )
                     SwitchPreference(
-                        title = "B站真实直播流（需网络）",
+                        title = "哔哩哔哩真实直播流（需网络）",
                         checked = state.useRealStream,
                         onCheckedChange = { state.useRealStream = it; state.persist(); state.toast("真实直播流" + if (it) "已开启" else "已关闭") },
                     )
@@ -2516,7 +2554,7 @@ fun MiuixSettings(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 SmallTitle("关于")
                 Card(Modifier.fillMaxWidth()) {
                     BasicComponent(title = "DTV", summary = BuildConfig.VERSION_NAME)
-                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / B站 / 快手 接口")
+                    BasicComponent(title = "数据来源", summary = "斗鱼 / 虎牙 / 抖音 / 哔哩哔哩 / 快手 接口")
                     ArrowPreference(
                         title = "鸣谢",
                         summary = "上游项目与所用开源库",

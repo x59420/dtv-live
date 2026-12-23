@@ -201,4 +201,11 @@ interface DtvRepository {
 
   /** passport safeAuth renewal of the Douyu login state. */
   suspend fun refreshDouyuCookie()
+
+  /** Web-login cookie （虎牙/抖音/快手） when logged in, null otherwise. */
+  suspend fun getWebLoginCookie(platform: Platform): String? = null
+
+  suspend fun saveWebLoginCookie(platform: Platform, cookieHeader: String) {}
+
+  suspend fun clearWebLoginCookie(platform: Platform) {}
 }
