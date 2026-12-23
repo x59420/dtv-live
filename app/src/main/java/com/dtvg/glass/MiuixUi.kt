@@ -149,6 +149,7 @@ import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassScrollableTabRow
 import top.yukonga.miuix.kmp.glass.GlassTransformPopup
+import top.yukonga.miuix.kmp.glass.GlassFloatingToolbar
 import top.yukonga.miuix.kmp.glass.GlassPopupItem
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
@@ -1151,12 +1152,20 @@ private fun MiuixAppContent(state: AppState) {
                         anchor = homeFilterAnchor,
                         backdrop = backdrop,
                         anchorContent = {
-                            Icon(
-                                imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
-                                contentDescription = "筛选",
-                                tint = miuixColors().onBackground,
-                                modifier = Modifier.size(28.dp),
-                            )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                                    contentDescription = "筛选",
+                                    tint = miuixColors().onBackground,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Edit.toImageVector(),
+                                    contentDescription = "编辑关注",
+                                    tint = miuixColors().onBackground,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
                         },
                     ) {
                         Text("平台", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp))
@@ -1489,27 +1498,42 @@ private fun MiuixTopBar(
                 }
             }
             if (screen == Screen.HOME) {
-                // 关注 top-right: filter morph popup + edit toggle.
-                if (homeFilterAnchor != null) {
-                    GlassIconButton(
-                        onClick = onHomeFilter,
-                        modifier = Modifier.glassPopupAnchor(homeFilterAnchor, cornerRadius = 22.dp),
+                // 关注 top-right: ONE resident glass capsule holding
+                // filter + edit; the filter popup morphs out of the
+                // whole capsule (anchor on the capsule, not a button).
+                GlassFloatingToolbar(
+                    backdrop = backdrop,
+                    outSidePadding = PaddingValues(0.dp),
+                    modifier = if (homeFilterAnchor != null) {
+                        Modifier.glassPopupAnchor(homeFilterAnchor, cornerRadius = 50.dp)
+                    } else Modifier,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = if (homeFilterAnchor != null) {
+                            Modifier.glassPopupAnchorContent(homeFilterAnchor)
+                        } else Modifier,
                     ) {
-                        Icon(
-                            imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
-                            contentDescription = "筛选",
-                            tint = miuixColors().onBackground,
-                            modifier = Modifier.size(28.dp).glassPopupAnchorContent(homeFilterAnchor),
-                        )
+                        IconButton(onClick = onHomeFilter, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                                contentDescription = "筛选",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = { state.homeEditMode = !state.homeEditMode },
+                            modifier = Modifier.size(44.dp),
+                        ) {
+                            Icon(
+                                imageVector = (if (state.homeEditMode) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Edit).toImageVector(),
+                                contentDescription = if (state.homeEditMode) "完成编辑" else "编辑关注",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
                     }
-                }
-                GlassIconButton(onClick = { state.homeEditMode = !state.homeEditMode }) {
-                    Icon(
-                        imageVector = (if (state.homeEditMode) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Edit).toImageVector(),
-                        contentDescription = if (state.homeEditMode) "完成编辑" else "编辑关注",
-                        tint = miuixColors().onBackground,
-                        modifier = Modifier.size(28.dp),
-                    )
                 }
             }
             if (screen == Screen.PLATFORM) {
