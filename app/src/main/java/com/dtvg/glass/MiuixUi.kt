@@ -879,8 +879,12 @@ private fun MiuixAppContent(state: AppState) {
                                     onHomeFilter = { showHomeFilterPopup = true },
                                     recentFilterAnchor = recentFilterAnchor,
                                     onRecentFilter = { showRecentFilterPopup = true },
+                                    cateAnchor = cateAnchor,
+                                                cateAnchor = cateAnchor,
                                                 recentFilterAnchor = recentFilterAnchor,
                                                 onRecentFilter = { showRecentFilterPopup = true },
+                                    cateAnchor = cateAnchor,
+                                                cateAnchor = cateAnchor,
                                                 homeFilterAnchor = homeFilterAnchor,
                                                 onHomeFilter = { showHomeFilterPopup = true },
                                                 onBack = { if (state.screen == shellScreen) handleBack() },
@@ -1366,7 +1370,7 @@ private fun MiuixAppContent(state: AppState) {
                             // default fading scrollbar.
                             Column(modifier = Modifier.fillMaxWidth().heightIn(max = 400.dp)) {
                                 Text(
-                                    "${group.name} · 全部分类",
+                                    "分类",
                                     style = MiuixTheme.textStyles.body1,
                                     color = miuixColors().onBackground,
                                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp),
@@ -1378,6 +1382,17 @@ private fun MiuixAppContent(state: AppState) {
                                         .verticalScrollBar(cateScrollState)
                                         .verticalScroll(cateScrollState),
                                 ) {
+                                    Text("分组", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp))
+                                    groups.forEachIndexed { idx, g ->
+                                        GlassPopupItem(
+                                            text = g.name,
+                                            selected = idx == groupIdx(sel.group, groups),
+                                            onClick = {
+                                                state.catSel = state.catSel + (platform to CatSel(idx, 0, null))
+                                            },
+                                        )
+                                    }
+                                    Text(group.name, style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp))
                                     group.cates.forEachIndexed { idx, c ->
                                         GlassPopupItem(
                                             text = c.name,
@@ -1389,6 +1404,27 @@ private fun MiuixAppContent(state: AppState) {
                                                 state.showCateSheet = false
                                             },
                                         )
+                                    }
+                                    if (platform == Platform.DOUYU && state.remoteSubs.isNotEmpty()) {
+                                        Text("子分类", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp))
+                                        GlassPopupItem(
+                                            text = "全部",
+                                            selected = (sel.sub ?: -1) == -1,
+                                            onClick = {
+                                                state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), cateIdx(sel.cate, group), -1))
+                                                state.showCateSheet = false
+                                            },
+                                        )
+                                        state.remoteSubs.forEachIndexed { idx, subCat ->
+                                            GlassPopupItem(
+                                                text = subCat.name,
+                                                selected = sel.sub == idx,
+                                                onClick = {
+                                                    state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), cateIdx(sel.cate, group), idx))
+                                                    state.showCateSheet = false
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -1435,6 +1471,7 @@ private fun MiuixTopBar(
     onHomeFilter: () -> Unit = {},
     recentFilterAnchor: GlassPopupAnchor? = null,
     onRecentFilter: () -> Unit = {},
+    cateAnchor: GlassPopupAnchor? = null,
 ) {
     val screen = screenOverride ?: state.screen
     val title = when (screen) {
@@ -1460,6 +1497,21 @@ private fun MiuixTopBar(
         title = title,
         scrollBehavior = scrollBehavior,
         navigationIcon = {
+            if (screen == Screen.PLATFORM) {
+                // All-platforms entry, top-LEFT of the platform page;
+                // category entry is top-right (actions).
+                GlassIconButton(
+                    onClick = onAllPlatforms,
+                    modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = 22.dp),
+                ) {
+                    Icon(
+                        imageVector = allPlatformsSymbolIcon(),
+                        contentDescription = "全部平台",
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(28.dp).glassPopupAnchorContent(platformAnchor),
+                    )
+                }
+            }
             if (showBack) {
                 // onBack (from the shell) ignores taps on the exiting entry
                 // mid-transition and pops the NavDisplay stack synchronously.
@@ -1536,25 +1588,21 @@ private fun MiuixTopBar(
                     }
                 }
             }
-            if (screen == Screen.PLATFORM) {
-                // All-platforms entry, top-right of the platform page only
-                // (search is the fifth dock tab; the category entry is in-page).
-                // Morph anchor wiring as on the category button: whole
-                // glass circle grows into the platform popup and shrinks
-                // back on close. No backdrop arg, like the back/search
-                // buttons -- the top bar itself is the glass surface.
+            if (screen == Screen.PLATFORM && cateAnchor != null) {
+                // Category entry, top-right: morph popup with
+                // group / category / sub levels (no in-page tabs).
                 GlassIconButton(
-                    onClick = onAllPlatforms,
-                    modifier = Modifier.glassPopupAnchor(platformAnchor, cornerRadius = 22.dp),
+                    onClick = { state.showCateSheet = true },
+                    modifier = Modifier.glassPopupAnchor(cateAnchor, cornerRadius = 22.dp),
                 ) {
                     Icon(
-                        imageVector = allPlatformsSymbolIcon(),
-                        contentDescription = "全部平台",
+                        MiuixIcons.Symbol.GridView.toImageVector(),
+                        contentDescription = "分类",
                         tint = miuixColors().onBackground,
-                        modifier = Modifier.size(28.dp).glassPopupAnchorContent(platformAnchor),
+                        modifier = Modifier.size(28.dp).glassPopupAnchorContent(cateAnchor),
                     )
                 }
-                        }
+            }
         },
     )
 }
@@ -2158,38 +2206,6 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 overscrollEffect = null,
             ) {
-                item(span = { GridItemSpan(2) }) {
-                    CategoryTabs(
-                        tabs = groups.map { it.name },
-                        selectedIndex = groupIdx(sel.group, groups),
-                        onSelect = { idx -> state.catSel = state.catSel + (platform to CatSel(idx, 0, null)) },
-                    )
-                }
-                item(span = { GridItemSpan(2) }) {
-                    // Categories are horizontal scroll tabs only; the
-                    // top category-grid entry is removed.
-                    CategoryTabs(
-                        tabs = group.cates.map { it.name },
-                        selectedIndex = cateIdx(sel.cate, group),
-                        onSelect = { idx ->
-                            state.catSel = state.catSel + (platform to CatSel(groupIdx(sel.group, groups), idx, null))
-                        },
-                    )
-                }
-                val douyuSubs = if (platform == Platform.DOUYU && state.remoteSubs.isNotEmpty()) listOf("全部") + state.remoteSubs.map { it.name } else emptyList()
-                if (douyuSubs.isNotEmpty()) {
-                    item(span = { GridItemSpan(2) }) {
-                        CategoryTabs(
-                            tabs = douyuSubs,
-                            selectedIndex = (sel.sub ?: -1) + 1,
-                            onSelect = { idx ->
-                                state.catSel = state.catSel + (platform to CatSel(
-                                    groupIdx(sel.group, groups), cateIdx(sel.cate, group), if (idx == 0) -1 else idx - 1
-                                ))
-                            },
-                        )
-                    }
-                }
                 gridItems(shown, key = { it.key }) { s -> MiuixCoverCard(s, showPlatform = false, onClick = { onOpen(s) }) }
                 if (state.remoteCategories.isNotEmpty() || rooms.size > shown.size) {
                     item(span = { GridItemSpan(2) }) {
