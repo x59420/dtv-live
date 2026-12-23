@@ -445,10 +445,29 @@ fun MiuixApp(state: AppState) {
 private fun MiuixAppContent(state: AppState) {
     val surface = miuixColors().surface
     val snackbarHostState = remember { top.yukonga.miuix.kmp.basic.SnackbarHostState() }
+    // Single short toast, never stacked: the Miuix host keeps every
+    // entry visible at once, and cancelling the previous showSnackbar
+    // (the old LaunchedEffect key change) left its entry on screen --
+    // repeated toasts piled up full-screen. A new toast dismisses all
+    // current entries first, then shows alone for 1.8s.
+    val snackbarScope = rememberCoroutineScope()
+    var snackbarJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     LaunchedEffect(state.pendingSnackbar) {
-        val msg = state.pendingSnackbar ?: return@LaunchedEffect
+        val msg = state.pendingSnackbar?.second ?: return@LaunchedEffect
         state.pendingSnackbar = null
-        runCatching { snackbarHostState.showSnackbar(msg, duration = top.yukonga.miuix.kmp.basic.SnackbarDuration.Short) }
+        snackbarJob?.cancel()
+        snackbarJob = snackbarScope.launch {
+            while (true) {
+                val current = snackbarHostState.newestSnackbarData() ?: break
+                current.dismiss()
+            }
+            runCatching {
+                snackbarHostState.showSnackbar(
+                    msg,
+                    duration = top.yukonga.miuix.kmp.basic.SnackbarDuration.Custom(1800),
+                )
+            }
+        }
     }
     // Backdrops are per-Shell (see Shell below), NOT shared here: NavDisplay
     // composes the covered tab page and the subpage at the same time, and a

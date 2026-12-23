@@ -644,11 +644,13 @@ class AppState(context: Context) {
         }
     }
 
-    /** Pending toast text; the Miuix shell consumes this as a Miuix Snackbar, others as Android Toast. */
-    var pendingSnackbar by mutableStateOf<String?>(null)
+    /** Pending toast (sequence to text); the sequence makes a repeated
+     * identical message retrigger instead of being swallowed. */
+    var pendingSnackbar by mutableStateOf<Pair<Long, String>?>(null)
+    private var toastSeq = 0L
 
     fun toast(msg: String) {
-        pendingSnackbar = msg
+        pendingSnackbar = ++toastSeq to msg
     }
 
     fun addBlockKeyword(k: String) {
