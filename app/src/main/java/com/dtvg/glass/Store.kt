@@ -231,6 +231,8 @@ class AppState(context: Context) {
     var webLoginPlatform by mutableStateOf<Platform?>(null)
     var showSyncSheet by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
+    var confirmClearRecent by mutableStateOf(false)
+    var confirmClearSearchHistory by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
     var douyuLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)

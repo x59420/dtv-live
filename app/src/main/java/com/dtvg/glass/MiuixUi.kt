@@ -1538,15 +1538,46 @@ private fun MiuixTopBar(
         },
         actions = {
             if (screen == Screen.RECENT && recentFilterAnchor != null) {
-                GlassIconButton(
-                    onClick = onRecentFilter,
-                    modifier = Modifier.glassPopupAnchor(recentFilterAnchor, cornerRadius = 22.dp),
+                // Recent top-right: ONE resident glass capsule holding
+                // category filter + clear-all delete; filter popup
+                // morphs out of the whole capsule.
+                GlassFloatingToolbar(
+                    backdrop = backdrop,
+                    outSidePadding = PaddingValues(0.dp),
+                    modifier = Modifier.glassPopupAnchor(recentFilterAnchor, cornerRadius = 50.dp),
                 ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.glassPopupAnchorContent(recentFilterAnchor),
+                    ) {
+                        IconButton(onClick = onRecentFilter, modifier = Modifier.size(44.dp)) {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                                contentDescription = "筛选",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(24.dp),
+                            )
+                        }
+                        if (state.recent.isNotEmpty()) {
+                            IconButton(onClick = { state.confirmClearRecent = true }, modifier = Modifier.size(44.dp)) {
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                                    contentDescription = "清空最近播放",
+                                    tint = miuixColors().onBackground,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (screen == Screen.SEARCH && state.searchHistory.isNotEmpty()) {
+                GlassIconButton(onClick = { state.confirmClearSearchHistory = true }) {
                     Icon(
-                        imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
-                        contentDescription = "筛选",
+                        imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                        contentDescription = "清空搜索历史",
                         tint = miuixColors().onBackground,
-                        modifier = Modifier.size(28.dp).glassPopupAnchorContent(recentFilterAnchor),
+                        modifier = Modifier.size(28.dp),
                     )
                 }
             }
@@ -2286,7 +2317,6 @@ fun MiuixPlatform(state: AppState, innerPadding: PaddingValues, scrollBehavior: 
 
 @Composable
 fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
-    var confirmClearRecent by remember { mutableStateOf(false) }
     val listState = remember { state.recentListState }
     ExpandTopBarAtTop(scrollBehavior) { !listState.canScrollBackward }
     val all = state.recent.mapNotNull { key -> state.rooms.firstOrNull { it.key == key } }
@@ -2317,17 +2347,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
         overscrollEffect = null,
     ) {
         item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) { SmallTitle("最近播放 · ${items.size} 条") }
-                IconButton(onClick = { confirmClearRecent = true }) {
-                    Icon(
-                        imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
-                        contentDescription = if (state.recentFilter == null) "清空最近播放" else "清空${state.recentFilter?.title ?: ""}最近播放",
-                        tint = miuixColors().onSurfaceVariantSummary,
-                        modifier = Modifier.size(24.dp),
-                    )
-                }
-            }
+            SmallTitle("最近播放 · ${items.size} 条")
         }
         items(items, key = { it.key }) { s ->
             // Delete is a visible button on the row, not hidden behind
@@ -2352,18 +2372,18 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             }
         }
     }
-    if (confirmClearRecent) {
+    if (state.confirmClearRecent) {
         MiuixGlassDialog(
             backdrop = null,
             show = true,
             title = "清空最近播放",
             summary = if (state.recentFilter == null) "将清空全部最近播放记录，关注和设置不受影响。" else "将清空${state.recentFilter?.title ?: ""}的最近播放记录。",
-            onDismissRequest = { confirmClearRecent = false },
+            onDismissRequest = { state.confirmClearRecent = false },
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
-                    onClick = { confirmClearRecent = false },
+                    onClick = { state.confirmClearRecent = false },
                 ) { Text("取消", style = MiuixTheme.textStyles.button) }
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
@@ -2374,7 +2394,7 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                             state.recent.removeAll { key -> state.rooms.firstOrNull { it.key == key }?.platform == state.recentFilter }
                         }
                         state.persist()
-                        confirmClearRecent = false
+                        state.confirmClearRecent = false
                     },
                     role = GlassDialogButtonRole.Destructive,
                 ) { Text("清空", style = MiuixTheme.textStyles.button) }
@@ -2389,7 +2409,6 @@ fun MiuixRecent(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
 fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, onOpen: (Streamer) -> Unit) {
     var remoteResults by remember { mutableStateOf<List<Streamer>>(emptyList()) }
     var searching by remember { mutableStateOf(false) }
-    var confirmClearSearchHistory by remember { mutableStateOf(false) }
     var pendingDeleteSearchHistory by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(state.query, state.searchPlatform) {
@@ -2397,6 +2416,7 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
         if (q.isEmpty()) {
             remoteResults = emptyList()
             searching = false
+            if (state.searchPlatform != null) state.searchPlatform = null
             return@LaunchedEffect
         }
         searching = true
@@ -2469,27 +2489,21 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
                 },
             )
         }
-        item {
-            CategoryTabs(
-                tabs = listOf("全部") + Platform.entries.map { it.title },
-                selectedIndex = state.searchPlatform?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
-                onSelect = { idx -> state.searchPlatform = if (idx == 0) null else Platform.entries[idx - 1] },
-            )
+        // Platform category filter appears only after a search query
+        // is entered; before that the page is history / empty state.
+        if (state.query.trim().isNotEmpty()) {
+            item {
+                CategoryTabs(
+                    tabs = listOf("全部") + Platform.entries.map { it.title },
+                    selectedIndex = state.searchPlatform?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
+                    onSelect = { idx -> state.searchPlatform = if (idx == 0) null else Platform.entries[idx - 1] },
+                )
+            }
         }
         if (state.query.trim().isEmpty()) {
             if (state.searchHistory.isNotEmpty()) {
                 item {
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.weight(1f)) { SmallTitle("搜索历史") }
-                        IconButton(onClick = { confirmClearSearchHistory = true }) {
-                            Icon(
-                                imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
-                                contentDescription = "清空搜索历史",
-                                tint = miuixColors().onSurfaceVariantSummary,
-                                modifier = Modifier.size(24.dp),
-                            )
-                        }
-                    }
+                    SmallTitle("搜索历史")
                 }
                 item {
                     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2557,24 +2571,24 @@ fun MiuixSearch(state: AppState, innerPadding: PaddingValues, scrollBehavior: Sc
             }
         }
     }
-    if (confirmClearSearchHistory) {
+    if (state.confirmClearSearchHistory) {
         MiuixGlassDialog(
             backdrop = null,
             show = true,
             title = "清空搜索历史",
             summary = "将清空全部搜索历史记录。",
-            onDismissRequest = { confirmClearSearchHistory = false },
+            onDismissRequest = { state.confirmClearSearchHistory = false },
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
-                    onClick = { confirmClearSearchHistory = false },
+                    onClick = { state.confirmClearSearchHistory = false },
                 ) { Text("取消", style = MiuixTheme.textStyles.button) }
                 GlassDialogButton(
                     modifier = Modifier.weight(1f),
                     onClick = {
                         state.clearSearchHistory()
-                        confirmClearSearchHistory = false
+                        state.confirmClearSearchHistory = false
                     },
                     role = GlassDialogButtonRole.Destructive,
                 ) { Text("清空", style = MiuixTheme.textStyles.button) }
