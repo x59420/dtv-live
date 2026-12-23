@@ -130,7 +130,7 @@ struct PlayerView: View {
                     } header: {
                         Text("续流自愈")
                     } footer: {
-                        Text("播放失败时依次重连、换线路、重新取流；还不行且开了自动换台时切到推荐直播。纯音频在 HLS 线路关视频轨，FLV 线路只遮画面不省流量；截帧只支持 HLS 线路。")
+                        Text("播放失败时依次重连、换线路、重新取流；还不行且开了自动换台时切到推荐直播。纯音频在 HLS 线路关视频轨，FLV 线路只遮画面不省流量；截帧 HLS 取视频帧、FLV 渲染当前画面。")
                     }
                     BlockWordsEditor()
                 }
@@ -421,6 +421,8 @@ struct PlayerView: View {
                 scheduleHideControls()
             }
             .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
+            Button("小窗", systemImage: "pip") { engine.startPiP() }
+                .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
             Button("播放设置", systemImage: "slider.horizontal.3") { showSettings = true }
                 .labelStyle(.iconOnly).frame(minWidth: 44, minHeight: 44)
             Button(isFullscreen ? "退出全屏" : "全屏",
@@ -637,7 +639,7 @@ struct PlayerView: View {
     private func captureFrame() async {
         guard let image = await engine.currentFrameImage(),
               let data = image.pngData() else {
-            showToast("当前线路截不了帧，换 HLS 线路再试")
+            showToast("当前画面截不了帧，稍后再试")
             return
         }
         let url = FileManager.default.temporaryDirectory

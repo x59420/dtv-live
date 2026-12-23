@@ -29,6 +29,8 @@ final class PlayerEngine {
     private var streamer: Streamer?
     private var statusTask: Task<Void, Never>?
     private var pendingVLC: ResolvedPlayback?
+    private weak var vlcView: UIView?
+    private var pipController: AVPictureInPictureController?
     private var watchdogTask: Task<Void, Never>?
     #if canImport(VLCKit)
     private(set) var vlcPlayer: VLCMediaPlayer?
@@ -174,6 +176,7 @@ final class PlayerEngine {
     /// VLC 必须先有 drawable 再 play；视图晚于 play 创建时在这里补绑定并重播，
     /// 否则斗鱼/虎牙 FLV 只有声音没画面（黑屏）。
     func attachVLC(_ view: UIView) {
+        vlcView = view
         #if canImport(VLCKit)
         guard let player = vlcPlayer else { return }
         let isNewDrawable = (player.drawable as? UIView) !== view
@@ -278,10 +281,34 @@ final class PlayerEngine {
         }
     }
 
-    /// 截当前帧（仅 AVPlayer/HLS）：用 AVAssetImageGenerator 取当前时间帧。
-    /// VLCKit/FLV 无可靠截帧接口，返回 nil 由界面提示切 HLS 线路。
+    /// FLV 小窗：系统 PiP 视频通话源模式承载 VLC 画面 view。
+    func startPiP() {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        if kind == .avPlayer {
+            // HLS 由 AVPlayerViewController 的系统小窗按钮/自动小窗处理。
+            return
+        }
+        guard let vlcView else { return }
+        let contentView = UIView()
+        contentView.backgroundColor = .black
+        let source = AVPictureInPictureController.ContentSource(
+            activeVideoCallSourceView: vlcView, contentView: contentView)
+        let controller = AVPictureInPictureController(contentSource: source)
+        controller.canStartPictureInPictureAutomaticallyFromInline = true
+        pipController = controller
+        controller.startPictureInPicture()
+    }
+
+    /// 截当前帧：HLS 用 AVAssetImageGenerator；FLV 渲染 VLC 画面 view。
     func currentFrameImage() async -> UIImage? {
-        guard kind == .avPlayer, let item = avPlayer?.currentItem else { return nil }
+        if kind == .vlc {
+            guard let vlcView, vlcView.bounds.width > 0 else { return nil }
+            let renderer = UIGraphicsImageRenderer(bounds: vlcView.bounds)
+            return renderer.image { _ in
+                vlcView.drawHierarchy(in: vlcView.bounds, afterScreenUpdates: false)
+            }
+        }
+        guard let item = avPlayer?.currentItem else { return nil }
         let generator = AVAssetImageGenerator(asset: item.asset)
         generator.appliesPreferredTrackTransform = true
         let time = item.currentTime()
