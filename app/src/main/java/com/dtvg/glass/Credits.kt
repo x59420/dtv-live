@@ -151,17 +151,19 @@ val CREDITS: List<Credit> = listOf(
 )
 
 @Composable
-fun CreditsSheet(
+fun CreditsPage(
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
-    onDismissRequest: () -> Unit,
+    onBack: () -> Unit,
 ) {
-    MiuixCreditsSheet(backdrop, onDismissRequest)
+    // Independent full-screen page (not a sheet): system back returns to settings.
+    androidx.activity.compose.BackHandler { onBack() }
+    MiuixCreditsPage(backdrop, onBack)
 }
 
 @Composable
-private fun MiuixCreditsSheet(
+private fun MiuixCreditsPage(
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
-    onDismissRequest: () -> Unit,
+    onBack: () -> Unit,
 ) {
     val uriHandler = LocalUriHandler.current
     // 独立全屏页（不再是 bottom sheet）：顶栏返回 + 列表。
@@ -176,7 +178,7 @@ private fun MiuixCreditsSheet(
             Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onDismissRequest) { androidx.compose.material3.Text("‹ 返回") }
+            TextButton(onClick = onBack) { androidx.compose.material3.Text("‹ 返回") }
             top.yukonga.miuix.kmp.basic.Text(
                 "鸣谢",
                 style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.title3,

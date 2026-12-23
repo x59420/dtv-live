@@ -156,11 +156,14 @@ class AppState(context: Context) {
     }
     // 置顶顺序持久化：有序字符串存储（旧版 StringSet 无序，迁移时兜底读旧值）。
     val pinned = mutableStateListOf<String>().apply {
-        val ordered = prefs.getString("pinned_ordered", "")!!.split("\n")
-            .filter { it.isNotBlank() && !isLegacyDemoKey(it) }
-        addAll(ordered.ifEmpty {
-            prefs.getStringSet("pinned", emptySet())!!.filter { !isLegacyDemoKey(it) }.sorted()
-        })
+        val orderedRaw = prefs.getString("pinned_ordered", null)
+        if (orderedRaw == null) {
+            // Never migrated: fall back to the legacy unordered set once.
+            addAll(prefs.getStringSet("pinned", emptySet())!!.filter { !isLegacyDemoKey(it) }.sorted())
+        } else {
+            // Migrated (possibly empty after unpinning all): ordered value wins.
+            addAll(orderedRaw.split("\n").filter { it.isNotBlank() && !isLegacyDemoKey(it) })
+        }
     }
     /** 特别关注 keys (subset of followed). */
     val specialFollowed = mutableStateListOf<String>().apply {
@@ -218,7 +221,7 @@ class AppState(context: Context) {
     var showBiliLoginSheet by mutableStateOf(false)
     var showDouyuLoginSheet by mutableStateOf(false)
     var showSyncSheet by mutableStateOf(false)
-    var showCreditsSheet by mutableStateOf(false)
+    var showCreditsPage by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)
