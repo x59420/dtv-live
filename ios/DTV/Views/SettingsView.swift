@@ -90,9 +90,9 @@ struct SettingsView: View {
     @AppStorage("danmakuOpacity") private var danmakuOpacity = 0.9
     @AppStorage("danmakuFontSize") private var danmakuFontSize = 15.0
     @AppStorage("autoPiP") private var autoPiP = true
+    @AppStorage("backgroundPlay") private var backgroundPlay = true
     @AppStorage("autoRecover") private var autoRecover = true
     @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
-    @AppStorage("playerVolume") private var playerVolume = 1.0
     @AppStorage("danmakuSpeed") private var danmakuSpeed = 8.0
     @AppStorage("danmakuPosition") private var danmakuPosition = "top"
     @AppStorage("danmakuStyle") private var danmakuStyle = "shadow"
@@ -121,16 +121,14 @@ struct SettingsView: View {
                     Toggle(isOn: $autoPiP) {
                         Label("自动小窗", systemImage: "pip")
                     }
+                    Toggle(isOn: $backgroundPlay) {
+                        Label("后台播放", systemImage: "play.circle")
+                    }
                     Toggle(isOn: $autoRecover) {
                         Label("断流自动恢复", systemImage: "arrow.clockwise")
                     }
                     Toggle(isOn: $autoSwitchStreamer) {
                         Label("恢复不了自动换台", systemImage: "arrow.right.circle")
-                    }
-                    VStack(alignment: .leading) {
-                        LabeledContent("播放音量", value: "\(Int(playerVolume * 100))%")
-                        Slider(value: $playerVolume, in: 0...1)
-                            .accessibilityLabel("播放音量")
                     }
                 } header: {
                     Text("播放")
@@ -196,6 +194,7 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
     }
 
 }

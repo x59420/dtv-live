@@ -1,3 +1,4 @@
+import Observation
 import SwiftUI
 import UIKit
 
@@ -29,7 +30,6 @@ struct PlayerView: View {
     @State private var sendStatus: String?
     @AppStorage("autoRecover") private var autoRecover = true
     @AppStorage("autoSwitchStreamer") private var autoSwitchStreamer = true
-    @AppStorage("playerVolume") private var playerVolume = 1.0
     @State private var recoveryTask: Task<Void, Never>?
     @State private var recoveryCount = 0
     @State private var lastFailureAt = Date.distantPast
@@ -78,12 +78,22 @@ struct PlayerView: View {
             videoArea
             if !isFullscreen {
                 ScrollView {
-                    VStack(spacing: 16) {
+                    // 头像区与推荐是两个独立区块：头像区自成一张卡，
+                    // 与下面推荐之间留分隔线和间距，不连成一片。
+                    VStack(spacing: 24) {
                         streamerRow
-                        if !recommendations.isEmpty { recommendationGrid }
+                        if !recommendations.isEmpty {
+                            Divider().padding(.horizontal)
+                            recommendationGrid
+                        }
                     }
+                    .padding(.top, 12)
                     .padding(.bottom, 24)
                 }
+                // 下拉只刷新下面同平台推荐，不重拉播放流/弹幕。
+                // 内容不够一屏（推荐为空）时也要能下拉重试，故 always 回弹。
+                .scrollBounceBehavior(.always)
+                .refreshable { await loadRecommendations() }
             } else {
                 Color.black.ignoresSafeArea()
             }
@@ -95,26 +105,20 @@ struct PlayerView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar(isFullscreen ? .hidden : .visible, for: .navigationBar)
         .statusBarHidden(isFullscreen)
-        .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(library.isPinned(current) ? "取消置顶" : "置顶",
-                       systemImage: library.isPinned(current) ? "pin.fill" : "pin") {
-                    library.togglePin(current)
-                }
-                .labelStyle(.iconOnly)
-            }
-        }
         .sheet(isPresented: $showSettings) {
             NavigationStack {
                 Form {
                     Section("播放") {
+                        if let options, options.lines.count > 1 {
+                            Picker("线路", selection: lineBinding) {
+                                ForEach(options.lines) { line in Text(line.label).tag(line.id) }
+                            }
+                            .disabled(switching)
+                        } else if let line = currentLine {
+                            LabeledContent("线路", value: line.label)
+                        }
                         Toggle("显示弹幕", isOn: $danmakuEnabled)
                         Toggle("纯音频", isOn: $audioOnly)
-                        VStack(alignment: .leading) {
-                            LabeledContent("音量", value: "\(Int(playerVolume * 100))%")
-                            Slider(value: $playerVolume, in: 0...1)
-                                .accessibilityLabel("音量")
-                        }
                         Picker("定时关闭", selection: $sleepMinutes) {
                             Text("关闭").tag(0)
                             Text("15 分钟").tag(15)
@@ -156,7 +160,6 @@ struct PlayerView: View {
             // 尺寸后到若是竖屏流，立即转回竖屏，反之亦然。
             if isFullscreen { applyOrientation() }
         }
-        .onChange(of: playerVolume) { _, value in engine.setVolume(Float(value)) }
         .onChange(of: audioOnly) { _, value in engine.setAudioOnly(value) }
         .onChange(of: sleepMinutes) { _, minutes in setSleepTimer(minutes: minutes) }
         .sheet(isPresented: $showSendDanmaku) {
@@ -239,7 +242,6 @@ struct PlayerView: View {
         }
         .onAppear {
             stopTask?.cancel(); scheduleHideControls()
-            engine.setVolume(Float(playerVolume))
         }
         .onDisappear {
             recoveryTask?.cancel(); recoveryTask = nil
@@ -276,7 +278,10 @@ struct PlayerView: View {
                 ProgressView().tint(.white)
                 #endif
             }
-            if danmakuEnabled, !audioOnly { DanmakuOverlay(messages: visibleDanmaku) }
+            if danmakuEnabled, !audioOnly {
+                DanmakuOverlay(messages: visibleDanmaku,
+                               roomKey: "\(current.platform.rawValue)-\(current.roomId)")
+            }
             if switching { ProgressView().tint(.white) }
             if let failure = engine.failure ?? error {
                 ContentUnavailableView {
@@ -385,8 +390,9 @@ struct PlayerView: View {
     }
 
     private var controlsBar: some View {
-        // 胶囊矮版：图标按钮 34x38、间距收紧，给清晰度留够横向宽度；
-        // 清晰度/线路文字固定单行不换行（此前被挤成竖排并撑高胶囊）。
+        // 胶囊矮版：图标按钮 34x38、间距收紧。
+        // 控件条只显示清晰度文字，线路在播放设置里选；
+        // 清晰度限宽截断，整条不许被长文字撑出屏幕。
         HStack(spacing: 2) {
             Button(engine.isPlaying ? "暂停" : "播放",
                    systemImage: engine.isPlaying ? "pause.fill" : "play.fill") {
@@ -404,22 +410,8 @@ struct PlayerView: View {
                     Text(qualityLabel)
                         .font(.caption.weight(.semibold))
                         .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                }
-                .frame(height: 38)
-                .layoutPriority(1)
-                .disabled(switching)
-            }
-            if let options, options.lines.count > 1 {
-                Menu {
-                    Picker("线路", selection: lineBinding) {
-                        ForEach(options.lines) { line in Text(line.label).tag(line.id) }
-                    }
-                } label: {
-                    Text(currentLine?.label ?? "线路")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 76)
                 }
                 .frame(height: 38)
                 .layoutPriority(1)
@@ -497,7 +489,10 @@ struct PlayerView: View {
                     .buttonStyle(.bordered).controlSize(.small)
             }
         }
-        .padding(.horizontal).padding(.top, 12)
+        .padding(12)
+        .background(Color(.secondarySystemGroupedBackground),
+                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .padding(.horizontal)
     }
 
     /// 同平台随机推荐；点卡片替换当前房间，不叠新页。
@@ -548,17 +543,23 @@ struct PlayerView: View {
         Task { await switchPlayback(qualityId: nil, lineId: next.id) }
     }
 
+    /// 首次进房和下拉刷新共用：重拉同平台前三页再随机抽 10 个，
+    /// 下拉能刷到新开播/换一批。刷新失败（拿不到新数据）保留旧推荐，
+    /// 不把已显示的推荐清掉；刷新途中切了房间则丢弃这次结果，
+    /// 避免旧房间的推荐盖掉新房间的。
     private func loadRecommendations() async {
+        let target = current
         var pool: [Streamer] = []
         for page in 1...3 {
-            let batch = (try? await PlatformService.shared.home(current.platform, page: page)) ?? []
+            let batch = (try? await PlatformService.shared.home(target.platform, page: page)) ?? []
             pool.append(contentsOf: batch)
             if batch.isEmpty { break }
         }
         var seen = Set<String>()
         let candidates = pool.filter {
-            $0.id != current.id && !$0.roomId.isEmpty && seen.insert($0.id).inserted
+            $0.id != target.id && !$0.roomId.isEmpty && seen.insert($0.id).inserted
         }
+        guard current.id == target.id, !candidates.isEmpty else { return }
         recommendations = Array(candidates.shuffled().prefix(10))
     }
 
@@ -727,7 +728,6 @@ struct PlayerView: View {
             lineId = resolved.lineId ?? newLineId
             error = nil
             engine.play(resolved, streamer: current)
-            engine.setVolume(Float(playerVolume))
             if audioOnly { engine.setAudioOnly(true) }
         } catch {
             let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
@@ -736,8 +736,95 @@ struct PlayerView: View {
     }
 }
 
+/// 弹幕轨道调度：新弹幕进场时预订轨道和出发时间，轨道入口没空就排队
+/// 等待（出发时间顺延），排队超过上限直接丢弃新来的。已经出发的弹幕
+/// 永远飘完整程，不会被新弹幕顶掉——旧实现只显示最后 18 条
+/// （suffix(18)），新弹幕一来就把还在飘的旧弹幕挤出窗口，且轨道按
+/// id 哈希随机分，同轨道会重叠。全部弹幕同速（速度只随画面宽度变），
+/// 同轨道只要入口间隔够就不会追尾。
+@MainActor
+@Observable
+final class DanmakuScheduler {
+    struct Item: Identifiable {
+        let id: UUID
+        var content: String
+        let lane: Int
+        /// 预订出发时刻（排队时在未来），到点才从右边缘进场。
+        let start: Date
+        let textWidth: CGFloat
+        /// 过了这个时刻必已飘出画面，可清理（留了旋转变窄的余量）。
+        let expiry: Date
+    }
+
+    private(set) var items: [Item] = []
+    private var seen: Set<UUID> = []
+    /// 每条轨道入口下次空闲的时刻：上一条的尾巴完全进场并留出间隔后。
+    private var laneReadyAt: [Date] = []
+
+    /// 换房间/重新出现时清掉旧弹幕，现有消息只标记已见、不重播，
+    /// 避免一进房就把历史弹幕成批刷上屏。
+    func reset(seenMessages: [DanmakuMessage]) {
+        items = []
+        laneReadyAt = []
+        seen = Set(seenMessages.map(\.id))
+    }
+
+    func ingest(_ messages: [DanmakuMessage], width: CGFloat, laneCount: Int,
+                fontSize: Double, speed: Double, savingPower: Bool) {
+        let now = Date()
+        prune(now: now)
+        let lanes = max(1, savingPower ? min(laneCount, 4) : laneCount)
+        if laneReadyAt.count != lanes {
+            // 轨道数随画面高度/位置设置变化：保留已有轨道的空闲时刻，
+            // 新增轨道立即可用，被砍掉的轨道上已出发弹幕照常飘完。
+            laneReadyAt = (0..<lanes).map { $0 < laneReadyAt.count ? laneReadyAt[$0] : .distantPast }
+        }
+        let velocity = max(width, 1) * 1.2 / max(speed, 1)
+        // 排队上限：等太久的弹幕已经过时，丢新来的也不顶旧的。
+        let maxWait = savingPower ? 2.5 : min(max(speed * 0.6, 3), 6)
+        let gap: CGFloat = 40
+        for message in messages {
+            if seen.contains(message.id) {
+                // 合并相同弹幕时 ×n 会变：只更新文字，不重新排队；
+                // 宽度按首次进场算，gap 余量足够吸收 ×n 的增宽。
+                if let index = items.firstIndex(where: { $0.id == message.id }),
+                   items[index].content != message.content {
+                    items[index].content = message.content
+                }
+                continue
+            }
+            seen.insert(message.id)
+            // 选入口最早空闲的轨道；都空闲时选最久没用的，摊开分布。
+            guard let lane = laneReadyAt.indices.min(by: { laneReadyAt[$0] < laneReadyAt[$1] })
+            else { continue }
+            let start = max(now, laneReadyAt[lane])
+            guard start.timeIntervalSince(now) <= maxWait else { continue }
+            let textWidth = Self.measure(message.content, fontSize: fontSize)
+            items.append(Item(id: message.id, content: message.content, lane: lane,
+                              start: start, textWidth: textWidth,
+                              expiry: start.addingTimeInterval(
+                                Double(width + textWidth) / Double(velocity) + 2)))
+            laneReadyAt[lane] = start.addingTimeInterval(Double(textWidth + gap) / Double(velocity))
+        }
+        if seen.count > 600 {
+            seen = Set(messages.map(\.id)).union(items.map(\.id))
+        }
+    }
+
+    func prune(now: Date) {
+        items.removeAll { $0.expiry <= now }
+    }
+
+    private static func measure(_ text: String, fontSize: Double) -> CGFloat {
+        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+        return (text as NSString).size(withAttributes: [.font: font]).width
+    }
+}
+
 struct DanmakuOverlay: View {
     let messages: [DanmakuMessage]
+    let roomKey: String
+    @State private var scheduler = DanmakuScheduler()
     @AppStorage("danmakuOpacity") private var opacity = 0.9
     @AppStorage("danmakuFontSize") private var fontSize = 15.0
     @AppStorage("danmakuSpeed") private var speed = 8.0
@@ -769,29 +856,66 @@ struct DanmakuOverlay: View {
             }
             let laneCount = max(3, Int(areaHeight / laneHeight))
             let topOffset: CGFloat = position == "bottom" ? proxy.size.height * 0.6 : 0
-            let shown = Array(messages.suffix(savingPower ? 8 : 18))
+            let velocity = max(proxy.size.width, 1) * 1.2 / max(speed, 1)
             TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (savingPower ? 0.5 : nil),
                                     paused: reduceMotion)) { timeline in
-                ForEach(shown) { message in
-                    let age = timeline.date.timeIntervalSince(message.date)
-                    let progress = reduceMotion ? 0.5 : min(max(age / speed, 0), 1)
-                    Text(message.content)
-                        .font(.system(size: fontSize, weight: .semibold))
-                        .foregroundStyle(textColor.opacity(opacity))
-                        .shadow(color: style == "none" ? .clear : .black.opacity(0.8),
-                                radius: style == "stroke" ? 0 : 2,
-                                x: style == "stroke" ? 1 : 0, y: style == "stroke" ? 1 : 0)
-                        .lineLimit(1)
-                        .fixedSize()
-                        .position(x: proxy.size.width * (1.1 - 1.2 * progress),
-                                  y: topOffset + laneHeight / 2
-                                    + CGFloat(abs(message.id.hashValue) % laneCount) * laneHeight)
-                        .opacity(age > speed && !reduceMotion ? 0 : 1)
+                if reduceMotion {
+                    // 减少动态效果时不飘屏：静态列最近几条，一轨道一条。
+                    let staticShown = Array(messages.suffix(laneCount))
+                    ForEach(staticShown) { message in
+                        let index = staticShown.firstIndex(where: { $0.id == message.id }) ?? 0
+                        danmakuText(message.content)
+                            .position(x: proxy.size.width / 2,
+                                      y: topOffset + laneHeight / 2 + CGFloat(index) * laneHeight)
+                    }
+                } else {
+                    ForEach(scheduler.items) { item in
+                        let age = timeline.date.timeIntervalSince(item.start)
+                        // 头部从右边缘外进场，尾巴完全出左边缘才算飘完；
+                        // age<0 是还在排队等轨道，不显示。
+                        let centerX = proxy.size.width + item.textWidth / 2 - velocity * age
+                        if age >= 0, centerX + item.textWidth / 2 > 0 {
+                            danmakuText(item.content)
+                                .position(x: centerX,
+                                          y: topOffset + laneHeight / 2
+                                            + CGFloat(item.lane % laneCount) * laneHeight)
+                        }
+                    }
+                }
+            }
+            .onAppear {
+                scheduler.reset(seenMessages: messages)
+                scheduler.ingest(messages, width: proxy.size.width, laneCount: laneCount,
+                                 fontSize: fontSize, speed: speed, savingPower: savingPower)
+            }
+            .onChange(of: roomKey) {
+                scheduler.reset(seenMessages: messages)
+            }
+            .onChange(of: messages.map(\.id)) {
+                scheduler.ingest(messages, width: proxy.size.width, laneCount: laneCount,
+                                 fontSize: fontSize, speed: speed, savingPower: savingPower)
+            }
+            .task(id: roomKey) {
+                // 没新弹幕时也要清掉飘完的，免得静默房间里堆着过期项逐帧重绘。
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1))
+                    scheduler.prune(now: Date())
                 }
             }
         }
         .allowsHitTesting(false)
         .clipped()
         .accessibilityHidden(true)
+    }
+
+    private func danmakuText(_ content: String) -> some View {
+        Text(content)
+            .font(.system(size: fontSize, weight: .semibold))
+            .foregroundStyle(textColor.opacity(opacity))
+            .shadow(color: style == "none" ? .clear : .black.opacity(0.8),
+                    radius: style == "stroke" ? 0 : 2,
+                    x: style == "stroke" ? 1 : 0, y: style == "stroke" ? 1 : 0)
+            .lineLimit(1)
+            .fixedSize()
     }
 }

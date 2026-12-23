@@ -281,7 +281,7 @@ extension PlaybackService {
                         candidates.append(BiliCandidate(
                             baseUrl: baseUrl, host: host, extra: info.string("extra").trimmingCharacters(in: .whitespaces),
                             lineId: "\(proto)|\(formatName)|\(codecName)|\(host)",
-                            lineLabel: "\(proto) · \(Self.biliFriendlyHost(host))",
+                            lineLabel: "\(proto) 线路\(candidates.count + 1)",
                             currentQualityId: currentQn.map { String($0.intValue) }, qualities: qualities))
                     }
                 }
@@ -310,13 +310,13 @@ extension PlaybackService {
             }
         }
         walk(root)
-        return urls.map { url in
+        return urls.enumerated().map { index, url in
             let proto = url.lowercased().contains(".m3u8") ? "HLS" : "FLV"
             let host = URL(string: url)?.host ?? ""
             return BiliCandidate(
                 baseUrl: url, host: "", extra: "",
                 lineId: "\(proto)|gateway|\(host)",
-                lineLabel: "\(proto) · \(Self.biliFriendlyHost(host)) · 试看",
+                lineLabel: urls.count > 1 ? "\(proto) 试看\(index + 1)" : "\(proto) 试看",
                 currentQualityId: String(quality),
                 qualities: [PlaybackQuality(id: String(quality), label: "试看")])
         }
@@ -353,16 +353,6 @@ extension PlaybackService {
                                 headers: ["Referer": "https://live.bilibili.com/", "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36"], format: selected.lineId.hasPrefix("HLS") ? "hls" : "flv")
     }
 
-    fileprivate static func biliFriendlyHost(_ host: String) -> String {
-        var n = host.lowercased()
-        if n.hasPrefix("https://") { n.removeFirst(8) }
-        if n.hasPrefix("http://") { n.removeFirst(7) }
-        n = n.split(separator: "/").first.map(String.init) ?? n
-        if n.contains("hdslb.com") || n.contains("biliapi") { return "B站" }
-        if n.contains("szbdyd") { return "百度" }
-        if n.contains("mcdn") { return "移动" }
-        return n
-    }
 }
 
 // MARK: - 虎牙（HuyaStreamUrlResolverAndroid；只有线路、无画质档，与安卓一致）

@@ -13,7 +13,7 @@ targets:
   DTV:
     type: application
     platform: iOS
-    sources: [DTV]
+    sources: [DTV, Shared]
     dependencies:
       - package: VLCKit
         product: VLCKit
@@ -34,6 +34,7 @@ targets:
         NSLocalNetworkUsageDescription: 用于局域网导入共享关注数据
         NSBonjourServices: [_dtv-lan-sync._tcp]
         UIBackgroundModes: [audio, fetch]
+        NSSupportsLiveActivities: true
         BGTaskSchedulerPermittedIdentifiers: [com.dtvg.dtv.refresh]
         CFBundleURLTypes:
           - CFBundleURLName: com.dtvg.dtv
@@ -69,7 +70,7 @@ targets:
   DTVWidget:
     type: app-extension
     platform: iOS
-    sources: [DTVWidget]
+    sources: [DTVWidget, Shared]
     entitlements:
       path: DTVWidget/DTVWidget.entitlements
     info:

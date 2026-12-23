@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import AVKit
 import Observation
@@ -37,6 +38,11 @@ final class PlayerEngine {
     private var pipDelegateStorage: PiPDelegate?
     private weak var pipSourceView: UIView?
     private var watchdogTask: Task<Void, Never>?
+    @ObservationIgnored private var liveActivity: Activity<PlaybackActivityAttributes>?
+    @ObservationIgnored private var liveActivityStreamerId: String?
+    @ObservationIgnored private var artwork: MPMediaItemArtwork?
+    @ObservationIgnored private var artworkStreamerId: String?
+    @ObservationIgnored private var wasPlayingBeforeInterruption = false
     #if canImport(VLCKit)
     private(set) var vlcPlayer: VLCMediaPlayer?
     #endif
@@ -52,7 +58,6 @@ final class PlayerEngine {
     func play(_ resolved: ResolvedPlayback, streamer: Streamer? = nil) {
         if let streamer { self.streamer = streamer }
         setupRemoteCommands()
-        updateNowPlaying()
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback)
         try? session.setActive(true)
@@ -67,6 +72,9 @@ final class PlayerEngine {
             }
             playWithAVPlayer(resolved)
         }
+        isPlaying = true
+        updateNowPlaying()
+        syncLiveActivity()
     }
 
     private func playWithAVPlayer(_ resolved: ResolvedPlayback) {
@@ -213,6 +221,7 @@ final class PlayerEngine {
         if isPlaying { pause() } else { resume() }
     }
     func resume() {
+        try? AVAudioSession.sharedInstance().setActive(true)
         switch kind {
         case .avPlayer: avPlayer?.play()
         case .vlc:
@@ -222,6 +231,7 @@ final class PlayerEngine {
         }
         isPlaying = true
         updateNowPlaying()
+        syncLiveActivity()
     }
     /// HLS 无画面看门狗：12 秒仍无视频尺寸或未进入播放，判失败触发自动恢复/换线，
     /// 不再无限黑屏转圈。
@@ -254,9 +264,53 @@ final class PlayerEngine {
             MPNowPlayingInfoPropertyIsLiveStream: true,
             MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
         ]
+        if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
-        _ = info
+        fetchArtworkIfNeeded(streamer)
+    }
+    /// 锁屏/灵动岛封面：优先封面图，没有用头像；每个主播只拉一次。
+    private func fetchArtworkIfNeeded(_ streamer: Streamer) {
+        guard artworkStreamerId != streamer.id,
+              let url = streamer.coverURL ?? streamer.avatarURL else { return }
+        artworkStreamerId = streamer.id
+        artwork = nil
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data) else { return }
+            guard let self, self.artworkStreamerId == streamer.id else { return }
+            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.updateNowPlaying()
+        }
+    }
+    /// 灵动岛/锁屏实时活动：播放时启动或更新，换主播重建，停止时结束。
+    /// 用户在系统设置关了实时活动时静默跳过，锁屏 Now Playing 不受影响。
+    private func syncLiveActivity() {
+        guard let streamer, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
+        if let liveActivity, liveActivityStreamerId == streamer.id {
+            Task { await liveActivity.update(ActivityContent(state: state, staleDate: nil)) }
+            return
+        }
+        endLiveActivity()
+        let attributes = PlaybackActivityAttributes(
+            streamerName: streamer.name, title: streamer.title,
+            platform: streamer.platform.rawValue, roomId: streamer.roomId)
+        liveActivity = try? Activity.request(
+            attributes: attributes,
+            content: ActivityContent(state: state, staleDate: nil),
+            pushType: nil)
+        liveActivityStreamerId = liveActivity == nil ? nil : streamer.id
+    }
+    private func endLiveActivity() {
+        guard let liveActivity else { return }
+        self.liveActivity = nil
+        liveActivityStreamerId = nil
+        Task {
+            await liveActivity.end(
+                ActivityContent(state: .init(isPlaying: false), staleDate: nil),
+                dismissalPolicy: .immediate)
+        }
     }
     private var remoteConfigured = false
     private func setupRemoteCommands() {
@@ -275,15 +329,50 @@ final class PlayerEngine {
             Task { @MainActor in self?.togglePlay() }
             return .success
         }
-    }
-
-    /// 音量 0-1，两内核一致（系统音量之外再叠一层应用内音量）。
-    func setVolume(_ value: Float) {
-        let clamped = min(max(value, 0), 1)
-        avPlayer?.volume = clamped
-        #if canImport(VLCKit)
-        vlcPlayer?.audio?.volume = Int32(clamped * 100)
-        #endif
+        // 直播没有切歌/进度，关掉免得锁屏出现点了没反应的按钮。
+        center.nextTrackCommand.isEnabled = false
+        center.previousTrackCommand.isEnabled = false
+        center.changePlaybackPositionCommand.isEnabled = false
+        center.seekForwardCommand.isEnabled = false
+        center.seekBackwardCommand.isEnabled = false
+        let nc = NotificationCenter.default
+        // 灵动岛播放/暂停按钮（LiveActivityIntent 在主应用进程发通知）。
+        nc.addObserver(forName: .dtvTogglePlayback, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.togglePlay() }
+        }
+        // 后台播放开关关时切后台暂停；开时靠 audio 后台模式 + 播放会话续播
+        // （小窗自动开启时画面进 PiP，声音同样不断）。
+        nc.addObserver(forName: UIApplication.didEnterBackgroundNotification,
+                       object: nil, queue: .main) { [weak self] _ in
+            let backgroundPlay = UserDefaults.standard.object(forKey: "backgroundPlay") as? Bool ?? true
+            if !backgroundPlay { Task { @MainActor in self?.pause() } }
+        }
+        // 来电/Siri 等音频中断：中断结束且系统建议恢复时自动续播。
+        nc.addObserver(forName: AVAudioSession.interruptionNotification,
+                       object: nil, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  let type = AVAudioSession.InterruptionType(rawValue: raw) else { return }
+            let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+                .contains(.shouldResume)
+            Task { @MainActor in
+                guard let self else { return }
+                switch type {
+                case .began:
+                    self.wasPlayingBeforeInterruption = self.isPlaying
+                    if self.isPlaying {
+                        self.isPlaying = false
+                        self.updateNowPlaying()
+                        self.syncLiveActivity()
+                    }
+                case .ended:
+                    if shouldResume, self.wasPlayingBeforeInterruption { self.resume() }
+                    self.wasPlayingBeforeInterruption = false
+                @unknown default:
+                    break
+                }
+            }
+        }
     }
 
     /// 纯音频：AVPlayer 关视频轨（真省解码/带宽），VLCKit 无可靠关轨接口，
@@ -402,6 +491,7 @@ final class PlayerEngine {
     func pause() {
         isPlaying = false
         updateNowPlaying()
+        syncLiveActivity()
         avPlayer?.pause()
         #if canImport(VLCKit)
         vlcPlayer?.pause()
@@ -413,7 +503,11 @@ final class PlayerEngine {
             pipController?.stopPictureInPicture()
         }
         isPlaying = false
+        endLiveActivity()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        MPNowPlayingInfoCenter.default().playbackState = .stopped
+        try? AVAudioSession.sharedInstance()
+            .setActive(false, options: .notifyOthersOnDeactivation)
         avPlayer?.pause()
         avPlayer?.replaceCurrentItem(with: nil)
         #if canImport(VLCKit)
