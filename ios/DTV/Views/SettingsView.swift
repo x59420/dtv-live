@@ -101,6 +101,7 @@ struct SettingsView: View {
     @AppStorage("danmakuPowerSave") private var danmakuPowerSave = false
     @AppStorage("liveNotify") private var liveNotify = false
     @AppStorage("liveNotifySpecialOnly") private var liveNotifySpecialOnly = false
+    @AppStorage("appTheme") private var appTheme = "system"
 
     private var playbackSection: some View {
             Section {
@@ -199,6 +200,17 @@ struct SettingsView: View {
 
     var body: some View {
             Form {
+                Section {
+                    NavigationLink {
+                        ThemeView()
+                    } label: {
+                        LabeledContent("主题", value: appTheme == "doraemon" ? "哆啦A梦" : "系统")
+                    }
+                } header: {
+                    Text("外观")
+                } footer: {
+                    Text("主题包从 GitHub 下载到本地应用，不打包进软件；切回系统恢复原样。")
+                }
                 playbackSection
                 danmakuStyleSection
                 notifySection

@@ -1,3 +1,4 @@
+import ActivityKit
 import AVFoundation
 import AVKit
 import Observation
@@ -40,6 +41,7 @@ final class PlayerEngine {
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var artworkStreamerId: String?
     @ObservationIgnored private var wasPlayingBeforeInterruption = false
+    @ObservationIgnored private var liveActivity: Activity<PlaybackActivityAttributes>?
     #if canImport(VLCKit)
     private(set) var vlcPlayer: VLCMediaPlayer?
     #endif
@@ -262,6 +264,7 @@ final class PlayerEngine {
         if let artwork { info[MPMediaItemPropertyArtwork] = artwork }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
+        syncLiveActivity(streamer)
         fetchArtworkIfNeeded(streamer)
     }
     /// 锁屏/灵动岛封面：优先封面图，没有用头像；每个主播只拉一次。
@@ -302,6 +305,10 @@ final class PlayerEngine {
         center.seekForwardCommand.isEnabled = false
         center.seekBackwardCommand.isEnabled = false
         let nc = NotificationCenter.default
+        // 灵动岛播放/暂停按钮（LiveActivityIntent 在主应用进程发通知）。
+        nc.addObserver(forName: .dtvTogglePlayback, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.togglePlay() }
+        }
         // 后台播放开关关时切后台暂停；开时靠 audio 后台模式 + 播放会话续播
         // （小窗自动开启时画面进 PiP，声音同样不断）。
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification,
@@ -333,6 +340,37 @@ final class PlayerEngine {
                 }
             }
         }
+    }
+
+
+    /// 灵动岛/锁屏实时活动：播放时启动，暂停/恢复更新状态，换主播重建，
+    /// stop 时结束。侧载签名下系统可能拒绝启动，失败静默（锁屏 Now
+    /// Playing 不受影响），真机验。
+    private func syncLiveActivity(_ streamer: Streamer) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
+        if let liveActivity,
+           liveActivity.attributes.roomId == streamer.roomId,
+           liveActivity.attributes.platform == streamer.platform.rawValue {
+            Task { await liveActivity.update(ActivityContent(state: state, staleDate: nil)) }
+            return
+        }
+        endLiveActivity()
+        let attributes = PlaybackActivityAttributes(
+            streamerName: streamer.name,
+            title: streamer.title.isEmpty ? streamer.name : streamer.title,
+            platform: streamer.platform.rawValue,
+            roomId: streamer.roomId)
+        liveActivity = try? Activity.request(
+            attributes: attributes,
+            content: ActivityContent(state: state, staleDate: nil))
+    }
+    private func endLiveActivity() {
+        guard let liveActivity else { return }
+        self.liveActivity = nil
+        let state = PlaybackActivityAttributes.ContentState(isPlaying: false)
+        Task { await liveActivity.end(ActivityContent(state: state, staleDate: nil),
+                                      dismissalPolicy: .immediate) }
     }
 
     /// 纯音频：AVPlayer 关视频轨（真省解码/带宽），VLCKit 无可靠关轨接口，
@@ -462,6 +500,7 @@ final class PlayerEngine {
             pipController?.stopPictureInPicture()
         }
         isPlaying = false
+        endLiveActivity()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
         try? AVAudioSession.sharedInstance()

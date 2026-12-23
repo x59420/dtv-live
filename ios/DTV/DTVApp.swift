@@ -26,19 +26,49 @@ struct DTVApp: App {
 }
 
 struct RootView: View {
+    @AppStorage("appTheme") private var appTheme = "system"
+    private var doraemon: Bool { appTheme == "doraemon" && ThemeStore.isDownloaded }
+    private func tabIcon(_ name: String, _ system: String) -> Image {
+        if doraemon, let ui = ThemeStore.image(name) {
+            let size = CGSize(width: 25, height: 25)
+            let resized = UIGraphicsImageRenderer(size: size).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }
+            return Image(uiImage: resized).renderingMode(.original)
+        }
+        return Image(systemName: system)
+    }
+    /// 哆啦A梦主题时五个 tab 文字连起来读「天天开心。」：首页天、关注天、最近开、
+    /// More心、搜索。（搜索是 role:.search，系统把它单独放在 tab 栏最右边，
+    /// 所以按画面从左到右的顺序排，More 在搜索左边）。
+    private func tabTitle(_ themed: String, _ normal: String) -> String {
+        doraemon ? themed : normal
+    }
+    /// 哆啦A梦主题强调色：由身上的蓝色 #0090D0 提浅为约 #38B2E6，
+    /// 主题时作选中 tab 文字、按钮和链接的强调色；彩色 tab 图标不受影响。
+    private var doraemonBlue: Color { Color(red: 0.22, green: 0.70, blue: 0.90) }
     @State private var selection = 0
     @State private var deepLinkStreamer: Streamer?
     @Environment(\.scenePhase) private var scenePhase
     var body: some View {
         TabView(selection: $selection) {
-            Tab("首页", systemImage: "house.fill", value: 0) { HomeView() }
-            Tab("关注", systemImage: "heart.fill", value: 1) { FollowsView() }
-            Tab("最近", systemImage: "clock.fill", value: 2) { LibraryView(kind: .recent) }
-            Tab("搜索", systemImage: "magnifyingglass", value: 3, role: .search) { SearchView() }
-            Tab("More", systemImage: "ellipsis", value: 4) { MoreView() }
+            Tab(value: 0) { HomeView() } label: { Label { Text(tabTitle("天", "首页")) } icon: { tabIcon("home.png", "house.fill") } }
+            Tab(value: 1) { FollowsView() } label: { Label { Text(tabTitle("天", "关注")) } icon: { tabIcon("follow.png", "heart.fill") } }
+            Tab(value: 2) { LibraryView(kind: .recent) } label: { Label { Text(tabTitle("开", "最近")) } icon: { tabIcon("category.png", "clock.fill") } }
+            Tab(value: 3, role: .search) { SearchView() } label: { Label { Text(tabTitle("。", "搜索")) } icon: { tabIcon("search.png", "magnifyingglass") } }
+            Tab(value: 4) { MoreView() } label: { Label { Text(tabTitle("心", "More")) } icon: { tabIcon("more.png", "ellipsis") } }
         }
+        .background {
+            if doraemon, let bg = ThemeStore.image("background.webp") {
+                Image(uiImage: bg)
+                    .resizable()
+                    .scaledToFill()
+                    .overlay(Color(.systemBackground).opacity(0.78))
+                    .ignoresSafeArea()
+            }
+        }
+        .scrollContentBackground(doraemon ? .hidden : .automatic)
         .tabViewStyle(.sidebarAdaptable)
         .task { await LoginService.shared.refreshDouyuCookie() }
+        .tint(doraemon ? doraemonBlue : .blue)
         .onAppear { applyPendingTab() }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { applyPendingTab(); Task { await LoginService.shared.refreshDouyuCookie() } }

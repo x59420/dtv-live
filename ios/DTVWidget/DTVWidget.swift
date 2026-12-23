@@ -1,3 +1,5 @@
+import ActivityKit
+import AppIntents
 import SwiftUI
 import WidgetKit
 
@@ -120,9 +122,95 @@ struct DTVFollowsWidget: Widget {
     }
 }
 
+
+/// 灵动岛/锁屏实时活动：播放中显示主播与标题，按钮经
+/// TogglePlaybackIntent 在主应用进程切换播放；点活动回播放页。
+struct DTVPlaybackActivity: Widget {
+    var body: some WidgetConfiguration {
+        ActivityConfiguration(for: PlaybackActivityAttributes.self) { context in
+            PlaybackActivityLockView(context: context)
+                .widgetURL(deepLink(context.attributes))
+                .activityBackgroundTint(.black.opacity(0.6))
+                .activitySystemActionForegroundColor(.white)
+        } dynamicIsland: { context in
+            DynamicIsland {
+                DynamicIslandExpandedRegion(.leading) {
+                    Image(systemName: "play.tv.fill").foregroundStyle(.red)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(context.attributes.streamerName)
+                            .font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text(context.attributes.title)
+                            .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                    }
+                }
+                DynamicIslandExpandedRegion(.trailing) {
+                    PlaybackToggleButton(isPlaying: context.state.isPlaying)
+                }
+                DynamicIslandExpandedRegion(.bottom) {
+                    Text(context.state.isPlaying ? "直播中" : "已暂停")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } compactLeading: {
+                Image(systemName: "play.tv.fill").foregroundStyle(.red)
+            } compactTrailing: {
+                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+            } minimal: {
+                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+            }
+            .widgetURL(deepLink(context.attributes))
+        }
+    }
+    private func deepLink(_ attributes: PlaybackActivityAttributes) -> URL? {
+        let code: String = switch attributes.platform {
+        case "哔哩哔哩": "BILIBILI"
+        case "抖音": "DOUYIN"
+        case "斗鱼": "DOUYU"
+        case "虎牙": "HUYA"
+        case "快手": "KUAISHOU"
+        default: attributes.platform
+        }
+        return URL(string: "dtv://player?platform=\(code)&room=\(attributes.roomId)")
+    }
+}
+
+struct PlaybackToggleButton: View {
+    var isPlaying: Bool
+    var body: some View {
+        Button(intent: TogglePlaybackIntent()) {
+            Image(systemName: isPlaying ? "pause.circle.fill" : "play.circle.fill")
+                .font(.title2)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(isPlaying ? "暂停" : "播放")
+    }
+}
+
+struct PlaybackActivityLockView: View {
+    var context: ActivityViewContext<PlaybackActivityAttributes>
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "play.tv.fill").foregroundStyle(.red).font(.title3)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(context.attributes.streamerName)
+                    .font(.headline).lineLimit(1)
+                Text(context.attributes.title)
+                    .font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+                Text("\(context.attributes.platform) · \(context.state.isPlaying ? "直播中" : "已暂停")")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+            PlaybackToggleButton(isPlaying: context.state.isPlaying)
+        }
+        .padding(12)
+    }
+}
+
 @main
 struct DTVWidgetBundle: WidgetBundle {
     var body: some Widget {
         DTVFollowsWidget()
+        DTVPlaybackActivity()
     }
 }
