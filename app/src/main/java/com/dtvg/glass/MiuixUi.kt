@@ -20,6 +20,7 @@ import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -1466,14 +1467,20 @@ private fun MiuixDock(
 // ---------------- shared cards ----------------
 
 @Composable
-fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun MiuixCoverCard(s: Streamer, showPlatform: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onLongClick: (() -> Unit)? = null) {
     val c = miuixColors()
     // Miuix card form: cover on top, title/name in their own info area
     // below it (card surface), not overlaid on the photo.
+    // Long press (follow page menu) goes through combinedClickable on the
+    // card itself so click and long press share one gesture detector;
+    // the Card's own onClick is then disabled to avoid double handling.
     Card(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().then(
+            if (onLongClick != null) Modifier.combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            else Modifier,
+        ),
         insideMargin = PaddingValues(0.dp),
-        onClick = onClick,
+        onClick = if (onLongClick != null) null else onClick,
     ) {
         Column {
             Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f)) {
@@ -1575,6 +1582,7 @@ fun MiuixListRow(
 @Composable
 fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: ScrollBehavior, pickerAnchor: GlassPopupAnchor) {
     val scope = rememberCoroutineScope()
+    var menuStreamer by remember { mutableStateOf<Streamer?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val followedRooms = state.rooms.filter { it.key in state.followed }
     val filtered = followedRooms.filter { s ->
@@ -1672,7 +1680,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     SmallTitle("正在直播 · ${live.size}")
                 }
                 gridItems(live, key = { it.key }) { s ->
-                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) })
+                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) }, onLongClick = { menuStreamer = s })
                 }
             }
             if (offline.isNotEmpty()) {
@@ -1680,8 +1688,48 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     SmallTitle("未开播 · ${offline.size}")
                 }
                 gridItems(offline, key = { it.key }) { s ->
-                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) })
+                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) }, onLongClick = { menuStreamer = s })
                 }
+            }
+        }
+    }
+    // Long-press menu for follow cards: 特别关注 / 置顶 / 取消关注.
+    menuStreamer?.let { s ->
+        val isSpecial = s.key in state.specialFollowed
+        val isPinned = s.key in state.pinned
+        top.yukonga.miuix.kmp.glass.GlassBottomSheet(
+            show = true,
+            onDismissRequest = { menuStreamer = null },
+            title = s.displayName,
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                BasicComponent(
+                    title = if (isSpecial) "取消特别关注" else "设为特别关注",
+                    summary = if (isSpecial) "不再优先排序和提醒" else "优先排序，开播提醒优先",
+                    onClick = {
+                        state.setFollowState(s, if (isSpecial) FollowState.FOLLOWED else FollowState.SPECIAL)
+                        menuStreamer = null
+                    },
+                )
+                BasicComponent(
+                    title = if (isPinned) "取消置顶" else "置顶主播",
+                    onClick = {
+                        state.togglePinned(s)
+                        menuStreamer = null
+                    },
+                )
+                BasicComponent(
+                    title = "取消关注",
+                    onClick = {
+                        state.setFollowState(s, FollowState.NONE)
+                        menuStreamer = null
+                    },
+                )
             }
         }
     }

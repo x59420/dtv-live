@@ -761,6 +761,19 @@ class AppState(context: Context) {
         return true
     }
 
+    fun togglePinned(s: Streamer) {
+        if (s.key in pinned) {
+            pinned.remove(s.key)
+            toast("已取消置顶")
+        } else {
+            if (s.key !in followed) followed.add(s.key)
+            pinned.add(s.key)
+            mergeStreamer(s)
+            toast("已置顶")
+        }
+        persist()
+    }
+
     fun setPinnedOrder(list: List<String>) {
         pinned.clear(); pinned.addAll(list); persist()
     }
