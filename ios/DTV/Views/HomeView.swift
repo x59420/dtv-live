@@ -380,40 +380,53 @@ struct HomeView: View {
 /// 点按进播放页，长按菜单可取消置顶/左移/右移（顺序持久化，见 LibraryStore）。
 struct PinnedAvatarRow: View {
     let streamers: [Streamer]
-    @Environment(LibraryStore.self) private var library
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 56
 
     var body: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(alignment: .top, spacing: 14) {
-                ForEach(streamers) { streamer in
-                    NavigationLink(value: streamer) {
-                        VStack(spacing: 6) {
-                            avatar(streamer)
-                            Text(displayName(streamer))
-                                .font(.caption)
-                                .lineLimit(1)
-                                .frame(width: avatarSize + 12)
-                        }
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .streamerContextMenu(streamer)
-                    .accessibilityLabel("置顶，\(streamer.accessibilityText)")
+                // 每项独立 view + 绑死 id：长按菜单在 LazyHStack 里直接挂
+                // NavigationLink 会串项，菜单总对应到第一个置顶。
+                ForEach(streamers, id: \.id) { streamer in
+                    PinnedAvatarItem(streamer: streamer, avatarSize: avatarSize)
+                        .id(streamer.id)
                 }
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 4)
         }
     }
+}
 
-    private func displayName(_ streamer: Streamer) -> String {
+/// 单个置顶头像：长按菜单挂在自己身上，菜单里的备注/置顶/左右移
+/// 只作用于这个主播，不会串到排里第一个。
+private struct PinnedAvatarItem: View {
+    let streamer: Streamer
+    let avatarSize: CGFloat
+    @Environment(LibraryStore.self) private var library
+
+    var body: some View {
+        NavigationLink(value: streamer) {
+            VStack(spacing: 6) {
+                avatar
+                Text(displayName)
+                    .font(.caption)
+                    .lineLimit(1)
+                    .frame(width: avatarSize + 12)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .streamerContextMenu(streamer)
+        .accessibilityLabel("置顶，\(streamer.accessibilityText)")
+    }
+
+    private var displayName: String {
         let note = library.note(for: streamer)
         return note.isEmpty ? streamer.name : note
     }
 
-    private func avatar(_ streamer: Streamer) -> some View {
-        // 与封面同理：尺寸由 frame 定死，图片只填充裁剪，不撑大头像排。
+    private var avatar: some View {
         Color.clear
             .overlay {
                 AsyncImage(url: streamer.avatarURL ?? streamer.coverURL) { image in
@@ -421,7 +434,7 @@ struct PinnedAvatarRow: View {
                 } placeholder: {
                     Circle().fill(.quaternary)
                         .overlay {
-                            Text(String(displayName(streamer).prefix(1)))
+                            Text(String(displayName.prefix(1)))
                                 .font(.headline).foregroundStyle(.secondary)
                         }
                 }
