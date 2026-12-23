@@ -13,7 +13,7 @@ targets:
   DTV:
     type: application
     platform: iOS
-    sources: [DTV, Shared]
+    sources: [DTV]
     dependencies:
       - package: VLCKit
         product: VLCKit
@@ -70,7 +70,7 @@ targets:
   DTVWidget:
     type: app-extension
     platform: iOS
-    sources: [DTVWidget, Shared]
+    sources: [DTVWidget]
     entitlements:
       path: DTVWidget/DTVWidget.entitlements
     info:

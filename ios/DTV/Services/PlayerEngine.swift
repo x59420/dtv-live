@@ -1,4 +1,3 @@
-import ActivityKit
 import AVFoundation
 import AVKit
 import Observation
@@ -38,8 +37,6 @@ final class PlayerEngine {
     private var pipDelegateStorage: PiPDelegate?
     private weak var pipSourceView: UIView?
     private var watchdogTask: Task<Void, Never>?
-    @ObservationIgnored private var liveActivity: Activity<PlaybackActivityAttributes>?
-    @ObservationIgnored private var liveActivityStreamerId: String?
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var artworkStreamerId: String?
     @ObservationIgnored private var wasPlayingBeforeInterruption = false
@@ -74,7 +71,6 @@ final class PlayerEngine {
         }
         isPlaying = true
         updateNowPlaying()
-        syncLiveActivity()
     }
 
     private func playWithAVPlayer(_ resolved: ResolvedPlayback) {
@@ -231,7 +227,6 @@ final class PlayerEngine {
         }
         isPlaying = true
         updateNowPlaying()
-        syncLiveActivity()
     }
     /// HLS 无画面看门狗：12 秒仍无视频尺寸或未进入播放，判失败触发自动恢复/换线，
     /// 不再无限黑屏转圈。
@@ -283,35 +278,6 @@ final class PlayerEngine {
             self.updateNowPlaying()
         }
     }
-    /// 灵动岛/锁屏实时活动：播放时启动或更新，换主播重建，停止时结束。
-    /// 用户在系统设置关了实时活动时静默跳过，锁屏 Now Playing 不受影响。
-    private func syncLiveActivity() {
-        guard let streamer, ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
-        if let liveActivity, liveActivityStreamerId == streamer.id {
-            Task { await liveActivity.update(ActivityContent(state: state, staleDate: nil)) }
-            return
-        }
-        endLiveActivity()
-        let attributes = PlaybackActivityAttributes(
-            streamerName: streamer.name, title: streamer.title,
-            platform: streamer.platform.rawValue, roomId: streamer.roomId)
-        liveActivity = try? Activity.request(
-            attributes: attributes,
-            content: ActivityContent(state: state, staleDate: nil),
-            pushType: nil)
-        liveActivityStreamerId = liveActivity == nil ? nil : streamer.id
-    }
-    private func endLiveActivity() {
-        guard let liveActivity else { return }
-        self.liveActivity = nil
-        liveActivityStreamerId = nil
-        Task {
-            await liveActivity.end(
-                ActivityContent(state: .init(isPlaying: false), staleDate: nil),
-                dismissalPolicy: .immediate)
-        }
-    }
     private var remoteConfigured = false
     private func setupRemoteCommands() {
         guard !remoteConfigured else { return }
@@ -336,10 +302,6 @@ final class PlayerEngine {
         center.seekForwardCommand.isEnabled = false
         center.seekBackwardCommand.isEnabled = false
         let nc = NotificationCenter.default
-        // 灵动岛播放/暂停按钮（LiveActivityIntent 在主应用进程发通知）。
-        nc.addObserver(forName: .dtvTogglePlayback, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.togglePlay() }
-        }
         // 后台播放开关关时切后台暂停；开时靠 audio 后台模式 + 播放会话续播
         // （小窗自动开启时画面进 PiP，声音同样不断）。
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification,
@@ -364,7 +326,6 @@ final class PlayerEngine {
                     if self.isPlaying {
                         self.isPlaying = false
                         self.updateNowPlaying()
-                        self.syncLiveActivity()
                     }
                 } else if ended {
                     if shouldResume, self.wasPlayingBeforeInterruption { self.resume() }
@@ -490,7 +451,6 @@ final class PlayerEngine {
     func pause() {
         isPlaying = false
         updateNowPlaying()
-        syncLiveActivity()
         avPlayer?.pause()
         #if canImport(VLCKit)
         vlcPlayer?.pause()
@@ -502,7 +462,6 @@ final class PlayerEngine {
             pipController?.stopPictureInPicture()
         }
         isPlaying = false
-        endLiveActivity()
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         MPNowPlayingInfoCenter.default().playbackState = .stopped
         try? AVAudioSession.sharedInstance()
