@@ -81,6 +81,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -1786,6 +1787,29 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
     val offline = rest.filter { !it.isLive }
     val gridState = remember { state.homeGridState }
     ExpandTopBarAtTop(scrollBehavior) { !gridState.canScrollBackward }
+    // Search box reveals on pull-down at the top (iOS style), hidden
+    // otherwise unless a query is active.
+    var searchRevealPx by remember { mutableFloatStateOf(0f) }
+    val searchRevealConnection = remember {
+        object : androidx.compose.ui.input.nestedscroll.NestedScrollConnection {
+            override fun onPreScroll(
+                available: androidx.compose.ui.geometry.Offset,
+                source: androidx.compose.ui.input.nestedscroll.NestedScrollSource,
+            ): androidx.compose.ui.geometry.Offset {
+                if (!gridState.canScrollBackward && available.y > 0f) {
+                    val before = searchRevealPx
+                    searchRevealPx = (searchRevealPx + available.y).coerceAtMost(180f)
+                    return androidx.compose.ui.geometry.Offset(0f, searchRevealPx - before)
+                }
+                if (available.y < 0f && searchRevealPx > 0f && !gridState.canScrollBackward) {
+                    val before = searchRevealPx
+                    searchRevealPx = (searchRevealPx + available.y).coerceAtLeast(0f)
+                    return androidx.compose.ui.geometry.Offset(0f, searchRevealPx - before)
+                }
+                return androidx.compose.ui.geometry.Offset.Zero
+            }
+        }
+    }
     LaunchedEffect(state.scrollTopRequest) {
         if (state.scrollTopRequest > 0) {
             gridState.scrollToItem(0)
@@ -1819,7 +1843,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
         LazyVerticalGrid(
             columns = GridCells.Fixed(2),
             state = gridState,
-            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).miuixList(scrollBehavior),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp).nestedScroll(searchRevealConnection).miuixList(scrollBehavior),
             contentPadding = PaddingValues(
                 top = innerPadding.calculateTopPadding() + 6.dp,
                 bottom = innerPadding.calculateBottomPadding() + 16.dp,
@@ -1828,14 +1852,24 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
             verticalArrangement = Arrangement.spacedBy(12.dp),
             overscrollEffect = null,
         ) {
-            item(span = { GridItemSpan(2) }) {
-                val homeQueryState = androidx.compose.foundation.text.input.rememberTextFieldState(state.homeQuery)
-                LaunchedEffect(homeQueryState.text) { state.homeQuery = homeQueryState.text.toString() }
-                top.yukonga.miuix.kmp.glass.GlassTextField(
-                    state = homeQueryState,
-                    label = "过滤关注（主播 / 备注 / 标题）",
-                    modifier = Modifier.fillMaxWidth(),
-                )
+            if (searchRevealPx > 1f || state.homeQuery.isNotBlank()) {
+                item(span = { GridItemSpan(2) }) {
+                    val homeQueryState = androidx.compose.foundation.text.input.rememberTextFieldState(state.homeQuery)
+                    LaunchedEffect(homeQueryState.text) { state.homeQuery = homeQueryState.text.toString() }
+                    Box(
+                        Modifier.fillMaxWidth()
+                            .height(with(androidx.compose.ui.platform.LocalDensity.current) {
+                                (if (state.homeQuery.isNotBlank()) 64.dp else searchRevealPx.toDp().coerceAtMost(64.dp))
+                            })
+                            .clipToBounds(),
+                    ) {
+                        top.yukonga.miuix.kmp.glass.GlassTextField(
+                            state = homeQueryState,
+                            label = "过滤关注（主播 / 备注 / 标题）",
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
             }
             item(span = { GridItemSpan(2) }) {
                 // Miuix card spec: pinned section sits on a Card surface
