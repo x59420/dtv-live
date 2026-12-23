@@ -48,7 +48,7 @@ struct RootView: View {
     @State private var selection = 0
     @State private var deepLinkStreamer: Streamer?
     @Environment(\.scenePhase) private var scenePhase
-    var body: some View {
+    private var tabView: some View {
         TabView(selection: $selection) {
             Tab(value: 0) { HomeView() } label: { Label { Text(tabTitle("天", "首页")) } icon: { tabIcon("home.png", "house.fill") } }
             Tab(value: 1) { FollowsView() } label: { Label { Text(tabTitle("天", "关注")) } icon: { tabIcon("follow.png", "heart.fill") } }
@@ -56,15 +56,19 @@ struct RootView: View {
             Tab(value: 3, role: .search) { SearchView() } label: { Label { Text(tabTitle("。", "搜索")) } icon: { tabIcon("search.png", "magnifyingglass") } }
             Tab(value: 4) { MoreView() } label: { Label { Text(tabTitle("心", "More")) } icon: { tabIcon("more.png", "ellipsis") } }
         }
-        .background {
-            if doraemon, let bg = ThemeStore.image("background.webp") {
-                Image(uiImage: bg)
-                    .resizable()
-                    .scaledToFill()
-                    .overlay(Color(.systemBackground).opacity(0.78))
-                    .ignoresSafeArea()
-            }
+    }
+    @ViewBuilder private var themedBackground: some View {
+        if doraemon, let bg = ThemeStore.image("background.webp") {
+            Image(uiImage: bg)
+                .resizable()
+                .scaledToFill()
+                .overlay(Color(.systemBackground).opacity(0.78))
+                .ignoresSafeArea()
         }
+    }
+    var body: some View {
+        tabView
+        .background { themedBackground }
         .scrollContentBackground(doraemon ? .hidden : .automatic)
         .tabViewStyle(.sidebarAdaptable)
         .task { await LoginService.shared.refreshDouyuCookie() }

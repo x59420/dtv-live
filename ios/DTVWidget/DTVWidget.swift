@@ -1,4 +1,5 @@
 import ActivityKit
+import DTVShared
 import AppIntents
 import SwiftUI
 import WidgetKit

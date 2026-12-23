@@ -13,12 +13,13 @@ targets:
   DTV:
     type: application
     platform: iOS
-    sources: [DTV, Shared]
+    sources: [DTV]
     dependencies:
       - package: VLCKit
         product: VLCKit
       - target: DTVWidget
         embed: true
+      - target: DTVShared
     entitlements:
       path: DTV/DTV.entitlements
     info:
@@ -70,7 +71,9 @@ targets:
   DTVWidget:
     type: app-extension
     platform: iOS
-    sources: [DTVWidget, Shared]
+    sources: [DTVWidget]
+    dependencies:
+      - target: DTVShared
     entitlements:
       path: DTVWidget/DTVWidget.entitlements
     info:
@@ -99,3 +102,21 @@ targets:
       configs:
         Release:
           GCC_OPTIMIZATION_LEVEL: s
+  # 灵动岛属性/意图共享静态库：主应用和 Widget 扩展都链接同一份，
+  # 意图只注册一份。不要把 Shared 源文件同时编进两个 target——
+  # 那样两边各出一份 AppIntents 元数据声明同一意图标识，
+  # 元数据提取/解析会挂（ios-v57 后恢复灵动岛连续没出包的嫌疑根源）。
+  DTVShared:
+    type: library.static
+    platform: iOS
+    sources: [Shared]
+    settings:
+      base:
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        CODE_SIGNING_ALLOWED: NO
+        SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+        SWIFT_COMPILATION_MODE: wholemodule
+        ARCHS: arm64
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        ENABLE_BITCODE: NO

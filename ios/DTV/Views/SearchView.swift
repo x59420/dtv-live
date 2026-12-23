@@ -42,6 +42,16 @@ struct SearchView: View {
         searched && !sections.isEmpty && sections.allSatisfy { $0.error != nil }
     }
 
+    private var clearHistoryButton: some View {
+        Button("清空历史", systemImage: "trash") { confirmClearHistory = true }
+            .labelStyle(.iconOnly)
+            .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory,
+                                titleVisibility: .visible) {
+                Button("清空", role: .destructive) { historyRaw = "" }
+                Button("取消", role: .cancel) { }
+            }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             Group {
@@ -124,13 +134,7 @@ struct SearchView: View {
             .toolbar {
                 if !history.isEmpty && resultSections.isEmpty && !searched {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("清空历史", systemImage: "trash") { confirmClearHistory = true }
-                            .labelStyle(.iconOnly)
-                            .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory,
-                                                titleVisibility: .visible) {
-                                Button("清空", role: .destructive) { historyRaw = "" }
-                                Button("取消", role: .cancel) { }
-                            }
+                        clearHistoryButton
                     }
                 }
             }
@@ -323,6 +327,21 @@ struct LibraryView: View {
         !filterText.isEmpty || filterPlatform != nil || liveOnly || specialOnly
     }
 
+    @ViewBuilder private var clearRecentButton: some View {
+        if kind == .recent && !library.recent.isEmpty {
+            Button("清空", systemImage: "trash") { confirmClearRecent = true }
+                .labelStyle(.iconOnly)
+                .confirmationDialog("清空最近观看？", isPresented: $confirmClearRecent,
+                                    titleVisibility: .visible) {
+                    Button("清空", role: .destructive) {
+                        clearedRecent = library.recent
+                        library.clearRecent()
+                    }
+                    Button("取消", role: .cancel) { }
+                }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -409,18 +428,7 @@ struct LibraryView: View {
                         }
                         .labelStyle(.iconOnly)
                     }
-                    if kind == .recent && !library.recent.isEmpty {
-                        Button("清空", systemImage: "trash") { confirmClearRecent = true }
-                            .labelStyle(.iconOnly)
-                            .confirmationDialog("清空最近观看？", isPresented: $confirmClearRecent,
-                                                titleVisibility: .visible) {
-                                Button("清空", role: .destructive) {
-                                    clearedRecent = library.recent
-                                    library.clearRecent()
-                                }
-                                Button("取消", role: .cancel) { }
-                            }
-                    }
+                    clearRecentButton
                 }
             }
             .overlay {
