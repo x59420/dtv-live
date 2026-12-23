@@ -1712,6 +1712,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
         top.yukonga.miuix.kmp.glass.GlassBottomSheet(
             show = true,
             onDismissRequest = { menuStreamer = null },
+            backdrop = null,
             title = s.displayName,
         ) {
             Column(
