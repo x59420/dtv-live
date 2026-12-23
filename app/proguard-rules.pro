@@ -195,3 +195,17 @@
 #     references / manifest-merged initializer, covered by consumer rules.
 # ---------------------------------------------------------------------------
 -dontwarn coil.**
+
+# WorkManager / Room / AndroidX Startup (live notifications + widget, v1.2.2+)
+# Initializers and the worker are instantiated reflectively by class name
+# (manifest meta-data / persisted work spec), and Room generates its
+# database implementation by name. Keep them verbatim so a minified build
+# cannot crash at startup resolving them.
+-keep class androidx.work.** { *; }
+-keep class androidx.room.** { *; }
+-keep class androidx.startup.** { *; }
+-keep class androidx.emoji2.** { *; }
+-keep class com.dtvg.glass.LiveCheckWorker { *; }
+-keep class com.dtvg.glass.DtvWidgetProvider { *; }
+-dontwarn androidx.work.**
+-dontwarn androidx.room.**

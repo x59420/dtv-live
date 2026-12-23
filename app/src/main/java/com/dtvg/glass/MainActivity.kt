@@ -189,7 +189,6 @@ class MainActivity : ComponentActivity() {
         }
         DebugLog.append(applicationContext, "MAIN onCreate screen=${appStateHolder?.screen}")
         handleOpenIntent(intent)
-        LiveNotifyScheduler.schedule(applicationContext, appStateHolder?.liveNotify ?: false)
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED
         ) {

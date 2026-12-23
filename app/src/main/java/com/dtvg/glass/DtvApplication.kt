@@ -18,9 +18,11 @@ class DtvApplication : Application() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             val enable = getSharedPreferences("dtv_glass", Context.MODE_PRIVATE)
                 .getBoolean("enable_predictive_back", false)
-            HiddenApiBypass.addHiddenApiExemptions(
-                "Landroid/content/pm/ApplicationInfo;->setEnableOnBackInvokedCallback"
-            )
+            runCatching {
+                HiddenApiBypass.addHiddenApiExemptions(
+                    "Landroid/content/pm/ApplicationInfo;->setEnableOnBackInvokedCallback"
+                )
+            }
             setEnableOnBackInvokedCallback(applicationInfo, enable)
         }
     }

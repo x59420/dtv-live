@@ -33,6 +33,14 @@ object LiveNotifyScheduler {
     private const val WORK_NAME = "dtv_live_check"
 
     fun schedule(context: Context, enabled: Boolean) {
+        // Never let background-reminder setup take the app down at startup:
+        // WorkManager init (Room DB + JobScheduler) is the only new
+        // synchronous startup work in v97, and it must be best-effort.
+        runCatching { scheduleInternal(context, enabled) }
+            .onFailure { android.util.Log.w("LiveNotify", "schedule failed", it) }
+    }
+
+    private fun scheduleInternal(context: Context, enabled: Boolean) {
         val wm = WorkManager.getInstance(context.applicationContext)
         if (!enabled) {
             wm.cancelUniqueWork(WORK_NAME)

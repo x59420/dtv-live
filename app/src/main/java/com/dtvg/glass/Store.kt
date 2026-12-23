@@ -260,10 +260,15 @@ class AppState(context: Context) {
     init {
         runCatching {
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                api
-                // Douyu login state lasts about 7 days; renew via
-                // passport safeAuth once at startup (no-op logged out).
-                api.refreshDouyuCookie()
+                // runCatching must wrap the body, not just launch(): an
+                // exception inside a bare launch is uncaught and kills
+                // the process right after opening.
+                runCatching {
+                    api
+                    // Douyu login state lasts about 7 days; renew via
+                    // passport safeAuth once at startup (no-op logged out).
+                    api.refreshDouyuCookie()
+                }
             }
         }
         dockPref = runCatching { DockPref.valueOf(prefs.getString("dock", "STANDARD")!!) }.getOrDefault(DockPref.STANDARD)
