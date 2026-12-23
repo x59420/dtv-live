@@ -20,6 +20,8 @@ targets:
       - target: DTVWidget
         embed: true
       - target: DTVShared
+        link: true
+        embed: false
     entitlements:
       path: DTV/DTV.entitlements
     info:
@@ -50,7 +52,7 @@ targets:
         CODE_SIGNING_ALLOWED: NO
         ENABLE_USER_SCRIPT_SANDBOXING: NO
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-        SWIFT_COMPILATION_MODE: wholemodule
+        SWIFT_COMPILATION_MODE: incremental
         DEAD_CODE_STRIPPING: YES
         STRIP_INSTALLED_PRODUCT: YES
         COPY_PHASE_STRIP: YES
@@ -74,6 +76,8 @@ targets:
     sources: [DTVWidget]
     dependencies:
       - target: DTVShared
+        link: true
+        embed: false
     entitlements:
       path: DTVWidget/DTVWidget.entitlements
     info:
@@ -91,7 +95,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-        SWIFT_COMPILATION_MODE: wholemodule
+        SWIFT_COMPILATION_MODE: incremental
         DEAD_CODE_STRIPPING: YES
         STRIP_INSTALLED_PRODUCT: YES
         COPY_PHASE_STRIP: YES
@@ -116,7 +120,7 @@ targets:
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
         SWIFT_OPTIMIZATION_LEVEL: "-Osize"
-        SWIFT_COMPILATION_MODE: wholemodule
+        SWIFT_COMPILATION_MODE: incremental
         ARCHS: arm64
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
         ENABLE_BITCODE: NO
