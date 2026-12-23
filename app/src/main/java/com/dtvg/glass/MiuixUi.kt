@@ -1770,7 +1770,11 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
     val filtered = followedRooms.filter { s ->
         (state.homeFilter == null || s.platform == state.homeFilter) &&
             (state.homeStateFilter != 1 || s.isLive) &&
-            (state.homeStateFilter != 2 || s.key in state.specialFollowed)
+            (state.homeStateFilter != 2 || s.key in state.specialFollowed) &&
+            (state.homeQuery.isBlank() ||
+                s.name.contains(state.homeQuery.trim(), ignoreCase = true) ||
+                s.displayName.contains(state.homeQuery.trim(), ignoreCase = true) ||
+                s.title.contains(state.homeQuery.trim(), ignoreCase = true))
     }
     val sorted = filtered.sortedWith(
         compareByDescending<Streamer> { it.key in state.specialFollowed }
@@ -1824,6 +1828,15 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
             verticalArrangement = Arrangement.spacedBy(12.dp),
             overscrollEffect = null,
         ) {
+            item(span = { GridItemSpan(2) }) {
+                val homeQueryState = androidx.compose.foundation.text.input.rememberTextFieldState(state.homeQuery)
+                LaunchedEffect(homeQueryState.text) { state.homeQuery = homeQueryState.text.toString() }
+                top.yukonga.miuix.kmp.glass.GlassTextField(
+                    state = homeQueryState,
+                    label = "过滤关注（主播 / 备注 / 标题）",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
             item(span = { GridItemSpan(2) }) {
                 // Miuix card spec: pinned section sits on a Card surface
                 // (same container colour/corner as other cards), not bare
