@@ -201,10 +201,12 @@
 # (manifest meta-data / persisted work spec), and Room generates its
 # database implementation by name. Keep them verbatim so a minified build
 # cannot crash at startup resolving them.
--keep class androidx.work.** { *; }
--keep class androidx.room.** { *; }
--keep class androidx.startup.** { *; }
--keep class androidx.emoji2.** { *; }
+-keep class androidx.work.WorkManagerInitializer { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class androidx.startup.InitializationProvider { *; }
+-keep class androidx.emoji2.text.EmojiCompatInitializer { *; }
+-keep class androidx.lifecycle.ProcessLifecycleInitializer { *; }
+-keep class androidx.profileinstaller.ProfileInstallerInitializer { *; }
 -keep class com.dtvg.glass.LiveCheckWorker { *; }
 -keep class com.dtvg.glass.DtvWidgetProvider { *; }
 -dontwarn androidx.work.**
