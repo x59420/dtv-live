@@ -114,7 +114,7 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
-            .searchable(text: $keyword, prompt: "搜索五平台主播/标题")
+            .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索五平台主播/标题")
             .searchSuggestions {
                 ForEach(history.filter { keyword.isEmpty || $0.localizedStandardContains(keyword) }, id: \.self) { entry in
                     Label(entry, systemImage: "clock.arrow.circlepath").searchCompletion(entry)

@@ -440,9 +440,11 @@ struct PinnedAvatarRow: View {
     }
 }
 
-/// 关注 tab：置顶头像排在上，全部关注列表在下（过滤/排序/滑动操作照旧）。
+/// 关注 tab：置顶头像排在上，全部关注两列卡片在下（长按菜单照旧）。
 struct FollowsView: View {
     @Environment(LibraryStore.self) private var library
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicType
     @State private var filterText = ""
     @State private var filterPlatform: Platform?
     @State private var liveOnly = false
@@ -474,27 +476,30 @@ struct FollowsView: View {
 
     var body: some View {
         NavigationStack {
-            List {
-                if !visiblePinned.isEmpty {
-                    Section("置顶") {
-                        PinnedAvatarRow(streamers: visiblePinned)
-                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
-                    }
-                }
-                if !visibleItems.isEmpty {
-                    Section("全部关注") {
-                        ForEach(visibleItems) { streamer in
-                            NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
-                                .streamerContextMenu(streamer)
-                                .swipeActions {
-                                    Button("取消关注", role: .destructive) { library.toggleFollow(streamer) }
-                                    Button("置顶") { library.togglePin(streamer) }
-                                }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 20) {
+                    if !visiblePinned.isEmpty {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("置顶").font(.headline).padding(.horizontal, 16)
+                            PinnedAvatarRow(streamers: visiblePinned)
                         }
-                        .onMove { library.moveFollows(from: $0, to: $1, ordered: visibleItems) }
-                        .onDelete { library.deleteFollows(at: $0, ordered: visibleItems) }
+                    }
+                    if !visibleItems.isEmpty {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text("全部关注").font(.headline)
+                            LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
+                                      spacing: 20) {
+                                ForEach(visibleItems) { streamer in
+                                    NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
+                                        .buttonStyle(.plain)
+                                        .streamerContextMenu(streamer)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 16)
                     }
                 }
+                .padding(.top, 8).padding(.bottom, 24)
             }
             .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
             .navigationTitle("关注")
@@ -522,7 +527,6 @@ struct FollowsView: View {
                               : "line.3.horizontal.decrease.circle")
                     }
                     .labelStyle(.iconOnly)
-                    EditButton()
                 }
             }
             .overlay {
