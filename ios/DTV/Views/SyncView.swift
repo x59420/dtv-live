@@ -613,7 +613,7 @@ struct SyncView: View {
             }
             .navigationTitle("数据同步")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("关闭") { self.dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("完成") { self.dismiss() } }
             }
             .sheet(isPresented: $scanning) {
                 QRScannerView { code in

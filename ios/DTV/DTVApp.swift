@@ -34,8 +34,7 @@ struct RootView: View {
             Tab("首页", systemImage: "house.fill", value: 0) { HomeView() }
             Tab("关注", systemImage: "heart.fill", value: 1) { LibraryView(kind: .follows) }
             Tab("最近", systemImage: "clock.fill", value: 2) { LibraryView(kind: .recent) }
-            Tab("设置", systemImage: "gearshape.fill", value: 3) { SettingsView() }
-            Tab("搜索", systemImage: "magnifyingglass", value: 4, role: .search) { SearchView() }
+            Tab("搜索", systemImage: "magnifyingglass", value: 3, role: .search) { SearchView() }
         }
         .tabViewStyle(.sidebarAdaptable)
         .task { await LoginService.shared.refreshDouyuCookie() }
@@ -57,7 +56,7 @@ struct RootView: View {
 
     /// 快捷方式（AppShortcuts）指定的目标 tab。
     private func applyPendingTab() {
-        if let tab = PendingNavigation.consumeTab(), (0...4).contains(tab) {
+        if let tab = PendingNavigation.consumeTab(), (0...3).contains(tab) {
             selection = tab
         }
     }

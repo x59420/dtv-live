@@ -137,7 +137,7 @@ struct PlayerView: View {
                 .navigationTitle("播放设置")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) { Button("关闭") { showSettings = false } }
+                    ToolbarItem(placement: .confirmationAction) { Button("完成") { showSettings = false } }
                 }
             }
             .presentationDetents([.medium, .large])
@@ -191,7 +191,7 @@ struct PlayerView: View {
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showSendDanmaku = false }
+                        Button("取消") { showSendDanmaku = false }
                     }
                 }
             }
@@ -213,8 +213,8 @@ struct PlayerView: View {
                 .navigationTitle("截图")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("关闭") { showScreenshot = false }
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("完成") { showScreenshot = false }
                     }
                 }
             }
@@ -333,15 +333,6 @@ struct PlayerView: View {
         .contentShape(Rectangle())
         .onTapGesture {
             withAnimation { controlsVisible.toggle() }
-            VStack {
-                Spacer()
-                HStack {
-                    noticeStack
-                    Spacer()
-                }
-                .padding(.leading, 12)
-                .padding(.bottom, controlsVisible ? 64 : 12)
-            }
             if controlsVisible { scheduleHideControls() }
         }
     }
@@ -388,7 +379,7 @@ struct PlayerView: View {
     }
 
     private var controlsBar: some View {
-        HStack(spacing: 16) {
+        HStack(spacing: 8) {
             Button(engine.isPlaying ? "暂停" : "播放",
                    systemImage: engine.isPlaying ? "pause.fill" : "play.fill") {
                 engine.togglePlay()
@@ -452,13 +443,16 @@ struct PlayerView: View {
     }
     private var streamerRow: some View {
         HStack(spacing: 12) {
-            AsyncImage(url: current.avatarURL ?? current.coverURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Circle().fill(.quaternary)
-                    .overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+            Color.clear.overlay {
+                AsyncImage(url: current.avatarURL ?? current.coverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(.quaternary)
+                        .overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+                }
             }
             .frame(width: 44, height: 44)
+            .clipped()
             .clipShape(Circle())
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
@@ -491,7 +485,7 @@ struct PlayerView: View {
     private var recommendationGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("推荐直播").font(.title3.weight(.semibold))
-            LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), spacing: 20) {
+            LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), alignment: .top, spacing: 20) {
                 ForEach(recommendations) { item in
                     Button { current = item } label: { StreamerCard(streamer: item) }
                         .buttonStyle(.plain)

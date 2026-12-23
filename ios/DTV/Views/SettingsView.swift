@@ -105,6 +105,7 @@ struct SettingsView: View {
     @State private var loginStateVersion = 0
     @State private var showSync = false
     @State private var confirmClearCache = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
@@ -232,6 +233,11 @@ struct SettingsView: View {
                 }
             }
             .navigationTitle("设置")
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("完成") { dismiss() }
+                }
+            }
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
             .sheet(isPresented: $showSync) { SyncView() }
             .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
@@ -326,13 +332,16 @@ struct CreditsView: View {
 
     private func row(_ credit: Credit) -> some View {
         HStack(spacing: 12) {
-            AsyncImage(url: credit.avatarURL) { image in
-                image.resizable().scaledToFill()
-            } placeholder: {
-                Circle().fill(.quaternary)
-                    .overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+            Color.clear.overlay {
+                AsyncImage(url: credit.avatarURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(.quaternary)
+                        .overlay { Image(systemName: "person.fill").foregroundStyle(.secondary) }
+                }
             }
             .frame(width: 44, height: 44)
+            .clipped()
             .clipShape(Circle())
             .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {

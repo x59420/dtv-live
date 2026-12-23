@@ -38,7 +38,7 @@ struct OpenSearchIntent: AppIntent {
     static let title: LocalizedStringResource = "搜索直播"
     static let openAppWhenRun = true
     func perform() async throws -> some IntentResult {
-        PendingNavigation.request(tab: 4)
+        PendingNavigation.request(tab: 3)
         return .result()
     }
 }

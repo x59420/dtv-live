@@ -21,14 +21,14 @@ struct SearchView: View {
             Group {
                 if !items.isEmpty {
                     ScrollView {
-                        LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), spacing: 20) {
+                        LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), alignment: .top, spacing: 20) {
                             ForEach(items) { streamer in
                                 NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
                                     .buttonStyle(.plain)
                                     .streamerContextMenu(streamer)
                             }
                         }
-                        .padding(.horizontal).padding(.top, 8).padding(.bottom, 24)
+                        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                     }
                 } else if !searched && !history.isEmpty {
                     List {
@@ -106,13 +106,6 @@ struct SearchView: View {
             .onChange(of: keyword) { _, value in
                 if value.isEmpty { items = []; searched = false; error = nil }
             }
-            // 离开搜索页清掉关键词与结果（用户定），历史保留。
-            .onDisappear {
-                keyword = ""
-                items = []
-                searched = false
-                error = nil
-            }
         }
     }
 
@@ -153,7 +146,6 @@ struct LibraryView: View {
     @State private var liveOnly = false
     @State private var specialOnly = false
     @State private var clearedRecent: [Streamer] = []
-    @State private var showUndo = false
 
     /// 置顶是排序不是复制：关注列表去掉已置顶的，同一人只出现一次。
     private var sortedFollows: [Streamer] {
@@ -253,6 +245,13 @@ struct LibraryView: View {
                               : "line.3.horizontal.decrease.circle")
                     }
                     .labelStyle(.iconOnly)
+                    if kind == .recent && library.recent.isEmpty && !clearedRecent.isEmpty {
+                        Button("撤销清空", systemImage: "arrow.uturn.backward") {
+                            library.restoreRecent(clearedRecent)
+                            clearedRecent = []
+                        }
+                        .labelStyle(.iconOnly)
+                    }
                     if kind == .recent && !library.recent.isEmpty {
                         Button("清空", systemImage: "trash") { confirmClearRecent = true }
                             .labelStyle(.iconOnly)
@@ -275,13 +274,8 @@ struct LibraryView: View {
                 Button("清空", role: .destructive) {
                     clearedRecent = library.recent
                     library.clearRecent()
-                    showUndo = true
                 }
                 Button("取消", role: .cancel) { }
-            }
-            .alert("已清空最近观看", isPresented: $showUndo) {
-                Button("撤销") { library.restoreRecent(clearedRecent) }
-                Button("好", role: .cancel) { }
             }
             .refreshable {
                 if kind == .follows { await library.refreshFollows(force: true) }
