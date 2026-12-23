@@ -15,6 +15,9 @@ struct CategorySheet: View {
     let current: CategorySelection?
     let onSelect: (CategorySelection?) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @Environment(\.dynamicTypeSize) private var dynamicType
+    @ScaledMetric(relativeTo: .subheadline) private var parentWidth: CGFloat = 104
     @State private var categories: [LiveCategory] = []
     @State private var error: String?
     @State private var loading = false
@@ -50,7 +53,7 @@ struct CategorySheet: View {
                 Divider()
                 HStack(alignment: .top, spacing: 0) {
                     parentList
-                        .frame(width: 104)
+                        .frame(width: parentWidth)
                     Divider()
                     childGrid
                 }
@@ -78,6 +81,14 @@ struct CategorySheet: View {
                 }
             }
             .task { await load() }
+            .onChange(of: query) {
+                // 搜索后左栏自动定位到第一个命中的一级，右侧直接看命中二级。
+                expandedChild = nil
+                subs = []
+                if !visibleParents.contains(where: { $0.id == selectedParentId }) {
+                    selectedParentId = visibleParents.first?.id
+                }
+            }
         }
         .presentationDetents([.large])
     }
@@ -147,8 +158,11 @@ struct CategorySheet: View {
             VStack(alignment: .leading, spacing: 16) {
                 if let parent = selectedParent {
                     Text(parent.name).font(.headline)
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
-                              spacing: 10) {
+                    if visibleChildren.isEmpty {
+                        Text("这个一级分类下暂无二级分类。")
+                            .font(.footnote).foregroundStyle(.secondary)
+                    }
+                    LazyVGrid(columns: gridColumns, spacing: 10) {
                         ForEach(visibleChildren) { child in
                             childCell(parent: parent, child: child)
                         }
@@ -160,8 +174,7 @@ struct CategorySheet: View {
                             Spacer()
                             if loadingSubs { ProgressView() }
                         }
-                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
-                                  spacing: 10) {
+                        LazyVGrid(columns: gridColumns, spacing: 10) {
                             gridCell(name: "全部",
                                      selected: current?.childId == expandedChild.id && current?.subId == nil) {
                                 onSelect(CategorySelection(parentId: parent.id, childId: expandedChild.id,
@@ -184,6 +197,15 @@ struct CategorySheet: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    /// 右侧网格列数：iPad 多列、大字体少列，手机默认三列。
+    private var gridColumns: [GridItem] {
+        let count: Int
+        if dynamicType.isAccessibilitySize { count = 2 }
+        else if sizeClass == .regular { count = dynamicType >= .xxLarge ? 4 : 5 }
+        else { count = dynamicType >= .xxLarge ? 2 : 3 }
+        return Array(repeating: GridItem(.flexible(), spacing: 10), count: count)
     }
 
     private func childCell(parent: LiveCategory, child: LiveCategory) -> some View {
@@ -250,7 +272,11 @@ struct CategorySheet: View {
 
     private func loadSubs(child: LiveCategory) async {
         loadingSubs = true
-        subs = (try? await PlatformService.shared.douyuThreeCate(cate2Id: child.id)) ?? []
+        subs = []
+        let result = (try? await PlatformService.shared.douyuThreeCate(cate2Id: child.id)) ?? []
+        // 快速连点多个二级时，旧请求结果不许盖掉当前展开的那个。
+        guard expandedChild?.id == child.id else { return }
+        subs = result
         loadingSubs = false
     }
 }

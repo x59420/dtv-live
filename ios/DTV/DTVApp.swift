@@ -32,7 +32,7 @@ struct RootView: View {
     var body: some View {
         TabView(selection: $selection) {
             Tab("首页", systemImage: "house.fill", value: 0) { HomeView() }
-            Tab("关注", systemImage: "heart.fill", value: 1) { LibraryView(kind: .follows) }
+            Tab("关注", systemImage: "heart.fill", value: 1) { FollowsView() }
             Tab("最近", systemImage: "clock.fill", value: 2) { LibraryView(kind: .recent) }
             Tab("搜索", systemImage: "magnifyingglass", value: 3, role: .search) { SearchView() }
             Tab("More", systemImage: "ellipsis", value: 4) { MoreView() }

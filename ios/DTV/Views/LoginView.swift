@@ -126,10 +126,19 @@ struct WebLoginView: View {
     private func collect(manual: Bool) async -> Bool {
         let cookies = await WKWebsiteDataStore.default().httpCookieStore.allCookies()
         let domain = LoginService.cookieDomain(platform)
+        // 域名精确匹配（容忍前导点）：hasSuffix(domain) 会把
+        // evilkuaishou.com 这类域名也收进来。
         let mine = cookies.filter {
-            $0.domain == domain || $0.domain.hasSuffix("." + domain) || $0.domain.hasSuffix(domain)
+            let host = $0.domain.hasPrefix(".") ? String($0.domain.dropFirst()) : $0.domain
+            return host == domain || host.hasSuffix("." + domain)
         }
-        let fields = Dictionary(mine.map { ($0.name, $0.value) }, uniquingKeysWith: { _, last in last })
+        // 同名 Cookie 多个域名都有时留域名最长（最具体）的那个，
+        // 拼头时也只拼一份，避免重复字段让服务端取到旧值。
+        var best: [String: HTTPCookie] = [:]
+        for cookie in mine where (best[cookie.name]?.domain.count ?? -1) <= cookie.domain.count {
+            best[cookie.name] = cookie
+        }
+        let fields = best.mapValues(\.value)
         let loggedIn = LoginService.loginCookieMarkers(platform)
             .contains { fields[$0]?.isEmpty == false }
         guard loggedIn || manual else { return false }
@@ -137,7 +146,8 @@ struct WebLoginView: View {
             if manual { status = "还没拿到登录状态，先在页面里登录" }
             return false
         }
-        let header = mine.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+        let header = best.values.sorted(by: { $0.name < $1.name })
+            .map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
         LoginService.shared.saveWebCookies(platform, cookie: header)
         if loggedIn {
             status = "登录成功"

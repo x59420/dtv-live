@@ -17,7 +17,8 @@ enum DanmakuPhase: String {
 /// feed 接口轮询（cursor + pullCycleSeconds，见 KuaishouService）。
 /// 启动超时 15s、稳定 60s 重置退避、退避 1s→30s 带抖动、
 /// 连续 3 次启动失败报 degraded、看门狗 90s、斗鱼 135s（只认入站流量）。
-/// 虎牙礼物（WUP 协议）与醒目留言未做：太复杂，只解聊天弹幕。
+/// 虎牙礼物（uri 6501 + WUP getPropsList 礼物目录）、醒目留言
+/// （uri 2001314 留言板 + WUP getHeadLineMessageBoard 补拉）、在线人数（8006）已接，未真机验证。
 @MainActor
 @Observable
 final class DanmakuService {
@@ -37,12 +38,18 @@ final class DanmakuService {
     private var protocolErrors = 0
     /// 斗鱼礼物目录（gfid -> 名称/图标），进房时异步拉。
     fileprivate var douyuGiftCatalog: [String: (name: String, iconURL: URL?)] = [:]
+    /// 虎牙礼物目录（iPropsId -> 名称/图标/单价虎牙币），WUP getPropsList 拉。
+    fileprivate var huyaGiftCatalog: [Int: (name: String, iconURL: URL?, priceYb: Int)] = [:]
+    /// 虎牙醒目留言去重（留言板快照会重复返回同一条）。
+    fileprivate var huyaSeenSuperChats: Set<String> = []
+    private var huyaSCRefreshTask: Task<Void, Never>?
 
     func start(_ streamer: Streamer) {
         generation += 1
         stop()
         messages = []
         notices = []
+        huyaSeenSuperChats = []
         onlineCount = 0
         phase = .connecting
         lastError = nil
@@ -52,6 +59,8 @@ final class DanmakuService {
 
     func stop() {
         generation += 1
+        huyaSCRefreshTask?.cancel()
+        huyaSCRefreshTask = nil
         task?.cancel()
         task = nil
         activeSocket?.close()
@@ -162,18 +171,31 @@ final class DanmakuService {
         if messages.count > cap { messages.removeFirst(messages.count - cap) }
     }
 
-    /// 发弹幕：哔哩哔哩 msg/send + csrf；斗鱼同接收 WS 发 chatmessage（照安卓）。
-    /// 虎牙/抖音/快手发送协议未接，直接说明不假装能发。
+    /// 发弹幕：哔哩哔哩 msg/send + csrf；斗鱼同接收 WS 发 chatmessage（照安卓）；
+    /// 虎牙 WSVerifyCookie + liveui.sendMessage（网页登录 Cookie）；
+    /// 抖音 /webcast/room/chat/ + a_bogus + csrf（bd-ticket 强校验时会被
+    /// 服务端拒绝，错误原样报出，不假装成功）。快手发送走网页 WS protobuf
+    /// 且无公开可靠实现，未接、明说。
     func sendChat(_ streamer: Streamer, text: String) async throws {
         let content = text.trimmingCharacters(in: .whitespaces)
         guard !content.isEmpty else { throw APIError.unsupported("弹幕不能为空") }
-        if streamer.platform == .douyu {
+        switch streamer.platform {
+        case .douyu:
             try await sendDouyuChat(roomId: streamer.roomId, content: content)
             onMessage(user: "我", content: content)
             return
-        }
-        guard streamer.platform == .bilibili else {
-            throw APIError.unsupported("\(streamer.platform.rawValue)发弹幕协议未接；目前哔哩哔哩、斗鱼登录后可发")
+        case .huya:
+            try await sendHuyaChat(roomId: streamer.roomId, content: content)
+            onMessage(user: "我", content: content)
+            return
+        case .douyin:
+            try await sendDouyinChat(webRid: streamer.roomId, content: content)
+            onMessage(user: "我", content: content)
+            return
+        case .kuaishou:
+            throw APIError.unsupported("快手发弹幕协议未接（网页端走 WS protobuf，无公开可靠实现）；哔哩哔哩、斗鱼、虎牙、抖音登录后可发")
+        case .bilibili:
+            break
         }
         guard let csrf = LoginService.shared.bilibiliCsrf(),
               let cookie = LoginService.shared.bilibiliCookieHeader() else {
@@ -229,6 +251,227 @@ final class DanmakuService {
         try await socket.send(Self.douyuEncode("type@=chatmessage/rid@=\(roomId)/txt@=\(escaped)/"))
         // 协议无 ack，等 600ms 按成功（照安卓）。
         try? await Task.sleep(for: .milliseconds(600))
+    }
+
+    /// 虎牙发弹幕：登录 Cookie 里取 uid + 签名凭据，WS 上先
+    /// WSVerifyCookieReq（cmd 10）验登录，再 WUP liveui.sendMessage，
+    /// 等服务端回执 status=0 才算成功。guid 缺失时先 launch.wsLaunch 拿。
+    private func sendHuyaChat(roomId: String, content: String) async throws {
+        guard let cookie = LoginService.shared.webCookieHeader(.huya),
+              LoginService.shared.hasLogin(.huya) else {
+            throw APIError.unsupported("先在 More 里网页登录虎牙才能发弹幕")
+        }
+        let fields = DouyuCookieStore.parseCookieFields(cookie)
+        guard let uid = Int(fields["yyuid"] ?? fields["udb_uid"] ?? ""), uid > 0 else {
+            throw APIError.unsupported("虎牙登录态缺少 uid，请重新网页登录")
+        }
+        let presenter = Int(try await huyaRoomIds(roomId: roomId).ayyuid) ?? 0
+        guard presenter > 0 else { throw APIError.unsupported("虎牙主播 uid 解析失败") }
+        var guid = fields["guid"] ?? ""
+        let huyaUA = "webh5&2612161413&websocket"
+        let appSrc = "HUYA&ZH&2052"
+
+        func verifyFrame() -> Data {
+            var req = TarsOutput()
+            req.writeInt(tag: 0, uid)
+            req.writeString(tag: 1, huyaUA)
+            req.writeString(tag: 2, cookie)
+            req.writeString(tag: 3, guid)
+            req.writeInt32(tag: 4, 1)
+            req.writeString(tag: 5, appSrc)
+            var command = TarsOutput()
+            command.writeInt32(tag: 0, 10)
+            command.writeBytes(tag: 1, req.data)
+            return command.data
+        }
+        func launchFrame() -> Data {
+            var req = TarsOutput()
+            req.writeInt(tag: 0, uid)
+            req.writeString(tag: 1, guid)
+            req.writeString(tag: 2, huyaUA)
+            req.writeString(tag: 3, appSrc)
+            return Self.huyaWupCommand(servant: "launch", func: "wsLaunch",
+                                       reqBody: req.data, requestId: 1)
+        }
+        func sendFrame() -> Data {
+            var user = TarsOutput()
+            user.writeInt(tag: 0, uid)
+            user.writeString(tag: 1, guid)
+            user.writeString(tag: 2, "")
+            user.writeString(tag: 3, huyaUA)
+            user.writeString(tag: 4, cookie)
+            user.writeInt32(tag: 5, 0)
+            user.writeString(tag: 6, "chrome")
+            user.writeString(tag: 7, "")
+            var format = TarsOutput()
+            format.writeInt32(tag: 0, -1); format.writeInt32(tag: 1, 4); format.writeInt32(tag: 2, 0)
+            var bullet = TarsOutput()
+            bullet.writeInt32(tag: 0, -1); bullet.writeInt32(tag: 1, 4)
+            bullet.writeInt32(tag: 2, 0); bullet.writeInt32(tag: 3, 1); bullet.writeInt32(tag: 4, 0)
+            var scene = TarsOutput()
+            scene.writeInt32(tag: 0, 0); scene.writeInt32(tag: 1, 0); scene.writeInt32(tag: 2, 0)
+            var req = TarsOutput()
+            req.writeStruct(tag: 0, user.data)
+            req.writeInt(tag: 1, presenter)
+            req.writeInt(tag: 2, presenter)
+            req.writeString(tag: 3, content)
+            req.writeInt32(tag: 4, 0)
+            req.writeStruct(tag: 5, format.data)
+            req.writeStruct(tag: 6, bullet.data)
+            req.writeStructList(tag: 7, [])
+            req.writeInt(tag: 8, presenter)
+            req.writeStructList(tag: 9, [])
+            req.writeStruct(tag: 10, scene.data)
+            req.writeInt32(tag: 11, 0)
+            return Self.huyaWupCommand(servant: "liveui", func: "sendMessage",
+                                       reqBody: req.data, requestId: 2)
+        }
+
+        guard let url = URL(string: "wss://cdnws.api.huya.com") else { throw APIError.badURL }
+        var request = URLRequest(url: url)
+        request.setValue("https://www.huya.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.huya.com/\(roomId)", forHTTPHeaderField: "Referer")
+        request.setValue(Self.huyaUA, forHTTPHeaderField: "User-Agent")
+        let socket = DanmakuSocket(request: request)
+        socket.resume()
+        defer { socket.cancel() }
+        try await socket.waitOpen()
+        var waitingLaunch = guid.isEmpty
+        try await socket.send(waitingLaunch ? launchFrame() : verifyFrame())
+        var sent = false
+        let deadline = Date().addingTimeInterval(12)
+        while Date() < deadline {
+            let data = try await withThrowingTaskGroup(of: Data.self) { group in
+                group.addTask { try await socket.receive() }
+                group.addTask {
+                    try await Task.sleep(for: .seconds(max(1, deadline.timeIntervalSinceNow)))
+                    throw APIError.unsupported("虎牙发弹幕等回执超时")
+                }
+                let first = try await group.next()!
+                group.cancelAll()
+                return first
+            }
+            guard let frame = Self.huyaFrame(data) else { continue }
+            if frame.cmd == 11, !waitingLaunch, !sent {
+                var rsp = TarsInput(frame.data)
+                guard rsp.readInt32(tag: 0, defaultValue: -1) == 0 else {
+                    throw APIError.unsupported("虎牙登录态已失效，请重新网页登录")
+                }
+                sent = true
+                try await socket.send(sendFrame())
+                continue
+            }
+            guard frame.cmd == 4,
+                  let response = Self.huyaWupResponse(frame.data) else { continue }
+            if response.func == "wsLaunch", waitingLaunch {
+                waitingLaunch = false
+                if let rspBytes = response.map["tRsp"] {
+                    var wrap = TarsInput(rspBytes)
+                    if let body = wrap.readStructRaw(tag: 0) {
+                        var rsp = TarsInput(body)
+                        guid = String(data: rsp.readStringBytes(tag: 0), encoding: .utf8) ?? ""
+                    }
+                }
+                if guid.isEmpty {
+                    guid = UUID().uuidString.replacingOccurrences(of: "-", with: "").lowercased()
+                }
+                try await socket.send(verifyFrame())
+                continue
+            }
+            if response.func == "sendMessage", sent {
+                if let retBytes = response.map[""] {
+                    var ret = TarsInput(retBytes)
+                    let code = ret.readInt32(tag: 0, defaultValue: 0)
+                    if code != 0 {
+                        throw APIError.unsupported("虎牙弹幕发送失败（\(code)）")
+                    }
+                }
+                guard let rspBytes = response.map["tRsp"] else { continue }
+                var wrap = TarsInput(rspBytes)
+                guard let body = wrap.readStructRaw(tag: 0) else { continue }
+                var rsp = TarsInput(body)
+                let status = rsp.readInt32(tag: 0, defaultValue: -1)
+                var toastInput = TarsInput(body)
+                let toast = Self.decodeBestEffort(toastInput.readStringBytes(tag: 2))
+                    .trimmingCharacters(in: .whitespaces)
+                guard status == 0 else {
+                    throw APIError.unsupported(toast.isEmpty
+                        ? "虎牙弹幕发送失败（\(status)）" : toast)
+                }
+                return
+            }
+        }
+        throw APIError.unsupported("虎牙发弹幕等回执超时")
+    }
+
+    /// 抖音发弹幕：GET /webcast/room/chat/ + a_bogus（PlaybackService 的
+    /// ABogus）+ secsdk csrf + 网页登录 Cookie。服务端 bd-ticket 强校验
+    /// 时会拒绝，status_code 非 0 原样报出。
+    private func sendDouyinChat(webRid: String, content: String) async throws {
+        guard LoginService.shared.hasLogin(.douyin),
+              let loginCookie = LoginService.shared.webCookieHeader(.douyin) else {
+            throw APIError.unsupported("先在 More 里网页登录抖音才能发弹幕")
+        }
+        let cookie = LoginService.mergeCookieHeader(base: Self.douyinCookie,
+                                                    overlay: loginCookie) ?? loginCookie
+        let roomId: String
+        if let primed = DouyinRoomPrime.roomId(webRid: webRid), !primed.isEmpty {
+            roomId = primed
+        } else {
+            roomId = try await douyinRoomInit(webRid: webRid).roomId
+        }
+        // secsdk csrf：带 x-secsdk-csrf-request 请求，响应头回 token。
+        var csrf: String?
+        if let csrfURL = URL(string: "https://live.douyin.com/webcast/room/web/enter/?aid=6383&app_name=douyin_web&live_id=1&device_platform=web&web_rid=\(webRid)") {
+            var csrfRequest = URLRequest(url: csrfURL)
+            csrfRequest.setValue(Self.douyinUA, forHTTPHeaderField: "User-Agent")
+            csrfRequest.setValue(cookie, forHTTPHeaderField: "Cookie")
+            csrfRequest.setValue("1", forHTTPHeaderField: "x-secsdk-csrf-request")
+            csrfRequest.setValue("https://live.douyin.com/\(webRid)", forHTTPHeaderField: "Referer")
+            if let (_, response) = try? await URLSession.shared.data(for: csrfRequest),
+               let http = response as? HTTPURLResponse {
+                csrf = http.value(forHTTPHeaderField: "x-ware-csrf-token")
+            }
+        }
+        let params: [(String, String)] = [
+            ("aid", "6383"), ("app_name", "douyin_web"), ("live_id", "1"),
+            ("device_platform", "web"), ("language", "zh-CN"),
+            ("enter_from", "link_share"), ("cookie_enabled", "true"),
+            ("screen_width", "1920"), ("screen_height", "1080"),
+            ("browser_language", "zh-CN"), ("browser_platform", "Win32"),
+            ("browser_name", "Chrome"), ("browser_version", "116.0.0.0"),
+            ("room_id", roomId), ("content", content), ("type", "0"), ("msToken", ""),
+        ]
+        func encode(_ value: String) -> String {
+            var allowed = CharacterSet.alphanumerics
+            allowed.insert(charactersIn: "-._~")
+            return value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value
+        }
+        let query = params.map { "\(encode($0.0))=\(encode($0.1))" }.joined(separator: "&")
+        let sign = ABogus.generate(query: query, userAgent: Self.douyinUA)
+        guard let url = URL(string: "https://live.douyin.com/webcast/room/chat/?\(query)&a_bogus=\(encode(sign))")
+        else { throw APIError.badURL }
+        var request = URLRequest(url: url)
+        request.setValue(Self.douyinUA, forHTTPHeaderField: "User-Agent")
+        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue("https://live.douyin.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://live.douyin.com/\(webRid)", forHTTPHeaderField: "Referer")
+        if let csrf, !csrf.isEmpty {
+            request.setValue(csrf, forHTTPHeaderField: "x-secsdk-csrf-token")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw APIError.unsupported("抖音弹幕发送失败（HTTP \(http.statusCode)，可能被风控）")
+        }
+        let root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        let status = (root["status_code"] as? NSNumber)?.intValue
+            ?? (root.dict("data")["status_code"] as? NSNumber)?.intValue ?? -1
+        guard status == 0 else {
+            let message = [root.string("status_msg"), root.string("message"),
+                           root.dict("data").string("status_msg")]
+                .first { !$0.isEmpty } ?? "抖音弹幕发送失败（\(status)，可能需重新登录或被风控）"
+            throw APIError.unsupported(message)
+        }
     }
 
     private func runSession(_ streamer: Streamer, generation: Int) async throws {
@@ -422,6 +665,7 @@ extension DanmakuService {
         if let cookie = LoginService.shared.bilibiliCookieHeader() { wsHeaders["Cookie"] = cookie }
         let socket = try openSocket(wsUrl, headers: wsHeaders)
         onAuthenticating()
+        try await socket.waitOpen()
         try await socket.send(authPacket)
         var heartbeat: Task<Void, Never>?
         defer { heartbeat?.cancel() }
@@ -705,7 +949,7 @@ extension DanmakuService {
 }
 
 // MARK: - 虎牙（TARS/JCE，HuyaDanmakuClientAndroid + HuyaDtvHerouiAlgo + Tars）
-// 未做：虎牙礼物提示（WUP 协议）与醒目留言，太复杂，本批只解聊天弹幕。
+// 礼物 uri 6501、在线 8006、醒目留言 2001314+留言板 WUP、礼物目录 getPropsList。
 
 extension DanmakuService {
     private static let huyaUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
@@ -722,13 +966,25 @@ extension DanmakuService {
     ]
 
     fileprivate func huyaSession(roomId: String) async throws {
-        let register = try await huyaRegisterPayload(roomId: roomId)
+        let ids = try await huyaRoomIds(roomId: roomId)
+        var inner = TarsOutput()
+        inner.writeStringList(tag: 0, ["live:\(ids.ayyuid)", "chat:\(ids.ayyuid)"])
+        inner.writeString(tag: 1, "")
+        var reg = TarsOutput()
+        reg.writeInt32(tag: 0, 16)
+        reg.writeBytes(tag: 1, inner.data)
         let socket = try openSocket("wss://cdnws.api.huya.com", headers: [
             "Origin": "https://www.huya.com", "Referer": "https://www.huya.com/", "User-Agent": Self.huyaUA,
         ])
         onAuthenticating()
         try await socket.waitOpen()
-        try await socket.send(register)
+        try await socket.send(reg.data)
+        // 注册后拉礼物目录（6501 礼物名/图标靠它补齐），失败不影响弹幕。
+        if huyaGiftCatalog.isEmpty {
+            try? await socket.send(Self.huyaWupCommand(
+                servant: "PropsUIServer", func: "getPropsList",
+                reqBody: Self.huyaPropsListReqBody()))
+        }
         onReady()
         let heartbeat = Task {
             while !Task.isCancelled {
@@ -741,24 +997,337 @@ extension DanmakuService {
         while !Task.isCancelled {
             let data = try await socket.receive()
             onInbound()
-            if let chat = Self.huyaDecodeChat(data) { onMessage(user: chat.0, content: chat.1) }
+            guard let frame = Self.huyaFrame(data) else { continue }
+            if frame.cmd == 4 {
+                // EWSCmd_WupRsp：礼物目录响应。
+                if let catalog = Self.huyaParsePropsList(frame.data), !catalog.isEmpty {
+                    huyaGiftCatalog = catalog
+                }
+                continue
+            }
+            guard frame.cmd == 7, let push = Self.huyaPush(frame.data) else { continue }
+            switch push.uri {
+            case 1400:
+                if let chat = Self.huyaDecodeChatPayload(push.payload) {
+                    onMessage(user: chat.0, content: chat.1)
+                    // 「xxx(来自一元上头条)」是醒目留言播报，触发留言板补拉。
+                    if chat.1.contains("上头条") {
+                        scheduleHuyaSuperChatRefresh(topSid: ids.topSid)
+                    }
+                }
+            case 6501:
+                if let gift = huyaDecodeGift(push.payload) {
+                    onNotice(user: gift.user, content: gift.content,
+                             kind: .gift, iconURL: gift.iconURL)
+                }
+            case 8006:
+                var input = TarsInput(push.payload)
+                onOnline(input.readInt32(tag: 0, defaultValue: 0))
+            case 2001314:
+                // 留言板变化通知：payload 能直接解出面板就上屏，否则补拉。
+                let direct = Self.huyaSuperChats(fromPanel: push.payload)
+                if !direct.isEmpty {
+                    emitHuyaSuperChats(direct)
+                } else {
+                    scheduleHuyaSuperChatRefresh(topSid: ids.topSid)
+                }
+            default:
+                break
+            }
         }
         throw CancellationError()
     }
 
-    private func huyaRegisterPayload(roomId: String) async throws -> Data {
+    /// 房间页取 ayyuid（主播 uid）与 topSid（频道 id，留言板 lPid 用）。
+    fileprivate func huyaRoomIds(roomId: String) async throws -> (ayyuid: String, topSid: Int) {
         let rid = roomId.trimmingCharacters(in: CharacterSet(charactersIn: "/ "))
         let page = try await DanmakuHTTP.text("https://www.huya.com/\(rid)", headers: [
             "User-Agent": Self.huyaUA, "Referer": "https://www.huya.com/",
         ])
         let ayyuid = try await huyaAyyuid(rid: rid, page: page)
-        var inner = TarsOutput()
-        inner.writeStringList(tag: 0, ["live:\(ayyuid)", "chat:\(ayyuid)"])
-        inner.writeString(tag: 1, "")
-        var reg = TarsOutput()
-        reg.writeInt32(tag: 0, 16)
-        reg.writeBytes(tag: 1, inner.data)
-        return reg.data
+        var topSid = 0
+        for pattern in ["\"topSid\"\\s*:\\s*\"?(\\d+)\"?", "\"lChannelId\"\\s*:\\s*\"?(\\d+)\"?",
+                        "var\\s+TOPSID\\s*=\\s*'(\\d+)'"] {
+            if let regex = try? NSRegularExpression(pattern: pattern),
+               let match = regex.firstMatch(in: page, range: NSRange(page.startIndex..., in: page)),
+               match.numberOfRanges > 1, let range = Range(match.range(at: 1), in: page),
+               let value = Int(page[range]), value > 0 {
+                topSid = value
+                break
+            }
+        }
+        if topSid == 0,
+           let body = try? await DanmakuHTTP.text(
+               "https://mp.huya.com/cache.php?m=Live&do=profileRoom&roomid=\(rid)",
+               headers: ["User-Agent": Self.huyaUA]),
+           let obj = try? JSONSerialization.jsonObject(with: Data(body.utf8)),
+           let found = Self.huyaFindUid(obj, keys: ["topsid", "topSid", "lChannelId"]),
+           let value = Int(found) {
+            topSid = value
+        }
+        return (ayyuid, topSid)
+    }
+
+    /// WebSocketCommand{iCmdType@0, vData@1} 拆帧。
+    fileprivate static func huyaFrame(_ data: Data) -> (cmd: Int, data: Data)? {
+        var top = TarsInput(data)
+        let cmd = top.readInt32(tag: 0, defaultValue: -1)
+        guard cmd >= 0 else { return nil }
+        return (cmd, top.readBytes(tag: 1))
+    }
+
+    /// WSPushMessage{iPushType@0, iUri@1, sMsg@2}。
+    fileprivate static func huyaPush(_ data: Data) -> (uri: Int, payload: Data)? {
+        var inner = TarsInput(data)
+        _ = inner.readInt32(tag: 0, defaultValue: -1)
+        let uri = inner.readInt32(tag: 1, defaultValue: -1)
+        let payload = inner.readBytes(tag: 2)
+        guard uri >= 0, !payload.isEmpty else { return nil }
+        return (uri, payload)
+    }
+
+    fileprivate static func huyaDecodeChatPayload(_ payload: Data) -> (String, String)? {
+        var userInput = TarsInput(payload)
+        let user = userInput.readStruct(tag: 0) { reader in
+            decodeBestEffort(reader.readStringBytes(tag: 2))
+        } ?? ""
+        var textInput = TarsInput(payload)
+        let text = decodeBestEffort(textInput.readStringBytes(tag: 3))
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
+        return (user.isEmpty ? "匿名" : user, text)
+    }
+
+    /// 6501 SendItemSubBroadcastPacket：礼物 id@0、数量@2、送礼者昵称@6、
+    /// 礼物名@20（旧 payload 可能缺，查目录补）、图标查目录。
+    fileprivate func huyaDecodeGift(_ payload: Data)
+        -> (user: String, content: String, iconURL: URL?)? {
+        var a = TarsInput(payload)
+        let itemType = a.readInt32(tag: 0, defaultValue: 0)
+        var b = TarsInput(payload)
+        let count = max(b.readInt32(tag: 2, defaultValue: 1), 1)
+        var c = TarsInput(payload)
+        let nick = Self.decodeBestEffort(c.readStringBytes(tag: 6))
+        var d = TarsInput(payload)
+        var name = Self.decodeBestEffort(d.readStringBytes(tag: 20))
+            .trimmingCharacters(in: .whitespaces)
+        let catalog = huyaGiftCatalog[itemType]
+        if name.isEmpty { name = catalog?.name ?? "" }
+        if name.isEmpty { name = itemType > 0 ? "礼物#\(itemType)" : "礼物" }
+        return (nick.isEmpty ? "匿名" : nick, "送出 \(name) ×\(count)", catalog?.iconURL)
+    }
+
+    // MARK: 虎牙 WUP（礼物目录 / 醒目留言板）
+
+    /// WUP 请求帧：WebSocketCommand{3, 长度前缀 + RequestPacket v3}。
+    fileprivate static func huyaWupCommand(servant: String, func name: String,
+                                           reqBody: Data, requestId: Int = 0) -> Data {
+        var command = TarsOutput()
+        command.writeInt32(tag: 0, 3)
+        command.writeBytes(tag: 1, huyaWupPacket(servant: servant, func: name,
+                                                 reqBody: reqBody, requestId: requestId))
+        return command.data
+    }
+
+    fileprivate static func huyaWupPacket(servant: String, func name: String,
+                                          reqBody: Data, requestId: Int = 0) -> Data {
+        var reqWrap = TarsOutput()
+        reqWrap.writeStruct(tag: 0, reqBody)
+        var packet = TarsOutput()
+        packet.writeInt32(tag: 1, 3)
+        packet.writeInt32(tag: 2, 0)
+        packet.writeInt32(tag: 3, 0)
+        packet.writeInt32(tag: 4, requestId)
+        packet.writeString(tag: 5, servant)
+        packet.writeString(tag: 6, name)
+        packet.writeBytesMap(tag: 7, [("tReq", reqWrap.data)])
+        packet.writeInt32(tag: 8, 3000)
+        packet.writeEmptyMap(tag: 9)
+        packet.writeEmptyMap(tag: 10)
+        var frame = Data()
+        let length = packet.data.count + 4
+        frame += Data([UInt8((length >> 24) & 0xFF), UInt8((length >> 16) & 0xFF),
+                       UInt8((length >> 8) & 0xFF), UInt8(length & 0xFF)])
+        frame += packet.data
+        return frame
+    }
+
+    /// WUP 响应 vData -> (func 名, sBuffer map)。
+    fileprivate static func huyaWupResponse(_ vData: Data) -> (func: String, map: [String: Data])? {
+        guard vData.count > 4 else { return nil }
+        var packet = TarsInput(Data(vData.dropFirst(4)))
+        _ = packet.readInt32(tag: 1, defaultValue: 0)
+        _ = packet.readInt32(tag: 2, defaultValue: 0)
+        _ = packet.readInt32(tag: 3, defaultValue: 0)
+        _ = packet.readInt32(tag: 4, defaultValue: 0)
+        _ = packet.readStringBytes(tag: 5)
+        let name = String(data: packet.readStringBytes(tag: 6), encoding: .utf8) ?? ""
+        let map = packet.readBytesMap(tag: 7)
+        return (name, map)
+    }
+
+    private static func huyaPropsListReqBody() -> Data {
+        var user = TarsOutput()
+        user.writeInt(tag: 0, 0)
+        user.writeString(tag: 1, "")
+        user.writeString(tag: 2, "")
+        user.writeString(tag: 3, "webh5&1.0.0&websocket")
+        user.writeString(tag: 4, "")
+        var req = TarsOutput()
+        req.writeStruct(tag: 1, user.data)
+        req.writeString(tag: 2, "")
+        req.writeInt32(tag: 3, 1)
+        req.writeString(tag: 4, "")
+        req.writeInt32(tag: 5, 0)
+        req.writeInt(tag: 6, 0)
+        req.writeInt(tag: 7, 0)
+        req.writeInt(tag: 8, 0)
+        return req.data
+    }
+
+    fileprivate static func huyaParsePropsList(_ vData: Data)
+        -> [Int: (name: String, iconURL: URL?, priceYb: Int)]? {
+        guard let response = huyaWupResponse(vData),
+              response.func.isEmpty || response.func == "getPropsList",
+              let rspBytes = response.map["tRsp"] else { return nil }
+        var wrap = TarsInput(rspBytes)
+        guard let rspBody = wrap.readStructRaw(tag: 0) else { return nil }
+        var rsp = TarsInput(rspBody)
+        var catalog: [Int: (name: String, iconURL: URL?, priceYb: Int)] = [:]
+        for itemData in rsp.readStructListRaw(tag: 1) {
+            var item = TarsInput(itemData)
+            let propsId = item.readInt32(tag: 1, defaultValue: 0)
+            guard propsId > 0 else { continue }
+            var nameInput = TarsInput(itemData)
+            _ = nameInput.readInt32(tag: 1, defaultValue: 0)
+            let name = decodeBestEffort(nameInput.readStringBytes(tag: 2))
+            var priceInput = TarsInput(itemData)
+            let price = priceInput.readInt32(tag: 3, defaultValue: 0)
+            var icon: URL?
+            var identityInput = TarsInput(itemData)
+            for identityData in identityInput.readStructListRaw(tag: 16) {
+                for tag in [17, 3, 2, 4] {
+                    var pic = TarsInput(identityData)
+                    var raw = decodeBestEffort(pic.readStringBytes(tag: tag))
+                        .trimmingCharacters(in: .whitespaces)
+                    if let amp = raw.firstIndex(of: "&") { raw = String(raw[..<amp]) }
+                    if raw.hasPrefix("//") { raw = "https:" + raw }
+                    if raw.hasPrefix("http://") { raw = "https://" + raw.dropFirst(7) }
+                    if raw.hasPrefix("https://"), let url = URL(string: raw) {
+                        icon = url
+                        break
+                    }
+                }
+                if icon != nil { break }
+            }
+            catalog[propsId] = (name, icon, price)
+        }
+        return catalog
+    }
+
+    fileprivate struct HuyaSuperChat {
+        var key: String, user: String, content: String, price: Int
+    }
+
+    fileprivate func emitHuyaSuperChats(_ chats: [HuyaSuperChat]) {
+        for chat in chats where huyaSeenSuperChats.insert(chat.key).inserted {
+            onNotice(user: chat.user.isEmpty ? "匿名" : chat.user,
+                     content: chat.price > 0
+                        ? "醒目留言 ¥\(chat.price)：\(chat.content)"
+                        : "醒目留言：\(chat.content)",
+                     kind: .superChat)
+        }
+        if huyaSeenSuperChats.count > 512 {
+            huyaSeenSuperChats = Set(huyaSeenSuperChats.suffix(256))
+        }
+    }
+
+    /// 留言板面板字节 -> SC 列表（list@1，每项 user@0/content@1/cost@2/
+    /// totalSec@4/countDown@5/messageId@9/costPay@12）。
+    fileprivate static func huyaSuperChats(fromPanel panel: Data) -> [HuyaSuperChat] {
+        var input = TarsInput(panel)
+        return input.readStructListRaw(tag: 1).compactMap { itemData in
+            var userInput = TarsInput(itemData)
+            let nick = userInput.readStruct(tag: 0) { reader in
+                decodeBestEffort(reader.readStringBytes(tag: 1))
+            } ?? ""
+            var contentInput = TarsInput(itemData)
+            let content = decodeBestEffort(contentInput.readStringBytes(tag: 1))
+                .trimmingCharacters(in: .whitespaces)
+            guard !content.isEmpty else { return nil }
+            var costInput = TarsInput(itemData)
+            var price = costInput.readInt32(tag: 2, defaultValue: 0)
+            var remainInput = TarsInput(itemData)
+            let remain = remainInput.readInt32(tag: 5, defaultValue: 0)
+            var totalInput = TarsInput(itemData)
+            let total = totalInput.readInt32(tag: 4, defaultValue: 0)
+            guard remain > 0 || total > 0 else { return nil }
+            var idInput = TarsInput(itemData)
+            let messageId = idInput.readInt32(tag: 9, defaultValue: 0)
+            if price <= 0 {
+                var payInput = TarsInput(itemData)
+                let pay = payInput.readInt32(tag: 12, defaultValue: 0)
+                if pay > 0 { price = max(1, Int((Double(pay) / 100).rounded())) }
+            }
+            let key = messageId > 0 ? "id:\(messageId)" : "\(nick)|\(content)|\(price)"
+            return HuyaSuperChat(key: key, user: nick, content: content, price: price)
+        }
+    }
+
+    fileprivate func scheduleHuyaSuperChatRefresh(topSid: Int) {
+        guard huyaSCRefreshTask == nil else { return }
+        huyaSCRefreshTask = Task { [weak self] in
+            await self?.huyaRefreshSuperChats(topSid: topSid)
+            self?.huyaSCRefreshTask = nil
+        }
+    }
+
+    /// 通知先到、快照后更新：有界重试补拉留言板（0/0.6/1.8/4 秒）。
+    fileprivate func huyaRefreshSuperChats(topSid: Int) async {
+        guard topSid > 0 else { return }
+        for delay in [0.0, 0.6, 1.8, 4.0] {
+            if delay > 0 { try? await Task.sleep(for: .seconds(delay)) }
+            if Task.isCancelled { return }
+            let hadKnown = !huyaSeenSuperChats.isEmpty
+            guard let chats = try? await huyaFetchSuperChats(topSid: topSid) else { continue }
+            let before = huyaSeenSuperChats.count
+            emitHuyaSuperChats(chats)
+            if hadKnown, huyaSeenSuperChats.count > before { return }
+        }
+    }
+
+    private func huyaFetchSuperChats(topSid: Int) async throws -> [HuyaSuperChat] {
+        let sdkUA = "HYSDK(Windows,30000002)_APP(pc_exe&7100004&official)_SDK(trans&2.40.0.6448)"
+        var user = TarsOutput()
+        user.writeInt(tag: 0, 0)
+        user.writeString(tag: 1, "")
+        user.writeString(tag: 2, "")
+        user.writeString(tag: 3, sdkUA)
+        user.writeString(tag: 4, "")
+        var req = TarsOutput()
+        req.writeInt(tag: 0, topSid)
+        req.writeString(tag: 1, "")
+        req.writeStruct(tag: 2, user.data)
+        req.writeInt32(tag: 3, 0)
+        req.writeInt32(tag: 4, 50)
+        guard let url = URL(string: "https://wup.huya.com") else { throw APIError.badURL }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.httpBody = Self.huyaWupPacket(servant: "wupui",
+                                              func: "getHeadLineMessageBoard", reqBody: req.data)
+        request.setValue(sdkUA, forHTTPHeaderField: "User-Agent")
+        request.setValue("https://www.huya.com", forHTTPHeaderField: "Origin")
+        request.setValue("https://www.huya.com", forHTTPHeaderField: "Referer")
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            throw APIError.http(http.statusCode)
+        }
+        guard let parsed = Self.huyaWupResponse(data),
+              let rspBytes = parsed.map["tRsp"] else { return [] }
+        var wrap = TarsInput(rspBytes)
+        guard let rspBody = wrap.readStructRaw(tag: 0) else { return [] }
+        var rsp = TarsInput(rspBody)
+        guard let panel = rsp.readStructRaw(tag: 1) else { return [] }
+        return Self.huyaSuperChats(fromPanel: panel)
     }
 
     private func huyaAyyuid(rid: String, page: String) async throws -> String {
@@ -786,39 +1355,20 @@ extension DanmakuService {
         return rid
     }
 
-    private static func huyaFindUid(_ value: Any) -> String? {
+    private static func huyaFindUid(_ value: Any, keys: [String] = ["ayyuid", "yyuid", "lp", "uid"]) -> String? {
         if let dict = value as? [String: Any] {
             for (key, v) in dict {
-                if ["ayyuid", "yyuid", "lp", "uid"].contains(key.lowercased()) {
+                if keys.contains(where: { $0.lowercased() == key.lowercased() }) {
                     if let s = v as? String, !s.isEmpty { return s }
                     if let n = v as? NSNumber { return n.stringValue }
                 }
-                if let found = huyaFindUid(v) { return found }
+                if let found = huyaFindUid(v, keys: keys) { return found }
             }
         }
         if let array = value as? [Any] {
-            for v in array { if let found = huyaFindUid(v) { return found } }
+            for v in array { if let found = huyaFindUid(v, keys: keys) { return found } }
         }
         return nil
-    }
-
-    fileprivate static func huyaDecodeChat(_ data: Data) -> (String, String)? {
-        var top = TarsInput(data)
-        guard top.readInt32(tag: 0, defaultValue: -1) == 7 else { return nil }
-        let b1 = top.readBytes(tag: 1)
-        guard !b1.isEmpty else { return nil }
-        var inner = TarsInput(b1)
-        let nested = inner.readInt32(tag: 1, defaultValue: -1)
-        let b2 = inner.readBytes(tag: 2)
-        guard nested == 1400, !b2.isEmpty else { return nil }
-        var userInput = TarsInput(b2)
-        let user = userInput.readStruct(tag: 0) { reader in
-            decodeBestEffort(reader.readStringBytes(tag: 2))
-        } ?? ""
-        var textInput = TarsInput(b2)
-        let text = decodeBestEffort(textInput.readStringBytes(tag: 3))
-        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return nil }
-        return (user.isEmpty ? "匿名" : user, text)
     }
 
     private static func decodeBestEffort(_ bytes: Data) -> String {
@@ -875,6 +1425,39 @@ struct TarsOutput {
         writeHead(type: 9, tag: tag)
         writeInt32(tag: 0, values.count)
         for value in values { writeString(tag: 0, value) }
+    }
+    /// 按值选宽度的整数（uid/lTid 等 long 字段超 Int32 时用 type 3）。
+    mutating func writeInt(tag: Int, _ value: Int) {
+        if value >= Int32.min, value <= Int32.max {
+            writeInt32(tag: tag, value)
+        } else {
+            writeHead(type: 3, tag: tag)
+            var big = UInt64(bitPattern: Int64(value)).bigEndian
+            withUnsafeBytes(of: &big) { data += Data($0) }
+        }
+    }
+    mutating func writeStruct(tag: Int, _ body: Data) {
+        writeHead(type: 10, tag: tag)
+        data += body
+        writeHead(type: 11, tag: 0)
+    }
+    mutating func writeStructList(tag: Int, _ items: [Data]) {
+        writeHead(type: 9, tag: tag)
+        writeInt32(tag: 0, items.count)
+        for item in items { writeStruct(tag: 0, item) }
+    }
+    /// map<string, bytes>（WUP sBuffer）。
+    mutating func writeBytesMap(tag: Int, _ map: [(String, Data)]) {
+        writeHead(type: 8, tag: tag)
+        writeInt32(tag: 0, map.count)
+        for (key, value) in map {
+            writeString(tag: 0, key)
+            writeBytes(tag: 1, value)
+        }
+    }
+    mutating func writeEmptyMap(tag: Int) {
+        writeHead(type: 8, tag: tag)
+        writeInt32(tag: 0, 0)
     }
 }
 
@@ -976,6 +1559,12 @@ struct TarsInput {
             pos += 2
             return value
         case 2: return readI32Raw()
+        case 3:
+            guard pos + 8 <= bytes.count else { return nil }
+            var value: UInt64 = 0
+            for i in 0..<8 { value = (value << 8) | UInt64(bytes[pos + i]) }
+            pos += 8
+            return Int(Int64(bitPattern: value))
         default: return nil
         }
     }
@@ -1025,6 +1614,50 @@ struct TarsInput {
             guard skipField(type: head.type) else { break }
         }
         return result
+    }
+    /// struct 原始内层字节（不含 begin/end 头），给嵌套结构逐层拆。
+    mutating func readStructRaw(tag: Int) -> Data? {
+        guard let type = skipToTag(tag), type == 10 else { return nil }
+        return readStructBodyRaw()
+    }
+    private mutating func readStructBodyRaw() -> Data? {
+        let start = pos
+        while let head = peekHead() {
+            if head.type == 11 {
+                let body = Data(bytes[start..<pos])
+                _ = readHead()
+                return body
+            }
+            _ = readHead()
+            guard skipField(type: head.type) else { return nil }
+        }
+        return nil
+    }
+    /// list<struct>：每项的原始内层字节。
+    mutating func readStructListRaw(tag: Int) -> [Data] {
+        guard let type = skipToTag(tag), type == 9,
+              let count = readInt32Value(tag: 0), count >= 0, count < 100_000 else { return [] }
+        var out: [Data] = []
+        for _ in 0..<count {
+            guard let head = readHead() else { break }
+            if head.type == 10, let body = readStructBodyRaw() {
+                out.append(body)
+            } else if !skipField(type: head.type) {
+                break
+            }
+        }
+        return out
+    }
+    /// map<string, bytes>（WUP sBuffer）。
+    mutating func readBytesMap(tag: Int) -> [String: Data] {
+        guard let type = skipToTag(tag), type == 8,
+              let count = readInt32Value(tag: 0), count >= 0, count < 10_000 else { return [:] }
+        var out: [String: Data] = [:]
+        for _ in 0..<count {
+            let key = String(data: readStringBytes(tag: 0), encoding: .utf8) ?? ""
+            out[key] = readBytes(tag: 1)
+        }
+        return out
     }
 }
 
@@ -1162,13 +1795,18 @@ extension DanmakuService {
     fileprivate struct DouyinInit { var roomId: String, userUniqueId: String, cookie: String }
 
     private func douyinRoomInit(webRid: String) async throws -> DouyinInit {
+        let baseCookie = LoginService.mergeCookieHeader(
+            base: Self.douyinCookie,
+            overlay: LoginService.shared.webCookieHeader(.douyin)) ?? Self.douyinCookie
         let (data, response) = try await DanmakuHTTP.raw("https://live.douyin.com/\(webRid)", headers: [
-            "User-Agent": Self.douyinUA, "Referer": "https://live.douyin.com", "Cookie": Self.douyinCookie,
+            "User-Agent": Self.douyinUA, "Referer": "https://live.douyin.com", "Cookie": baseCookie,
         ])
         let html = String(data: data, encoding: .utf8) ?? ""
         let setCookie = response?.value(forHTTPHeaderField: "Set-Cookie")
-        let cookie = setCookie?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
-            .flatMap { $0.isEmpty ? nil : $0 } ?? Self.douyinCookie
+        let freshCookie = setCookie?.split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) }
+            .flatMap { $0.isEmpty ? nil : $0 } ?? baseCookie
+        // Set-Cookie 只带回 ttwid 时别把登录态丢了：与 base 合并，新的覆盖旧的。
+        let cookie = LoginService.mergeCookieHeader(base: baseCookie, overlay: freshCookie) ?? baseCookie
         let userUniqueId = Self.douyinExtract(html, patterns: [
             "\\\\\"user_unique_id\\\\\":\\\\\"(\\d+)\\\\\"",
             "\"user_unique_id\"\\s*:\\s*\"(\\d+)\"",

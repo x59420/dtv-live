@@ -89,6 +89,7 @@ struct StreamerCard: View {
             }
             .font(.caption).foregroundStyle(.secondary)
         }
+        .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(streamer.accessibilityText)
     }
@@ -113,6 +114,16 @@ struct StreamerContextMenu: ViewModifier {
             Button(library.isPinned(streamer) ? "取消置顶" : "置顶",
                    systemImage: library.isPinned(streamer) ? "pin.slash" : "pin") {
                 library.togglePin(streamer)
+            }
+            if let index = library.pinnedIndex(of: streamer) {
+                Button("置顶左移", systemImage: "arrow.left") {
+                    library.movePinned(streamer, offset: -1)
+                }
+                .disabled(index == 0)
+                Button("置顶右移", systemImage: "arrow.right") {
+                    library.movePinned(streamer, offset: 1)
+                }
+                .disabled(index == library.pinned.count - 1)
             }
             ShareLink(item: "\(streamer.platform.rawValue) · \(streamer.name) · \(streamer.title)") {
                 Label("分享", systemImage: "square.and.arrow.up")
@@ -353,5 +364,174 @@ struct HomeView: View {
     private func deduplicated(_ batch: [Streamer]) -> [Streamer] {
         var seen = Set<String>()
         return batch.filter { !$0.roomId.isEmpty && seen.insert($0.id).inserted }
+    }
+}
+
+// MARK: - 关注页（置顶横向头像排 + 全部关注列表）
+
+/// 置顶主播横向头像排：横向滚动，头像 + 名字，直播中红圈、特别关注星标。
+/// 点按进播放页，长按菜单可取消置顶/左移/右移（顺序持久化，见 LibraryStore）。
+struct PinnedAvatarRow: View {
+    let streamers: [Streamer]
+    @Environment(LibraryStore.self) private var library
+    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 56
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            LazyHStack(alignment: .top, spacing: 14) {
+                ForEach(streamers) { streamer in
+                    NavigationLink(value: streamer) {
+                        VStack(spacing: 6) {
+                            avatar(streamer)
+                            Text(displayName(streamer))
+                                .font(.caption)
+                                .lineLimit(1)
+                                .frame(width: avatarSize + 12)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .streamerContextMenu(streamer)
+                    .accessibilityLabel("置顶，\(streamer.accessibilityText)")
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func displayName(_ streamer: Streamer) -> String {
+        let note = library.note(for: streamer)
+        return note.isEmpty ? streamer.name : note
+    }
+
+    private func avatar(_ streamer: Streamer) -> some View {
+        // 与封面同理：尺寸由 frame 定死，图片只填充裁剪，不撑大头像排。
+        Color.clear
+            .overlay {
+                AsyncImage(url: streamer.avatarURL ?? streamer.coverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(.quaternary)
+                        .overlay {
+                            Text(String(displayName(streamer).prefix(1)))
+                                .font(.headline).foregroundStyle(.secondary)
+                        }
+                }
+            }
+            .frame(width: avatarSize, height: avatarSize)
+            .clipShape(Circle())
+            .overlay {
+                Circle().stroke(streamer.isLive ? Color.red : Color.secondary.opacity(0.35),
+                                lineWidth: streamer.isLive ? 2.5 : 1)
+            }
+            .overlay(alignment: .topTrailing) {
+                if library.isSpecial(streamer) {
+                    Image(systemName: "star.fill")
+                        .font(.caption2).foregroundStyle(.yellow)
+                        .padding(3)
+                        .background(.ultraThinMaterial, in: Circle())
+                        .offset(x: 4, y: -4)
+                }
+            }
+            .accessibilityHidden(true)
+    }
+}
+
+/// 关注 tab：置顶头像排在上，全部关注列表在下（过滤/排序/滑动操作照旧）。
+struct FollowsView: View {
+    @Environment(LibraryStore.self) private var library
+    @State private var filterText = ""
+    @State private var filterPlatform: Platform?
+    @State private var liveOnly = false
+    @State private var specialOnly = false
+
+    /// 置顶是排序不是复制：关注列表去掉已置顶的，同一人只出现一次。
+    private var sortedFollows: [Streamer] {
+        let pinnedIds = Set(library.pinned.map(\.id))
+        let rest = library.follows.filter { !pinnedIds.contains($0.id) }
+        return rest.filter(\.isLive) + rest.filter { !$0.isLive }
+    }
+    private var visibleItems: [Streamer] { applyFilter(sortedFollows) }
+    private var visiblePinned: [Streamer] { applyFilter(library.pinned) }
+    private func applyFilter(_ items: [Streamer]) -> [Streamer] {
+        items.filter { streamer in
+            if let filterPlatform, streamer.platform != filterPlatform { return false }
+            if liveOnly, !streamer.isLive { return false }
+            if specialOnly, !library.isSpecial(streamer) { return false }
+            if !filterText.isEmpty {
+                let haystack = "\(streamer.name) \(streamer.title) \(library.note(for: streamer))"
+                if !haystack.localizedStandardContains(filterText) { return false }
+            }
+            return true
+        }
+    }
+    private var filtering: Bool {
+        !filterText.isEmpty || filterPlatform != nil || liveOnly || specialOnly
+    }
+
+    var body: some View {
+        NavigationStack {
+            List {
+                if !visiblePinned.isEmpty {
+                    Section("置顶") {
+                        PinnedAvatarRow(streamers: visiblePinned)
+                            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+                    }
+                }
+                if !visibleItems.isEmpty {
+                    Section("全部关注") {
+                        ForEach(visibleItems) { streamer in
+                            NavigationLink(value: streamer) { StreamerRow(streamer: streamer) }
+                                .streamerContextMenu(streamer)
+                                .swipeActions {
+                                    Button("取消关注", role: .destructive) { library.toggleFollow(streamer) }
+                                    Button("置顶") { library.togglePin(streamer) }
+                                }
+                        }
+                        .onMove { library.moveFollows(from: $0, to: $1, ordered: visibleItems) }
+                        .onDelete { library.deleteFollows(at: $0, ordered: visibleItems) }
+                    }
+                }
+            }
+            .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
+            .navigationTitle("关注")
+            .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
+            .toolbar {
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    Menu {
+                        Picker("平台", selection: $filterPlatform) {
+                            Text("全部平台").tag(Platform?.none)
+                            ForEach(Platform.allCases) { platform in
+                                Text(platform.rawValue).tag(Platform?.some(platform))
+                            }
+                        }
+                        Toggle("只看直播中", isOn: $liveOnly)
+                        Toggle("只看特别关注", isOn: $specialOnly)
+                        if filtering {
+                            Button("清除过滤", role: .destructive) {
+                                filterText = ""; filterPlatform = nil
+                                liveOnly = false; specialOnly = false
+                            }
+                        }
+                    } label: {
+                        Label("过滤", systemImage: filtering
+                              ? "line.3.horizontal.decrease.circle.fill"
+                              : "line.3.horizontal.decrease.circle")
+                    }
+                    .labelStyle(.iconOnly)
+                    EditButton()
+                }
+            }
+            .overlay {
+                if library.follows.isEmpty && library.pinned.isEmpty {
+                    ContentUnavailableView("暂无关注", systemImage: "heart")
+                } else if filtering, visibleItems.isEmpty, visiblePinned.isEmpty {
+                    ContentUnavailableView.search(text: filterText)
+                }
+            }
+            .refreshable { await library.refreshFollows(force: true) }
+            .task { await library.refreshFollows(force: false) }
+        }
     }
 }

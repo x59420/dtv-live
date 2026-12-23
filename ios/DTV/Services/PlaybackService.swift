@@ -368,7 +368,7 @@ extension PlaybackService {
 // MARK: - 虎牙（HuyaStreamUrlResolverAndroid；只有线路、无画质档，与安卓一致）
 
 extension PlaybackService {
-    fileprivate struct HuyaCandidate { var id: String, label: String, url: String }
+    fileprivate struct HuyaCandidate { var id: String, label: String, url: String, format: String }
 
     fileprivate static let huyaMobileUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 17_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Mobile/15E148 Safari/604.1"
     fileprivate static let huyaDesktopUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
@@ -382,7 +382,7 @@ extension PlaybackService {
                                  : "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
                 "Referer": mobile ? "https://m.huya.com/" : "https://www.huya.com/",
                 "Accept-Language": "zh-CN,zh;q=0.9,en-US;q=0.6,en;q=0.4",
-                "Cookie": Self.huyaCookie,
+                "Cookie": LoginService.mergeCookieHeader(base: Self.huyaCookie, overlay: LoginService.shared.webCookieHeader(.huya)) ?? Self.huyaCookie,
             ])
         }
         func parse(_ html: String) -> [HuyaCandidate] {
@@ -393,16 +393,34 @@ extension PlaybackService {
                   let range = Range(match.range(at: 1), in: html),
                   let root = (try? JSONSerialization.jsonObject(with: Data((String(html[range]) + "}").utf8))) as? [String: Any],
                   let first = root.array("data").first else { return [] }
-            return first.array("gameStreamInfoList").compactMap { item in
-                let cdn = item.string("sCdnType"), flvUrl = item.string("sFlvUrl")
-                let streamName = item.string("sStreamName"), suffix = item.string("sFlvUrlSuffix")
-                let anti = item.string("sFlvAntiCode")
-                guard !flvUrl.isEmpty, !streamName.isEmpty, !suffix.isEmpty, !anti.isEmpty,
-                      let antiParams = try? Self.huyaAntiCode(streamName: streamName, antiCode: anti) else { return nil }
-                var base = flvUrl
-                while base.hasSuffix("/") { base.removeLast() }
-                return HuyaCandidate(id: cdn, label: Self.huyaLineLabel(cdn),
-                                     url: Self.enforceHttp("\(base)/\(streamName).\(suffix)?\(antiParams)"))
+            // 每条 CDN 出 HLS + FLV 两条线路：HLS 走 AVPlayer（系统小窗），
+            // FLV 走 VLCKit；此前只拼 FLV，虎牙永远进不了系统 PiP。
+            // 两组 antiCode 签名算法相同（HuyaService 同结论）。
+            return first.array("gameStreamInfoList").flatMap { item -> [HuyaCandidate] in
+                let cdn = item.string("sCdnType")
+                let streamName = item.string("sStreamName")
+                guard !streamName.isEmpty else { return [] }
+                let groups: [(url: String, suffix: String, anti: String, format: String)] = [
+                    (item.string("sHlsUrl"), item.string("sHlsUrlSuffix"),
+                     item.string("sHlsAntiCode"), "hls"),
+                    (item.string("sFlvUrl"), item.string("sFlvUrlSuffix"),
+                     item.string("sFlvAntiCode"), "flv"),
+                ]
+                return groups.compactMap { group in
+                    guard !group.url.isEmpty, !group.suffix.isEmpty, !group.anti.isEmpty,
+                          let antiParams = try? Self.huyaAntiCode(
+                              streamName: streamName, antiCode: group.anti) else { return nil }
+                    var base = group.url
+                    while base.hasSuffix("/") { base.removeLast() }
+                    if base.hasPrefix("//") { base = "https:" + base }
+                    var url = "\(base)/\(streamName).\(group.suffix)?\(antiParams)"
+                    // FLV 照安卓强制 http 躲 TLS/SNI；HLS 保留 https（AVPlayer 要求）。
+                    if group.format == "flv" { url = Self.enforceHttp(url) }
+                    return HuyaCandidate(
+                        id: "\(cdn)|\(group.format)",
+                        label: "\(Self.huyaLineLabel(cdn)) · \(group.format.uppercased())",
+                        url: url, format: group.format)
+                }
             }
         }
         let desktop = parse(try await fetchHtml(mobile: false))
@@ -412,26 +430,40 @@ extension PlaybackService {
 
     fileprivate func huyaResolve(roomId: String, lineId: String?) async throws -> ResolvedPlayback {
         let candidates = try await huyaCandidates(roomId: roomId)
+        // 旧版线路 id 是裸 CDN 名，容忍它（取该 CDN 的最优协议）。
         let selected = lineId == nil ? Self.huyaBest(candidates)
             : candidates.first { $0.id.lowercased() == lineId!.lowercased() }
+                ?? Self.huyaBest(candidates.filter {
+                    $0.id.lowercased().hasPrefix(lineId!.lowercased() + "|")
+                })
         guard let selected else { throw APIError.unsupported("虎牙未找到可用播放地址") }
         var url = selected.url
-        if selected.id.lowercased().hasPrefix("tx") {
+        if selected.format == "flv", selected.id.lowercased().hasPrefix("tx") {
             url = url.replacingOccurrences(of: "&ctype=tars_mp", with: "&ctype=huya_webh5")
                      .replacingOccurrences(of: "&fs=bhct", with: "&fs=bgct")
+            url = Self.enforceHttp(url)
         }
-        guard let final = URL(string: Self.enforceHttp(url)) else { throw APIError.badURL }
+        guard let final = URL(string: url) else { throw APIError.badURL }
         return ResolvedPlayback(url: final, qualityId: nil, lineId: selected.id,
                                 headers: ["User-Agent": Self.huyaDesktopUA, "Referer": "https://www.huya.com/"],
-                                format: "flv")
+                                format: selected.format)
     }
 
     fileprivate static func huyaBest(_ candidates: [HuyaCandidate]) -> HuyaCandidate? {
         candidates.min { a, b in
-            func rank(_ id: String) -> Int {
-                switch id.lowercased() { case "al": return 0; case "hs": return 1; case "tx": return 2; default: return 3 }
+            func rank(_ candidate: HuyaCandidate) -> (Int, Int) {
+                let cdn = candidate.id.split(separator: "|").first.map(String.init) ?? candidate.id
+                let cdnRank: Int
+                switch cdn.lowercased() {
+                case "al": cdnRank = 0
+                case "hs": cdnRank = 1
+                case "tx": cdnRank = 2
+                default: cdnRank = 3
+                }
+                // HLS 优先（AVPlayer + 系统小窗），同协议再比 CDN。
+                return (candidate.format == "hls" ? 0 : 1, cdnRank)
             }
-            return rank(a.id) < rank(b.id)
+            return rank(a) < rank(b)
         }
     }
 
@@ -698,8 +730,14 @@ extension PlaybackService {
 
 extension PlaybackService {
     fileprivate static let douyinUA = "Mozilla/5.0 (Windows NT 10.0; WOW64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/116.0.5845.97 Safari/537.36 Core/1.116.567.400 QQBrowser/19.7.6764.400"
-    // 安卓同款默认 ttwid（桌面端样本 Cookie），登录态/WebView 刷新 Cookie 未接。
+    // 安卓同款默认 ttwid（桌面端样本 Cookie）打底，网页登录 Cookie 覆盖同名。
     fileprivate static let douyinCookie = "ttwid=1%7C2iDIYVmjzMcpZ20fcaFde0VghXAA3NaNXE_SLR68IyE%7C1761045455%7Cab35197d5cfb21df6cbb2fa7ef1c9262206b062c315b9d04da746d0b37dfbc7d"
+
+    fileprivate static var douyinRequestCookie: String {
+        LoginService.mergeCookieHeader(base: douyinCookie,
+                                       overlay: LoginService.shared.webCookieHeader(.douyin))
+            ?? douyinCookie
+    }
 
     fileprivate struct DouyinRoom { var roomId: String?, hls: [String: String], flv: [String: String] }
 
@@ -714,7 +752,7 @@ extension PlaybackService {
         let url = "https://live.douyin.com/webcast/room/web/enter/?\(query)&a_bogus=\(Self.queryEncode(sign))"
         let root = try await PlaybackHTTP.json(url, headers: [
             "User-Agent": Self.douyinUA, "Referer": "https://live.douyin.com/\(webRid)",
-            "Accept-Encoding": "identity", "Cookie": Self.douyinCookie,
+            "Accept-Encoding": "identity", "Cookie": Self.douyinRequestCookie,
         ])
         let room = root.dict("data").array("data").first ?? [:]
         let streamUrl = room.dict("stream_url")
@@ -745,7 +783,7 @@ extension PlaybackService {
         }
         guard let url = URL(string: map[canonicalQuality] ?? "") else { throw APIError.badURL }
         return ResolvedPlayback(url: url, qualityId: canonicalQuality, lineId: actualProtocol, headers: [
-            "User-Agent": Self.douyinUA, "Referer": "https://live.douyin.com/\(webRid)", "Cookie": Self.douyinCookie,
+            "User-Agent": Self.douyinUA, "Referer": "https://live.douyin.com/\(webRid)", "Cookie": Self.douyinRequestCookie,
         ], format: actualProtocol)
     }
 

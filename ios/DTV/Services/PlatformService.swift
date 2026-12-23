@@ -115,6 +115,30 @@ struct PlatformService {
         }
     }
 
+    /// 五平台并发搜索：每平台独立成组，单平台抛错只记在自己组里，
+    /// 不影响其他平台；结果按 Platform.allCases 顺序返回
+    /// （哔哩哔哩/抖音/斗鱼/虎牙/快手）。抖音仍按房间号查。
+    func searchAll(keyword: String) async -> [PlatformSearchSection] {
+        await withTaskGroup(of: PlatformSearchSection.self) { group in
+            for platform in Platform.allCases {
+                group.addTask {
+                    do {
+                        let items = try await PlatformService.shared.search(platform, keyword: keyword)
+                        return PlatformSearchSection(platform: platform, items: items, error: nil)
+                    } catch {
+                        return PlatformSearchSection(platform: platform, items: [],
+                                                     error: error.localizedDescription)
+                    }
+                }
+            }
+            var collected: [PlatformSearchSection] = []
+            for await section in group { collected.append(section) }
+            let order = Dictionary(uniqueKeysWithValues:
+                Platform.allCases.enumerated().map { ($1, $0) })
+            return collected.sorted { (order[$0.platform] ?? 0) < (order[$1.platform] ?? 0) }
+        }
+    }
+
     /// 返回可播地址。HLS 直接给 AVPlayer；FLV 需第三方内核（VLCKit/KSPlayer），接口在此标注。
     func resolveStream(_ streamer: Streamer) async throws -> URL {
         switch streamer.platform {
@@ -297,4 +321,13 @@ struct PlatformService {
             return try await list(platform, category: LiveCategory(id: childId, name: ""), page: page)
         }
     }
+}
+
+/// 单平台搜索结果组：items 为空且 error 非空表示该平台搜索失败，
+/// items 为空且 error 为空表示搜到了但无结果。
+struct PlatformSearchSection: Identifiable, Sendable {
+    let platform: Platform
+    let items: [Streamer]
+    let error: String?
+    var id: Platform { platform }
 }

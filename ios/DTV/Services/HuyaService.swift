@@ -283,6 +283,14 @@ struct HuyaService {
         guard let url = URL(string: urlString) else { throw APIError.badURL }
         var request = URLRequest(url: url)
         headers.forEach { request.setValue($1, forHTTPHeaderField: $0) }
+        // 网页登录 Cookie 与调用方 Cookie（如 webH5 标记）合并，登录态优先；
+        // 只发 huya.com 域名。
+        if let host = url.host?.lowercased(), host == "huya.com" || host.hasSuffix(".huya.com"),
+           let merged = LoginService.mergeCookieHeader(
+               base: request.value(forHTTPHeaderField: "Cookie"),
+               overlay: LoginService.shared.webCookieHeader(.huya)) {
+            request.setValue(merged, forHTTPHeaderField: "Cookie")
+        }
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
             throw APIError.http(http.statusCode)

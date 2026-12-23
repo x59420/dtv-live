@@ -1,31 +1,69 @@
 import SwiftUI
 
+/// 搜索：五平台（哔哩哔哩/抖音/斗鱼/虎牙/快手）一次并发搜完，
+/// 结果按平台分组展示，不再切换平台；单平台失败只在底部提示，
+/// 不影响其他平台结果。抖音仍是按房间号查（无关键词搜索），
+/// 输关键词时抖音多半无结果/失败，属正常，不单独报错遮挡。
 struct SearchView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
-    @State private var platform: Platform = .bilibili
     @State private var keyword = ""
-    @State private var items: [Streamer] = []
-    @State private var error: String?
+    @State private var sections: [PlatformSearchSection] = []
     @State private var loading = false
     @State private var searched = false
+    @State private var path: [Streamer] = []
+    @State private var searchTask: Task<Void, Never>?
+    @State private var generation = 0
     @AppStorage("searchHistory") private var historyRaw = ""
     @State private var confirmClearHistory = false
 
     private var history: [String] {
         historyRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
     }
+    private var resultSections: [PlatformSearchSection] {
+        sections.filter { !$0.items.isEmpty }
+    }
+    private var failedPlatforms: [Platform] {
+        sections.filter { $0.error != nil }.map(\.platform)
+    }
+    private var allFailed: Bool {
+        searched && !sections.isEmpty && sections.allSatisfy { $0.error != nil }
+    }
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
-                if !items.isEmpty {
+                if !resultSections.isEmpty {
                     ScrollView {
-                        LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), alignment: .top, spacing: 20) {
-                            ForEach(items) { streamer in
-                                NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
-                                    .buttonStyle(.plain)
-                                    .streamerContextMenu(streamer)
+                        LazyVStack(alignment: .leading, spacing: 24) {
+                            ForEach(resultSections) { section in
+                                VStack(alignment: .leading, spacing: 12) {
+                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
+                                        Text(section.platform.rawValue)
+                                            .font(.title3.bold())
+                                        Text("\(section.items.count) 个结果")
+                                            .font(.subheadline)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                    LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
+                                              alignment: .top, spacing: 20) {
+                                        ForEach(section.items) { streamer in
+                                            NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
+                                                .buttonStyle(.plain)
+                                                .streamerContextMenu(streamer)
+                                        }
+                                    }
+                                }
+                            }
+                            if !failedPlatforms.isEmpty {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "exclamationmark.triangle")
+                                    Text("\(failedPlatforms.map(\.rawValue).joined(separator: "、"))搜索失败，其他平台结果不受影响")
+                                    Spacer()
+                                    Button("重试") { startSearch() }
+                                }
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
                             }
                         }
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
@@ -36,7 +74,7 @@ struct SearchView: View {
                             ForEach(history, id: \.self) { entry in
                                 Button {
                                     keyword = entry
-                                    Task { await search() }
+                                    startSearch()
                                 } label: {
                                     Label(entry, systemImage: "clock.arrow.circlepath")
                                 }
@@ -53,25 +91,15 @@ struct SearchView: View {
             }
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
-            .searchable(text: $keyword, prompt: platform == .douyin ? "输入房间号" : "搜索主播")
+            .searchable(text: $keyword, prompt: "搜索五平台主播（抖音输房间号）")
             .searchSuggestions {
                 ForEach(history.filter { keyword.isEmpty || $0.localizedStandardContains(keyword) }, id: \.self) { entry in
                     Label(entry, systemImage: "clock.arrow.circlepath").searchCompletion(entry)
                 }
             }
-            .onSubmit(of: .search) { Task { await search() } }
+            .onSubmit(of: .search) { startSearch() }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    Menu {
-                        Picker("平台", selection: $platform) {
-                            ForEach(Platform.allCases) { item in Text(item.rawValue).tag(item) }
-                        }
-                    } label: {
-                        Label("切换平台", systemImage: "rectangle.stack")
-                    }
-                    .accessibilityLabel("切换平台，当前\(platform.rawValue)")
-                }
-                if !history.isEmpty && items.isEmpty && !searched {
+                if !history.isEmpty && resultSections.isEmpty && !searched {
                     ToolbarItem(placement: .topBarTrailing) {
                         Button("清空历史", systemImage: "trash") { confirmClearHistory = true }
                             .labelStyle(.iconOnly)
@@ -79,50 +107,81 @@ struct SearchView: View {
                 }
             }
             .overlay {
-                if loading {
+                if loading && resultSections.isEmpty {
                     ProgressView()
-                } else if error != nil, items.isEmpty {
+                } else if allFailed {
                     ContentUnavailableView {
                         Label("搜索失败", systemImage: "magnifyingglass")
                     } description: {
-                        Text("暂时搜不到，检查网络后重试。")
+                        Text("五个平台都暂时搜不到，检查网络后重试。")
                     } actions: {
-                        Button("重试") { Task { await search() } }.buttonStyle(.glassProminent)
+                        Button("重试") { startSearch() }.buttonStyle(.glassProminent)
                     }
-                } else if items.isEmpty && searched {
-                    ContentUnavailableView.search(text: keyword)
-                } else if items.isEmpty && history.isEmpty {
+                } else if searched && resultSections.isEmpty {
+                    if failedPlatforms.isEmpty {
+                        ContentUnavailableView.search(text: keyword)
+                    } else {
+                        ContentUnavailableView {
+                            Label("没有结果", systemImage: "magnifyingglass")
+                        } description: {
+                            Text("没搜到「\(keyword)」；\(failedPlatforms.map(\.rawValue).joined(separator: "、"))搜索失败，可重试。")
+                        } actions: {
+                            Button("重试") { startSearch() }.buttonStyle(.glassProminent)
+                        }
+                    }
+                } else if !searched && history.isEmpty {
                     ContentUnavailableView("搜索主播", systemImage: "magnifyingglass",
-                                           description: Text("输入关键词后点按搜索"))
+                                           description: Text("输入关键词，一次搜索五个平台"))
                 }
             }
             .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory, titleVisibility: .visible) {
                 Button("清空", role: .destructive) { historyRaw = "" }
                 Button("取消", role: .cancel) { }
             }
-            .onChange(of: platform) {
-                if searched && !keyword.isEmpty { Task { await search() } }
-            }
             .onChange(of: keyword) { _, value in
-                if value.isEmpty { items = []; searched = false; error = nil }
+                if value.isEmpty { clearResults() }
+            }
+            .onDisappear {
+                // 离开搜索页清空关键词与结果；推入播放页时 path 非空，不清，
+                // 返回搜索页还能看到刚才的结果。历史保留。
+                if path.isEmpty {
+                    keyword = ""
+                    clearResults()
+                }
             }
         }
+    }
+
+    private func clearResults() {
+        generation += 1
+        searchTask?.cancel()
+        searchTask = nil
+        sections = []
+        searched = false
+        loading = false
+    }
+
+    private func startSearch() {
+        searchTask?.cancel()
+        searchTask = Task { await search() }
     }
 
     private func search() async {
         let query = keyword.trimmingCharacters(in: .whitespaces)
         guard !query.isEmpty else { return }
+        generation += 1
+        let current = generation
         loading = true
-        defer { loading = false }
-        do {
-            items = try await PlatformService.shared.search(platform, keyword: query)
-            error = nil
-            addHistory(query)
-        } catch {
-            items = []
-            self.error = error.localizedDescription
-        }
+        let result = await PlatformService.shared.searchAll(keyword: query)
+        // 已清空/已发起新搜索时，旧结果不许覆盖当前状态。
+        guard !Task.isCancelled, current == generation else { return }
+        sections = result
         searched = true
+        loading = false
+        // 至少一个平台成功才记历史；五平台全失败不记。
+        if result.contains(where: { $0.error == nil }) {
+            addHistory(query)
+        }
     }
 
     private func addHistory(_ entry: String) {

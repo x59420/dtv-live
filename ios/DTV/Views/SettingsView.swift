@@ -327,7 +327,7 @@ struct MoreView: View {
     var body: some View {
         NavigationStack {
             List {
-                Section("账号") {
+                Section("账号登录") {
                     ForEach(Platform.allCases) { platform in
                         accountRow(platform)
                             .id("\(platform.rawValue)-\(loginStateVersion)")
@@ -346,7 +346,7 @@ struct MoreView: View {
                     }
                     Button { showSync = true } label: {
                         HStack {
-                            Label("导入 / 共享", systemImage: "arrow.triangle.2.circlepath")
+                            Label("数据同步（导入 / 共享）", systemImage: "arrow.triangle.2.circlepath")
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)

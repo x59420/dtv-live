@@ -12,6 +12,8 @@ struct WidgetStreamer: Codable, Identifiable {
     var roomId: String
     var isLive: Bool
     var special: Bool
+    /// 旧快照没有这个字段，可选以兼容解码。
+    var pinned: Bool?
     var id: String { "\(platform)-\(roomId)" }
     var deepLink: URL? {
         URL(string: "dtv://player?platform=\(platform)&room=\(roomId)")
@@ -25,7 +27,12 @@ struct FollowsEntry: TimelineEntry {
 
 struct FollowsProvider: TimelineProvider {
     func placeholder(in context: Context) -> FollowsEntry {
-        FollowsEntry(date: Date(), streamers: [])
+        // 占位样本（系统会自动打码），别让添加小组件时一片空白。
+        let sample = (1...3).map {
+            WidgetStreamer(name: "主播\($0)", title: "直播标题", platform: "DOUYU",
+                           roomId: "\($0)", isLive: $0 == 1, special: $0 == 1, pinned: $0 == 1)
+        }
+        return FollowsEntry(date: Date(), streamers: sample)
     }
     func getSnapshot(in context: Context, completion: @escaping (FollowsEntry) -> Void) {
         completion(FollowsEntry(date: Date(), streamers: Self.load()))
@@ -63,7 +70,7 @@ struct FollowsWidgetView: View {
                     .font(.caption).foregroundStyle(.secondary)
                     .frame(maxHeight: .infinity, alignment: .center)
             } else {
-                ForEach(entry.streamers.prefix(family == .systemSmall ? 3 : 5)) { streamer in
+                ForEach(entry.streamers.prefix(rowLimit)) { streamer in
                     if let link = streamer.deepLink {
                         Link(destination: link) { row(streamer) }
                     } else {
@@ -76,9 +83,20 @@ struct FollowsWidgetView: View {
         .containerBackground(.background, for: .widget)
     }
 
+    private var rowLimit: Int {
+        switch family {
+        case .systemSmall: 3
+        case .systemLarge: 10
+        default: 5
+        }
+    }
+
     private func row(_ streamer: WidgetStreamer) -> some View {
         HStack(spacing: 6) {
             Circle().fill(streamer.isLive ? .red : .gray).frame(width: 7, height: 7)
+            if streamer.pinned == true {
+                Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.orange)
+            }
             if streamer.special {
                 Image(systemName: "star.fill").font(.caption2).foregroundStyle(.yellow)
             }
@@ -98,7 +116,7 @@ struct DTVFollowsWidget: Widget {
         }
         .configurationDisplayName("关注直播")
         .description("关注主播的直播状态，点按直达播放页")
-        .supportedFamilies([.systemSmall, .systemMedium])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
     }
 }
 

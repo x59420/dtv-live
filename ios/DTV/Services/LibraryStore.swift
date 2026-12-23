@@ -22,9 +22,17 @@ final class LibraryStore {
         recent = load("recent")
         follows = load("follows")
         pinned = load("pinned")
+        // 置顶顺序独立持久化（pinnedOrder 存 id 顺序）：快照刷新重写 pinned
+        // 数组时顺序也不会丢；不在顺序表里的新置顶排在后面。
+        let pinnedOrder = defaults.stringArray(forKey: "pinnedOrder") ?? []
+        if !pinnedOrder.isEmpty {
+            let rank = Dictionary(pinnedOrder.enumerated().map { ($1, $0) }, uniquingKeysWith: { first, _ in first })
+            pinned.sort { (rank[$0.id] ?? Int.max) < (rank[$1.id] ?? Int.max) }
+        }
         specialFollows = Set(defaults.stringArray(forKey: "specialFollows") ?? [])
         notes = defaults.dictionary(forKey: "streamerNotes") as? [String: String] ?? [:]
         blockKeywords = Self.parseBlockWords(defaults.string(forKey: "blockWords") ?? "")
+        publishWidgetSnapshot()
     }
 
     func record(_ streamer: Streamer) {
@@ -39,6 +47,10 @@ final class LibraryStore {
             follows.removeAll { $0.id == streamer.id }
             specialFollows.remove(streamer.id)
             saveSpecial()
+            if isPinned(streamer) {
+                pinned.removeAll { $0.id == streamer.id }
+                savePinned()
+            }
         } else {
             follows.insert(streamer, at: 0)
         }
@@ -60,6 +72,10 @@ final class LibraryStore {
         case .special:
             specialFollows.remove(streamer.id)
             follows.removeAll { $0.id == streamer.id }
+            if isPinned(streamer) {
+                pinned.removeAll { $0.id == streamer.id }
+                savePinned()
+            }
         }
         save(follows, "follows")
         saveSpecial()
@@ -67,6 +83,7 @@ final class LibraryStore {
     func isSpecial(_ streamer: Streamer) -> Bool { specialFollows.contains(streamer.id) }
     private func saveSpecial() {
         defaults.set(Array(specialFollows), forKey: "specialFollows")
+        publishWidgetSnapshot()
     }
 
     func note(for streamer: Streamer) -> String { notes[streamer.id] ?? "" }
@@ -75,18 +92,37 @@ final class LibraryStore {
         if trimmed.isEmpty { notes.removeValue(forKey: streamer.id) }
         else { notes[streamer.id] = trimmed }
         defaults.set(notes, forKey: "streamerNotes")
+        publishWidgetSnapshot()
     }
 
     func togglePin(_ streamer: Streamer) {
         if pinned.contains(where: { $0.id == streamer.id }) { pinned.removeAll { $0.id == streamer.id } }
         else { pinned.insert(streamer, at: 0) }
+        savePinned()
+    }
+    func movePinned(from: IndexSet, to: Int) { pinned.move(fromOffsets: from, toOffset: to); savePinned() }
+    /// 头像排长按菜单左移/右移一位，顺序立即持久化。
+    func movePinned(_ streamer: Streamer, offset: Int) {
+        guard let index = pinned.firstIndex(where: { $0.id == streamer.id }) else { return }
+        let target = index + offset
+        guard pinned.indices.contains(target) else { return }
+        pinned.swapAt(index, target)
+        savePinned()
+    }
+    func pinnedIndex(of streamer: Streamer) -> Int? {
+        pinned.firstIndex { $0.id == streamer.id }
+    }
+    private func savePinned() {
+        defaults.set(pinned.map(\.id), forKey: "pinnedOrder")
         save(pinned, "pinned")
     }
-    func movePinned(from: IndexSet, to: Int) { pinned.move(fromOffsets: from, toOffset: to); save(pinned, "pinned") }
     func moveFollows(from: IndexSet, to: Int, ordered: [Streamer]) {
         var list = ordered
         list.move(fromOffsets: from, toOffset: to)
-        follows = list
+        // 只把可见条目按新顺序填回原位置，置顶/被过滤掉的关注原样保留。
+        let visibleIds = Set(ordered.map(\.id))
+        var iterator = list.makeIterator()
+        follows = follows.map { visibleIds.contains($0.id) ? (iterator.next() ?? $0) : $0 }
         save(follows, "follows")
     }
     func deleteFollows(at offsets: IndexSet, ordered: [Streamer]) {
@@ -95,7 +131,7 @@ final class LibraryStore {
         pinned.removeAll { ids.contains($0.id) }
         specialFollows.subtract(ids)
         saveSpecial()
-        save(follows, "follows"); save(pinned, "pinned")
+        save(follows, "follows"); savePinned()
     }
     func restoreRecent(_ items: [Streamer]) { recent = items; save(recent, "recent") }
     func isPinned(_ streamer: Streamer) -> Bool { pinned.contains { $0.id == streamer.id } }
@@ -209,7 +245,7 @@ final class LibraryStore {
         }
         if changed {
             save(follows, "follows")
-            save(pinned, "pinned")
+            savePinned()
             save(recent, "recent")
             // 开播提醒：关注的人由未开播变开播时发本地通知（设置可关/只提醒特别关注）。
             publishWidgetSnapshot()
@@ -377,7 +413,7 @@ final class LibraryStore {
 
     private func save(_ value: [Streamer], _ key: String) {
         defaults.set(try? JSONEncoder().encode(value), forKey: key)
-        if key == "follows" { publishWidgetSnapshot() }
+        if key == "follows" || key == "pinned" { publishWidgetSnapshot() }
     }
 
     /// 把关注直播状态写进 App Group 共享区给小组件，并让系统刷新小组件。
@@ -385,19 +421,21 @@ final class LibraryStore {
     func publishWidgetSnapshot() {
         struct Item: Codable {
             var name: String, title: String, platform: String
-            var roomId: String, isLive: Bool, special: Bool
+            var roomId: String, isLive: Bool, special: Bool, pinned: Bool
         }
-        let items = follows
+        let pinnedIds = Set(pinned.map(\.id))
+        let rest = follows.filter { !pinnedIds.contains($0.id) }
             .sorted { a, b in
                 (a.isLive ? 0 : 1, isSpecial(a) ? 0 : 1) < (b.isLive ? 0 : 1, isSpecial(b) ? 0 : 1)
             }
+        let items = (pinned + rest)
             .prefix(10)
             .map { streamer in
                 Item(name: note(for: streamer).isEmpty ? streamer.name : note(for: streamer),
                      title: streamer.title,
                      platform: LanSync.platformName(streamer.platform),
                      roomId: streamer.roomId, isLive: streamer.isLive,
-                     special: isSpecial(streamer))
+                     special: isSpecial(streamer), pinned: pinnedIds.contains(streamer.id))
             }
         guard let data = try? JSONEncoder().encode(Array(items)),
               let shared = UserDefaults(suiteName: "group.com.dtvg.dtv") else { return }

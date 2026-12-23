@@ -322,17 +322,48 @@ struct KuaishouService {
 
     func feed(liveStreamId: String, cursor: String) async throws -> FeedPage {
         let body = "liveStreamId=\(Self.encode(liveStreamId))&cursor=\(Self.encode(cursor))"
-        let root = try await json("https://livev.m.chenzhongtech.com/wap/live/feed",
-                                  method: "POST", body: body,
-                                  contentType: "application/x-www-form-urlencoded")
+        // 主域名失败换 m.gifshow.com（照安卓 KuaishouDanmakuClientAndroid 双域名）。
+        var lastError: Error?
+        for host in ["livev.m.chenzhongtech.com", "m.gifshow.com"] {
+            do {
+                let data = try await request("https://\(host)/wap/live/feed",
+                                             method: "POST", body: body,
+                                             contentType: "application/x-www-form-urlencoded")
+                return try Self.parseFeed(data, previousCursor: cursor)
+            } catch {
+                lastError = error
+            }
+        }
+        throw lastError ?? APIError.unsupported("快手弹幕请求失败")
+    }
+
+    /// feed 响应是双层编码：外层是 JSON 字符串、内层才是对象
+    /// （安卓 parseFeed 同处理）；不剥这层 liveStreamFeeds 永远为空。
+    static func parseFeed(_ data: Data, previousCursor: String) throws -> FeedPage {
+        var root = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if root == nil, let text = String(data: data, encoding: .utf8) {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.hasPrefix("\""),
+               let inner = (try? JSONSerialization.jsonObject(
+                   with: Data(trimmed.utf8), options: [.fragmentsAllowed])) as? String {
+                root = (try? JSONSerialization.jsonObject(with: Data(inner.utf8))) as? [String: Any]
+            }
+        }
+        guard let root else { throw APIError.unsupported("快手弹幕响应无法解析") }
+        if let result = root["result"] as? NSNumber, result.intValue != 1 {
+            throw APIError.unsupported("快手弹幕接口返回 result=\(result.intValue)")
+        }
         // 字段可能在 data 里也可能在顶层：cursor/pullCycleSeconds/
         // currentWatchingCount/liveStreamFeeds。
-        let data = root["liveStreamFeeds"] != nil || root["cursor"] != nil ? root : root.dict("data")
-        let events = Self.dictArray(data["liveStreamFeeds"]).compactMap { Self.feedEvent($0) }
-        let pull = (data["pullCycleSeconds"] as? NSNumber)?.doubleValue ?? 0
-        return FeedPage(cursor: data.string("cursor"),
+        let payload = root["liveStreamFeeds"] != nil || root["cursor"] != nil
+            ? root : root.dict("data")
+        let events = dictArray(payload["liveStreamFeeds"]).compactMap { feedEvent($0) }
+        let pull = (payload["pullCycleSeconds"] as? NSNumber)?.doubleValue ?? 0
+        let cursor = payload.string("cursor")
+        return FeedPage(cursor: cursor.isEmpty ? previousCursor : cursor,
                         pullCycleSeconds: pull,
-                        watchingCount: Self.firstInt(data, ["currentWatchingCount", "watchingCount"]),
+                        watchingCount: firstInt(payload, ["currentWatchingCount", "watchingCount",
+                                                          "onlineCount", "audienceCount"]),
                         events: events)
     }
 
@@ -354,7 +385,8 @@ struct KuaishouService {
                          content: "送出 \(giftName.isEmpty ? "礼物" : giftName) ×\(count)",
                          iconURL: icon)
         }
-        if type.contains("enter") || type.contains("join") {
+        if type.contains("enter") || type.contains("join")
+            || type.contains("entry") || type.contains("welcome") {
             return .entry(user: user.isEmpty ? "匿名" : user)
         }
         let content = firstString(item, ["content", "comment", "text", "message"])
@@ -444,7 +476,9 @@ struct KuaishouService {
     func playbackHeaders(authorId: String) async -> [String: String] {
         var headers = ["Referer": "https://live.kuaishou.com/u/\(authorId)",
                        "User-Agent": Self.desktopUA]
-        let cookie = await anonymousCookie()
+        let cookie = LoginService.mergeCookieHeader(
+            base: await anonymousCookie(),
+            overlay: LoginService.shared.webCookieHeader(.kuaishou)) ?? ""
         if !cookie.isEmpty { headers["Cookie"] = cookie }
         return headers
     }
@@ -458,7 +492,10 @@ struct KuaishouService {
         request.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
         request.setValue(Self.referer, forHTTPHeaderField: "Referer")
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
-        let cookie = await anonymousCookie()
+        // 匿名 Cookie 打底、网页登录 Cookie 覆盖同名（登录后取流/弹幕带登录态）。
+        let cookie = LoginService.mergeCookieHeader(
+            base: await anonymousCookie(),
+            overlay: LoginService.shared.webCookieHeader(.kuaishou)) ?? ""
         if !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         let (data, response) = try await session.data(for: request)
         if let http = response as? HTTPURLResponse {

@@ -31,6 +31,10 @@ final class PlayerEngine {
     private var pendingVLC: ResolvedPlayback?
     private weak var vlcView: UIView?
     private var pipController: AVPictureInPictureController?
+    private var pipContentView: UIView?
+    private var pipDrawableView: UIView?
+    private var pipDelegateStorage: PiPDelegate?
+    private weak var pipSourceView: UIView?
     private var watchdogTask: Task<Void, Never>?
     #if canImport(VLCKit)
     private(set) var vlcPlayer: VLCMediaPlayer?
@@ -176,7 +180,12 @@ final class PlayerEngine {
     /// VLC 必须先有 drawable 再 play；视图晚于 play 创建时在这里补绑定并重播，
     /// 否则斗鱼/虎牙 FLV 只有声音没画面（黑屏）。
     func attachVLC(_ view: UIView) {
-        vlcView = view
+        if view !== pipDrawableView {
+            vlcView = view
+            prepareFLVPiP(sourceView: view)
+            // PiP 进行中 SwiftUI 更新别把 drawable 从小窗抢回播放页。
+            if pipController?.isPictureInPictureActive == true { return }
+        }
         #if canImport(VLCKit)
         guard let player = vlcPlayer else { return }
         let isNewDrawable = (player.drawable as? UIView) !== view
@@ -281,22 +290,85 @@ final class PlayerEngine {
         }
     }
 
-    /// FLV 小窗：系统 PiP 视频通话源模式承载 VLC 画面 view。
+    /// FLV 小窗：系统 PiP 视频通话源模式。contentView 是真正进小窗的
+    /// 视图，里面放一块专用 drawable；PiP 开始时把 VLC drawable 切到
+    /// 它上面，停止时切回播放页的 view。旧实现 contentView 是空黑
+    /// view，小窗里只有黑屏。控制器在 attachVLC 时预建，
+    /// canStartPictureInPictureAutomaticallyFromInline 才能在切后台时
+    /// 自动进小窗（临时建的控制器来不及）。
+    private func prepareFLVPiP(sourceView: UIView) {
+        guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
+        if pipController != nil, pipSourceView === sourceView { return }
+        pipSourceView = sourceView
+        let contentView = UIView()
+        contentView.backgroundColor = .black
+        let drawable = UIView()
+        drawable.backgroundColor = .black
+        drawable.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(drawable)
+        NSLayoutConstraint.activate([
+            drawable.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            drawable.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            drawable.topAnchor.constraint(equalTo: contentView.topAnchor),
+            drawable.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+        pipContentView = contentView
+        pipDrawableView = drawable
+        let source = AVPictureInPictureController.ContentSource(
+            activeVideoCallSourceView: sourceView, contentView: contentView)
+        let controller = AVPictureInPictureController(contentSource: source)
+        let delegate = PiPDelegate(engine: self)
+        pipDelegateStorage = delegate
+        controller.delegate = delegate
+        controller.canStartPictureInPictureAutomaticallyFromInline =
+            UserDefaults.standard.object(forKey: "autoPiP") as? Bool ?? true
+        pipController = controller
+    }
+
     func startPiP() {
         guard AVPictureInPictureController.isPictureInPictureSupported() else { return }
         if kind == .avPlayer {
             // HLS 由 AVPlayerViewController 的系统小窗按钮/自动小窗处理。
             return
         }
-        guard let vlcView else { return }
-        let contentView = UIView()
-        contentView.backgroundColor = .black
-        let source = AVPictureInPictureController.ContentSource(
-            activeVideoCallSourceView: vlcView, contentView: contentView)
-        let controller = AVPictureInPictureController(contentSource: source)
-        controller.canStartPictureInPictureAutomaticallyFromInline = true
-        pipController = controller
-        controller.startPictureInPicture()
+        if pipController == nil, let vlcView { prepareFLVPiP(sourceView: vlcView) }
+        guard let pipController, !pipController.isPictureInPictureActive else { return }
+        pipController.startPictureInPicture()
+    }
+
+    fileprivate func pipDidStart() {
+        #if canImport(VLCKit)
+        guard kind == .vlc, let pipDrawableView else { return }
+        attachVLC(pipDrawableView)
+        #endif
+    }
+
+    fileprivate func pipDidStop() {
+        #if canImport(VLCKit)
+        guard kind == .vlc, let vlcView,
+              (vlcPlayer?.drawable as? UIView) !== vlcView else { return }
+        attachVLC(vlcView)
+        #endif
+    }
+
+    final class PiPDelegate: NSObject, AVPictureInPictureControllerDelegate {
+        weak var engine: PlayerEngine?
+        init(engine: PlayerEngine) { self.engine = engine }
+        func pictureInPictureControllerDidStartPictureInPicture(
+            _ pictureInPictureController: AVPictureInPictureController) {
+            let engine = engine
+            Task { @MainActor in engine?.pipDidStart() }
+        }
+        func pictureInPictureControllerDidStopPictureInPicture(
+            _ pictureInPictureController: AVPictureInPictureController) {
+            let engine = engine
+            Task { @MainActor in engine?.pipDidStop() }
+        }
+        func pictureInPictureController(
+            _ pictureInPictureController: AVPictureInPictureController,
+            restoreUserInterfaceForPictureInPictureStopWithCompletionHandler completionHandler: @escaping (Bool) -> Void) {
+            completionHandler(true)
+        }
     }
 
     /// 截当前帧：HLS 用 AVAssetImageGenerator；FLV 渲染 VLC 画面 view。
@@ -329,6 +401,9 @@ final class PlayerEngine {
     }
 
     func stop() {
+        if pipController?.isPictureInPictureActive == true {
+            pipController?.stopPictureInPicture()
+        }
         isPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         avPlayer?.pause()

@@ -1,6 +1,7 @@
 import Foundation
 import CoreImage.CIFilterBuiltins
 import SwiftUI
+import WebKit
 
 enum LoginStatus: String { case waiting = "等待扫码", scanned = "已扫码，请确认", confirmed = "登录成功", expired = "二维码已过期", failed = "登录失败" }
 
@@ -115,9 +116,18 @@ struct LoginService {
 
     func clearDouyuLogin() { DouyuCookieStore.shared.clear() }
 
-    /// safeAuth 续期斗鱼登录态（约 7 天），RootView 启动 .task 调一次（照安卓版）。
+    /// safeAuth 续期斗鱼登录态（约 7 天）：启动/回前台都会调，这里节流到
+    /// 6 小时一次，避免每次切前台都打 passport；续期成功才记时间，
+    /// 失败下次回前台再试。未登录直接跳过。
     func refreshDouyuCookie() async {
-        _ = try? await DouyuService.shared.refreshCookie()
+        guard hasDouyuLogin() else { return }
+        let key = "douyuCookieRefreshedAt"
+        let last = UserDefaults.standard.double(forKey: key)
+        guard Date().timeIntervalSince1970 - last > 6 * 3600 else { return }
+        if let refreshed = try? await DouyuService.shared.refreshCookie(),
+           refreshed.takeIfNonBlank != nil {
+            UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key)
+        }
     }
 
     // MARK: 网页登录（虎牙/抖音/快手，无扫码接口，走官网登录页抓 Cookie）
@@ -134,9 +144,11 @@ struct LoginService {
 
     static func loginCookieMarkers(_ platform: Platform) -> [String] {
         switch platform {
-        case .huya: ["yyuid", "udb_oar", "huya_ua"]
+        // 只认带签名凭据的标记：yyuid/userId 匿名访问也会下发，
+        // 拿它当登录成功会把游客 Cookie 当登录态存下来。
+        case .huya: ["udb_passdata", "udb_biztoken", "udb_oar", "udb_l", "udb_n"]
         case .douyin: ["sessionid", "sessionid_ss", "sid_tt"]
-        case .kuaishou: ["userId", "kuaishou.live.web_st", "passToken"]
+        case .kuaishou: ["kuaishou.live.web_st", "passToken"]
         default: []
         }
     }
@@ -169,7 +181,15 @@ struct LoginService {
         case .douyu: return hasDouyuLogin()
         default:
             let fields = DouyuCookieStore.parseCookieFields(webCookieHeader(platform) ?? "")
-            return Self.loginCookieMarkers(platform).contains { fields[$0]?.takeIfNonBlank != nil }
+            let signed = Self.loginCookieMarkers(platform)
+                .contains { fields[$0]?.takeIfNonBlank != nil }
+            guard signed else { return false }
+            // 虎牙发弹幕/带登录态请求还要账号 uid，缺 uid 视为未登录完。
+            if platform == .huya {
+                return fields["yyuid"]?.takeIfNonBlank != nil
+                    || fields["udb_uid"]?.takeIfNonBlank != nil
+            }
+            return true
         }
     }
 
@@ -179,6 +199,30 @@ struct LoginService {
         case .douyu: clearDouyuLogin()
         default: KeychainStore.delete(service: webKeychainService(platform), account: "cookie")
         }
+        // 网页登录的 WKWebView Cookie 一并清掉，否则下次打开登录页
+        // 会把旧登录态自动收回来，退出等于没退。
+        let domain = Self.cookieDomain(platform)
+        Task { @MainActor in
+            let store = WKWebsiteDataStore.default().httpCookieStore
+            for cookie in await store.allCookies() {
+                let host = cookie.domain.hasPrefix(".")
+                    ? String(cookie.domain.dropFirst()) : cookie.domain
+                if host == domain || host.hasSuffix("." + domain) {
+                    await store.deleteCookie(cookie)
+                }
+            }
+        }
+    }
+
+    /// 合并 Cookie 头：base 打底，overlay 同名覆盖（登录态盖匿名态）。
+    static func mergeCookieHeader(base: String?, overlay: String?) -> String? {
+        var fields = DouyuCookieStore.parseCookieFields(base ?? "")
+        for (name, value) in DouyuCookieStore.parseCookieFields(overlay ?? "") {
+            fields[name] = value
+        }
+        guard !fields.isEmpty else { return nil }
+        return fields.sorted(by: { $0.key < $1.key })
+            .map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
     }
 
     /// 按域名取已存登录 Cookie（APIClient 带登录态请求用）。

@@ -53,6 +53,20 @@ targets:
         COPY_PHASE_STRIP: YES
         STRIP_STYLE: all
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        # 瘦身：只出 arm64（真机+Apple Silicon 模拟器），不带 x86_64 切片；
+        # VLCKit 是 SPM 二进制 xcframework，Xcode 嵌入时只拷当前架构切片，
+        # 其编解码模块无法在 project.yml 里裁剪（裁了 FLV 就播不了）。
+        ARCHS: arm64
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        ASSETCATALOG_COMPILER_OPTIMIZATION: space
+        COMPRESS_PNG_FILES: YES
+        STRIP_PNG_TEXT: YES
+        ENABLE_BITCODE: NO
+        DEPLOYMENT_POSTPROCESSING: YES
+      configs:
+        Release:
+          GCC_OPTIMIZATION_LEVEL: s
+          LLVM_LTO: YES_THIN
   DTVWidget:
     type: app-extension
     platform: iOS
@@ -73,3 +87,17 @@ targets:
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
+        SWIFT_OPTIMIZATION_LEVEL: "-Osize"
+        SWIFT_COMPILATION_MODE: wholemodule
+        DEAD_CODE_STRIPPING: YES
+        STRIP_INSTALLED_PRODUCT: YES
+        COPY_PHASE_STRIP: YES
+        STRIP_STYLE: all
+        ARCHS: arm64
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+        ENABLE_BITCODE: NO
+        DEPLOYMENT_POSTPROCESSING: YES
+      configs:
+        Release:
+          GCC_OPTIMIZATION_LEVEL: s
+          LLVM_LTO: YES_THIN
