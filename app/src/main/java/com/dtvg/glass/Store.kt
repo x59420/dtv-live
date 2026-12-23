@@ -21,7 +21,7 @@ import kotlinx.coroutines.sync.withPermit
 import org.json.JSONArray
 import org.json.JSONObject
 
-enum class Screen { HOME, PLATFORM, RECENT, SETTINGS, SEARCH, PLAYER, THEME }
+enum class Screen { HOME, PLATFORM, RECENT, SETTINGS, SEARCH, PLAYER, THEME, CREDITS }
 
 /** Floating bottom bar style, KernelSU's wording: 默认 (Miuix glass bar) / Liquid (liquid glass dock). */
 enum class DockPref(val label: String) { STANDARD("默认"), FLOATING("Liquid") }
@@ -98,7 +98,7 @@ class AppState(context: Context) {
     fun navigate(target: Screen) {
         if (target == screen) return
         // main tabs are pager pages now; only subpages (search / theme) go on the back stack
-        if (target == Screen.THEME) {
+        if (target == Screen.THEME || target == Screen.CREDITS) {
             backStack.add(screen)
             if (backStack.size > 20) backStack.removeAt(0)
         }
@@ -229,7 +229,6 @@ class AppState(context: Context) {
     /** 虎牙/抖音/快手网页登录弹层当前平台，null 关闭。 */
     var webLoginPlatform by mutableStateOf<Platform?>(null)
     var showSyncSheet by mutableStateOf(false)
-    var showCreditsPage by mutableStateOf(false)
     var showCateSheet by mutableStateOf(false)
     var showPicker by mutableStateOf(false)
     var biliLoginNonce by androidx.compose.runtime.mutableIntStateOf(0)

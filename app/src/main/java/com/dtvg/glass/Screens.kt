@@ -1135,6 +1135,7 @@ private fun MiuixPlayerScreen(state: AppState, s: Streamer, logic: PlayerLogic, 
                         streamer = s,
                         logic = logic,
                         capDp = sheetCapDp,
+                        maxCapDp = sheetMaxCapDp,
                         backdrop = playerBackdrop,
                         showDanmaku = logic.showDanmaku,
                         onShowDanmakuChange = danmakuSheetChange,
@@ -1215,6 +1216,7 @@ private fun MiuixPlayerSettings(
     reload: (String?, String?) -> Unit,
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop,
     capDp: androidx.compose.runtime.MutableFloatState,
+    maxCapDp: Float,
     streamer: Streamer? = null,
     logic: PlayerLogic? = null,
     showDanmaku: Boolean = true,
@@ -1232,12 +1234,23 @@ private fun MiuixPlayerSettings(
     // drag-to-close, expanded or not.
     androidx.compose.foundation.layout.Column(
         Modifier.fillMaxWidth()
+            .clipToBounds()
             .layout { measurable, constraints ->
+                // Measure the content ONCE at the max cap and only change
+                // the reported/clipped height while the handle is dragged.
+                // The old cap-as-maxHeight remeasured the whole settings
+                // column (~15 glass option groups) on every drag frame,
+                // which was the pull-up stutter. With constant child
+                // constraints Compose reuses the child's layout; dragging
+                // just reveals more of the already laid-out column.
                 val capPx = capDp.floatValue.dp.roundToPx()
+                    .coerceAtMost(constraints.maxHeight)
                 val placeable = measurable.measure(
-                    constraints.copy(maxHeight = minOf(constraints.maxHeight, capPx)),
+                    constraints.copy(
+                        maxHeight = minOf(constraints.maxHeight, maxCapDp.dp.roundToPx()),
+                    ),
                 )
-                layout(placeable.width, placeable.height) { placeable.place(0, 0) }
+                layout(placeable.width, capPx) { placeable.place(0, 0) }
             }
             .padding(horizontal = 16.dp).verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),

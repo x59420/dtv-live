@@ -12,6 +12,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.statusBars
 import top.yukonga.miuix.kmp.basic.TextButton
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.calculateBottomPadding
+import androidx.compose.foundation.layout.calculateTopPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -150,34 +152,24 @@ val CREDITS: List<Credit> = listOf(
 
 @Composable
 fun CreditsPage(
-    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
-    onBack: () -> Unit,
+    innerPadding: androidx.compose.foundation.layout.PaddingValues,
+    scrollBehavior: top.yukonga.miuix.kmp.basic.ScrollBehavior,
 ) {
-    // Independent full-screen page (not a sheet): system back returns to settings.
-    androidx.activity.compose.BackHandler { onBack() }
-    MiuixCreditsPage(backdrop, onBack)
-}
-
-@Composable
-private fun MiuixCreditsPage(
-    backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop?,
-    onBack: () -> Unit,
-) {
+    // Clean independent page (own Screen/route like Theme): the shell
+    // gives it the 鸣谢 top bar with back button and no dock; underneath
+    // is the settings tab for predictive back. Nothing of the settings
+    // page is composed on top of / below this list in the same shell.
     val uriHandler = LocalUriHandler.current
-    // 独立全屏页（不再是 bottom sheet）：顶栏返回 + 列表。
-    // Title/back live in the shell's plain top bar (鸣谢, no blur, no
-    // dock); this page is just the list on the normal background.
-    Box(
-        Modifier.fillMaxSize()
-            .background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.background)
-            .windowInsetsPadding(WindowInsets.navigationBars),
+    LazyColumn(
+        modifier = Modifier.fillMaxSize()
+            .padding(horizontal = 12.dp)
+            .miuixList(scrollBehavior),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(
+            top = innerPadding.calculateTopPadding() + 8.dp,
+            bottom = innerPadding.calculateBottomPadding() + 16.dp,
+        ),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-      Column(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.fillMaxWidth().weight(1f)
-                .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
             items(CREDITS, key = { it.name }) { credit ->
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -210,7 +202,5 @@ private fun MiuixCreditsPage(
                     }
                 }
             }
-        }
     }
-      }
-    }
+}
