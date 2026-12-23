@@ -274,6 +274,7 @@ struct CreditsView: View {
         }
         .navigationTitle("鸣谢")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 
     private func row(_ credit: Credit) -> some View {
@@ -324,6 +325,7 @@ struct LicensesView: View {
         }
         .navigationTitle("开源许可")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 }
 
@@ -337,6 +339,7 @@ struct PrivacyView: View {
         }
         .navigationTitle("隐私说明")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.hidden, for: .tabBar)
     }
 }
 
@@ -390,6 +393,7 @@ struct MoreView: View {
                 }
             }
             .navigationTitle("More")
+            .toolbar(.visible, for: .tabBar)
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
             .sheet(isPresented: $showSync) { SyncView() }
             .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {

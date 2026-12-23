@@ -236,23 +236,26 @@ struct SearchView: View {
 struct CompactRecentRow: View {
     let streamer: Streamer
     @Environment(LibraryStore.self) private var library
-    @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 40
+    @ScaledMetric(relativeTo: .body) private var coverWidth: CGFloat = 72
     var body: some View {
         HStack(spacing: 10) {
+            // 最近小封面：16:9 小封面图（没封面用头像），直播中红框。
             Color.clear
                 .overlay {
-                    AsyncImage(url: streamer.avatarURL ?? streamer.coverURL) { image in
+                    AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        Circle().fill(.quaternary)
-                            .overlay { Image(systemName: "person").foregroundStyle(.secondary) }
+                        RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                            .overlay { Image(systemName: "play.rectangle").foregroundStyle(.secondary) }
                     }
                 }
-                .frame(width: avatarSize, height: avatarSize)
-                .clipShape(Circle())
+                .frame(width: coverWidth, height: coverWidth * 9 / 16)
+                .clipped()
+                .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay {
-                    Circle().stroke(streamer.isLive ? Color.red : Color.secondary.opacity(0.35),
-                                    lineWidth: streamer.isLive ? 2 : 1)
+                    RoundedRectangle(cornerRadius: 8)
+                        .stroke(streamer.isLive ? Color.red : Color.secondary.opacity(0.35),
+                                lineWidth: streamer.isLive ? 2 : 1)
                 }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
