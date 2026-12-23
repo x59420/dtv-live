@@ -48,13 +48,16 @@ struct RootView: View {
     @State private var selection = 0
     @State private var deepLinkStreamer: Streamer?
     @Environment(\.scenePhase) private var scenePhase
+    private func tabLabel(_ themed: String, _ normal: String, _ icon: String, _ system: String) -> some View {
+        Label { Text(tabTitle(themed, normal)) } icon: { tabIcon(icon, system) }
+    }
     private var tabView: some View {
         TabView(selection: $selection) {
-            Tab(value: 0) { HomeView() } label: { Label { Text(tabTitle("天", "首页")) } icon: { tabIcon("home.png", "house.fill") } }
-            Tab(value: 1) { FollowsView() } label: { Label { Text(tabTitle("天", "关注")) } icon: { tabIcon("follow.png", "heart.fill") } }
-            Tab(value: 2) { LibraryView(kind: .recent) } label: { Label { Text(tabTitle("开", "最近")) } icon: { tabIcon("category.png", "clock.fill") } }
-            Tab(value: 3, role: .search) { SearchView() } label: { Label { Text(tabTitle("。", "搜索")) } icon: { tabIcon("search.png", "magnifyingglass") } }
-            Tab(value: 4) { MoreView() } label: { Label { Text(tabTitle("心", "More")) } icon: { tabIcon("more.png", "ellipsis") } }
+            Tab(value: 0) { HomeView() } label: { tabLabel("天", "首页", "home.png", "house.fill") }
+            Tab(value: 1) { FollowsView() } label: { tabLabel("天", "关注", "follow.png", "heart.fill") }
+            Tab(value: 2) { LibraryView(kind: .recent) } label: { tabLabel("开", "最近", "category.png", "clock.fill") }
+            Tab(value: 3, role: .search) { SearchView() } label: { tabLabel("。", "搜索", "search.png", "magnifyingglass") }
+            Tab(value: 4) { MoreView() } label: { tabLabel("心", "More", "more.png", "ellipsis") }
         }
     }
     @ViewBuilder private var themedBackground: some View {

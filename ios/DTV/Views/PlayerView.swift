@@ -73,6 +73,11 @@ struct PlayerView: View {
     }
     @State private var recommendations: [Streamer] = []
 
+    /// 视频宽高比显式标注类型，免大 body 里三目推断拖慢类型检查。
+    private var videoRatio: CGFloat? {
+        isFullscreen ? nil : min(max(engine.videoAspect, CGFloat(0.3)), CGFloat(3))
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             videoArea
@@ -338,7 +343,7 @@ struct PlayerView: View {
                 .transition(.opacity)
             }
         }
-        .aspectRatio(isFullscreen ? nil : min(max(engine.videoAspect, 0.3), 3), contentMode: .fit)
+        .aspectRatio(videoRatio, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: isFullscreen ? .infinity : nil)
         .clipped()
         .contentShape(Rectangle())
