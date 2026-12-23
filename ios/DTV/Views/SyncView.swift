@@ -1,3 +1,4 @@
+import AVFoundation
 import Darwin
 import Foundation
 import Network
@@ -808,12 +809,14 @@ struct SyncView: View {
             }
         }
         Section {
-            Button { scanning = true } label: {
+            Button { self.startScan() } label: {
                 Label("扫码导入", systemImage: "qrcode.viewfinder")
             }
-            .disabled(importing || !DataScannerViewController.isSupported)
-            Button("从文件导入") { self.importingFile = true }
-                .disabled(importing)
+            .disabled(importing)
+            Button { self.importingFile = true } label: {
+                Label("文件导入", systemImage: "doc.badge.plus")
+            }
+            .disabled(importing)
         } footer: {
             Text("导入只新增本地没有的关注和屏蔽词，不会删除已有数据。")
         }
@@ -842,6 +845,27 @@ struct SyncView: View {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("dtv-sync.json")
         try? LanSync.jsonText(LanSync.buildPayload(library: library)).write(to: url, atomically: true, encoding: .utf8)
         return url
+    }
+
+    /// 扫码入口：不支持/没权限都明说，不再点了没反应。
+    private func startScan() {
+        guard DataScannerViewController.isSupported else {
+            show("此设备不支持扫码，可以用文件导入或手动输入地址", isError: true)
+            return
+        }
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            scanning = true
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    if granted { self.scanning = true }
+                    else { self.show("没给相机权限，扫不了码。去系统设置里给本应用开相机，或用文件导入", isError: true) }
+                }
+            }
+        default:
+            show("相机权限没开，扫不了码。去系统设置里给本应用开相机，或用文件导入", isError: true)
+        }
     }
 
     private func show(_ text: String, isError: Bool = false) {
@@ -950,10 +974,50 @@ struct QRScannerView: UIViewControllerRepresentable {
             isHighFrameRateTrackingEnabled: false, isPinchToZoomEnabled: true,
             isGuidanceEnabled: true, isHighlightingEnabled: true)
         scanner.delegate = context.coordinator
-        try? scanner.startScanning()
-        return scanner
+        // 必须等界面出现后再 startScanning，提前调会静默失败、扫了没反应。
+        return ScannerContainerViewController(scanner: scanner)
     }
     func updateUIViewController(_ controller: UIViewController, context: Context) { }
+
+    final class ScannerContainerViewController: UIViewController {
+        private let scanner: DataScannerViewController
+        init(scanner: DataScannerViewController) {
+            self.scanner = scanner
+            super.init(nibName: nil, bundle: nil)
+        }
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+        override func viewDidLoad() {
+            super.viewDidLoad()
+            addChild(scanner)
+            scanner.view.frame = view.bounds
+            scanner.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+            view.addSubview(scanner.view)
+            scanner.didMove(toParent: self)
+        }
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            guard !scanner.isScanning else { return }
+            do { try scanner.startScanning() } catch {
+                let label = UILabel()
+                label.text = "相机打不开：\(error.localizedDescription)"
+                label.textAlignment = .center
+                label.numberOfLines = 0
+                label.translatesAutoresizingMaskIntoConstraints = false
+                view.addSubview(label)
+                NSLayoutConstraint.activate([
+                    label.centerXAnchor.constraint(equalTo: view.centerXAnchor),
+                    label.centerYAnchor.constraint(equalTo: view.centerYAnchor),
+                    label.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 24),
+                    label.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -24),
+                ])
+            }
+        }
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            scanner.stopScanning()
+        }
+    }
     func makeCoordinator() -> Coordinator { Coordinator(onCode: onCode) }
 
     final class Coordinator: NSObject, DataScannerViewControllerDelegate {
