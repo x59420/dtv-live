@@ -105,9 +105,20 @@ struct StreamerContextMenu: ViewModifier {
     @State private var noteDraft = ""
     func body(content: Content) -> some View {
         content.contextMenu {
-            // 关注三态循环：未关注 -> 关注 -> 特别关注 -> 未关注。
-            Button(followLabel, systemImage: followIcon) {
-                library.cycleFollowState(streamer)
+            // 长按菜单分开三件事：关注、特别关注开关、取消关注。
+            // 特别关注后点的是「取消特别关注」，只退回普通关注，不取消关注。
+            switch library.followState(streamer) {
+            case .none:
+                Button("关注", systemImage: "heart") { library.toggleFollow(streamer) }
+            case .following:
+                Button("特别关注", systemImage: "star") { library.setSpecial(streamer, true) }
+            case .special:
+                Button("取消特别关注", systemImage: "star.slash") { library.setSpecial(streamer, false) }
+            }
+            if library.isFollowing(streamer) {
+                Button("取消关注", systemImage: "heart.slash", role: .destructive) {
+                    library.toggleFollow(streamer)
+                }
             }
             if showNoteAndPin {
                 Button("编辑备注", systemImage: "pencil") {
@@ -158,20 +169,6 @@ struct StreamerContextMenu: ViewModifier {
     /// 最近里只有已关注（含特别关注）才显示备注/置顶；其它页面照旧全显示。
     private var showNoteAndPin: Bool {
         !inRecent || library.followState(streamer) != .none
-    }
-    private var followLabel: String {
-        switch library.followState(streamer) {
-        case .none: "关注"
-        case .following: "特别关注"
-        case .special: "取消关注"
-        }
-    }
-    private var followIcon: String {
-        switch library.followState(streamer) {
-        case .none: "heart"
-        case .following: "star"
-        case .special: "heart.slash"
-        }
     }
 }
 extension View {

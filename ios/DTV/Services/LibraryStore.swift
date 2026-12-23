@@ -81,6 +81,12 @@ final class LibraryStore {
         saveSpecial()
     }
     func isSpecial(_ streamer: Streamer) -> Bool { specialFollows.contains(streamer.id) }
+    /// 只开关特别关注，不动关注本身（长按菜单用；取消特别关注后仍是已关注）。
+    func setSpecial(_ streamer: Streamer, _ special: Bool) {
+        if special { specialFollows.insert(streamer.id) }
+        else { specialFollows.remove(streamer.id) }
+        saveSpecial()
+    }
     private func saveSpecial() {
         defaults.set(Array(specialFollows), forKey: "specialFollows")
         publishWidgetSnapshot()
