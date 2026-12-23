@@ -165,6 +165,8 @@ import top.yukonga.miuix.kmp.icon.symbol.Close1
 import top.yukonga.miuix.kmp.icon.symbol.GridView
 import top.yukonga.miuix.kmp.icon.symbol.Ok
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Filter
+import top.yukonga.miuix.kmp.icon.symbol.Edit
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -482,6 +484,7 @@ private fun MiuixAppContent(state: AppState) {
     // page top bar's navigation icon (top-left); platformAnchor pins the
     // popup's morph to that button.
     var showPlatformPopup by remember { mutableStateOf(false) }
+    var showHomeFilterPopup by remember { mutableStateOf(false) }
     // The morph menu stays composed with show=false (upstream wiring):
     // GlassTransformPopup drives its transition from the show flag, so
     // composing it only once show is already true starts the transition
@@ -489,6 +492,7 @@ private fun MiuixAppContent(state: AppState) {
     // it returns before drawing its surface, so no dismiss layer lingers
     // in the touch path; closing keeps the shrink-back exit.
     val platformAnchor = rememberGlassPopupAnchor()
+    val homeFilterAnchor = rememberGlassPopupAnchor()
     // Home pinned-row add button morphs into the picker popup the same
     // way (GlassTransformPopup, always composed with show=false while
     // closed, last child of the full-page Box). Pending pins reset on
@@ -868,6 +872,10 @@ private fun MiuixAppContent(state: AppState) {
                                                 platformAnchor = platformAnchor,
                                                 onAllPlatforms = { showPlatformPopup = true },
                                                 onSearch = { navigateSubpage(Screen.SEARCH) },
+                                    homeFilterAnchor = homeFilterAnchor,
+                                    onHomeFilter = { showHomeFilterPopup = true },
+                                                homeFilterAnchor = homeFilterAnchor,
+                                                onHomeFilter = { showHomeFilterPopup = true },
                                                 onBack = { if (state.screen == shellScreen) handleBack() },
                                             )
                                         }
@@ -917,6 +925,8 @@ private fun MiuixAppContent(state: AppState) {
                                     platformAnchor = platformAnchor,
                                     onAllPlatforms = { showPlatformPopup = true },
                                     onSearch = { navigateSubpage(Screen.SEARCH) },
+                                    homeFilterAnchor = homeFilterAnchor,
+                                    onHomeFilter = { showHomeFilterPopup = true },
                                     onBack = { if (state.screen == shellScreen) handleBack() },
                                 )
                             }
@@ -1124,6 +1134,33 @@ private fun MiuixAppContent(state: AppState) {
                                 state.platform = p
                                 onNavigate(Screen.PLATFORM)
                             })
+                        }
+                    }
+                    // Follow-page filter morph popup (top-right, like
+                    // iOS): platform + state categories in one animated
+                    // GlassTransformPopup instead of two in-page tab rows.
+                    GlassTransformPopup(
+                        show = showHomeFilterPopup,
+                        onDismissRequest = { showHomeFilterPopup = false },
+                        anchor = homeFilterAnchor,
+                        backdrop = backdrop,
+                        anchorContent = {
+                            Icon(
+                                imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                                contentDescription = "筛选",
+                                tint = miuixColors().onBackground,
+                                modifier = Modifier.size(28.dp),
+                            )
+                        },
+                    ) {
+                        Text("平台", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp))
+                        GlassPopupItem(text = "全部平台", selected = state.homeFilter == null, onClick = { state.homeFilter = null })
+                        Platform.entries.forEach { p ->
+                            GlassPopupItem(text = p.title, selected = state.homeFilter == p, onClick = { state.homeFilter = p })
+                        }
+                        Text("状态", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, modifier = Modifier.padding(start = 20.dp, top = 8.dp, bottom = 4.dp))
+                        listOf("全部", "直播中", "特别关注").forEachIndexed { idx, label ->
+                            GlassPopupItem(text = label, selected = state.homeStateFilter == idx, onClick = { state.homeStateFilter = idx })
                         }
                     }
                     // Pinned-picker morph popup, anchored to the home
@@ -1359,6 +1396,8 @@ private fun MiuixTopBar(
     onAllPlatforms: () -> Unit,
     onSearch: () -> Unit,
     onBack: () -> Unit,
+    homeFilterAnchor: GlassPopupAnchor? = null,
+    onHomeFilter: () -> Unit = {},
 ) {
     val screen = screenOverride ?: state.screen
     val title = when (screen) {
@@ -1408,6 +1447,30 @@ private fun MiuixTopBar(
             }
         },
         actions = {
+            if (screen == Screen.HOME) {
+                // 关注 top-right: filter morph popup + edit toggle.
+                if (homeFilterAnchor != null) {
+                    GlassIconButton(
+                        onClick = onHomeFilter,
+                        modifier = Modifier.glassPopupAnchor(homeFilterAnchor, cornerRadius = 22.dp),
+                    ) {
+                        Icon(
+                            imageVector = MiuixIcons.Symbol.Filter.toImageVector(),
+                            contentDescription = "筛选",
+                            tint = miuixColors().onBackground,
+                            modifier = Modifier.size(28.dp).glassPopupAnchorContent(homeFilterAnchor),
+                        )
+                    }
+                }
+                GlassIconButton(onClick = { state.homeEditMode = !state.homeEditMode }) {
+                    Icon(
+                        imageVector = (if (state.homeEditMode) MiuixIcons.Symbol.Ok else MiuixIcons.Symbol.Edit).toImageVector(),
+                        contentDescription = if (state.homeEditMode) "完成编辑" else "编辑关注",
+                        tint = miuixColors().onBackground,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
             if (screen == Screen.PLATFORM) {
                 // All-platforms entry, top-right of the platform page only
                 // (search is the fifth dock tab; the category entry is in-page).
@@ -1593,11 +1656,7 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
     val filtered = followedRooms.filter { s ->
         (state.homeFilter == null || s.platform == state.homeFilter) &&
             (state.homeStateFilter != 1 || s.isLive) &&
-            (state.homeStateFilter != 2 || s.key in state.specialFollowed) &&
-            (state.homeQuery.isBlank() ||
-                s.name.contains(state.homeQuery.trim(), ignoreCase = true) ||
-                s.displayName.contains(state.homeQuery.trim(), ignoreCase = true) ||
-                s.title.contains(state.homeQuery.trim(), ignoreCase = true))
+            (state.homeStateFilter != 2 || s.key in state.specialFollowed)
     }
     val sorted = filtered.sortedWith(
         compareByDescending<Streamer> { it.key in state.specialFollowed }
@@ -1652,29 +1711,6 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
             overscrollEffect = null,
         ) {
             item(span = { GridItemSpan(2) }) {
-                CategoryTabs(
-                    tabs = listOf("全部") + Platform.entries.map { it.title },
-                    selectedIndex = state.homeFilter?.let { Platform.entries.indexOf(it) + 1 } ?: 0,
-                    onSelect = { idx -> state.homeFilter = if (idx == 0) null else Platform.entries[idx - 1] },
-                )
-            }
-            item(span = { GridItemSpan(2) }) {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CategoryTabs(
-                        tabs = listOf("全部", "直播中", "特别关注"),
-                        selectedIndex = state.homeStateFilter,
-                        onSelect = { state.homeStateFilter = it },
-                    )
-                    val homeQueryState = androidx.compose.foundation.text.input.rememberTextFieldState(state.homeQuery)
-                    LaunchedEffect(homeQueryState.text) { state.homeQuery = homeQueryState.text.toString() }
-                    top.yukonga.miuix.kmp.glass.GlassTextField(
-                        state = homeQueryState,
-                        label = "过滤关注（主播 / 备注 / 标题）",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-            item(span = { GridItemSpan(2) }) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SmallTitle("置顶主播")
                     MiuixPinnedRow(state, pinnedRooms, pickerAnchor, onOpen = { state.openPlayer(it) })
@@ -1685,7 +1721,22 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     SmallTitle("正在直播 · ${live.size}")
                 }
                 gridItems(live, key = { it.key }) { s ->
-                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) }, onLongClick = { menuStreamer = s })
+                    Box {
+                        MiuixCoverCard(s, showPlatform = true, onClick = { if (state.homeEditMode) menuStreamer = s else state.openPlayer(s) }, onLongClick = { menuStreamer = s })
+                        if (state.homeEditMode) {
+                            IconButton(
+                                onClick = { state.setFollowState(s, FollowState.NONE) },
+                                modifier = Modifier.align(Alignment.TopEnd),
+                            ) {
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                                    contentDescription = "取消关注",
+                                    tint = miuixColors().error,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (offline.isNotEmpty()) {
@@ -1693,7 +1744,22 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     SmallTitle("未开播 · ${offline.size}")
                 }
                 gridItems(offline, key = { it.key }) { s ->
-                    MiuixCoverCard(s, showPlatform = true, onClick = { state.openPlayer(s) }, onLongClick = { menuStreamer = s })
+                    Box {
+                        MiuixCoverCard(s, showPlatform = true, onClick = { if (state.homeEditMode) menuStreamer = s else state.openPlayer(s) }, onLongClick = { menuStreamer = s })
+                        if (state.homeEditMode) {
+                            IconButton(
+                                onClick = { state.setFollowState(s, FollowState.NONE) },
+                                modifier = Modifier.align(Alignment.TopEnd),
+                            ) {
+                                Icon(
+                                    imageVector = MiuixIcons.Symbol.Delete.toImageVector(),
+                                    contentDescription = "取消关注",
+                                    tint = miuixColors().error,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1727,6 +1793,18 @@ fun MiuixHome(state: AppState, innerPadding: PaddingValues, scrollBehavior: Scro
                     onClick = {
                         state.togglePinned(s)
                         menuStreamer = null
+                    },
+                )
+                val remarkState = androidx.compose.foundation.text.input.rememberTextFieldState(s.remark)
+                top.yukonga.miuix.kmp.glass.GlassTextField(
+                    state = remarkState,
+                    label = "备注名",
+                    modifier = Modifier.fillMaxWidth(),
+                    trailingIcon = {
+                        top.yukonga.miuix.kmp.basic.TextButton(text = "保存", onClick = {
+                            state.setRemark(s, remarkState.text.toString())
+                            menuStreamer = null
+                        })
                     },
                 )
                 BasicComponent(

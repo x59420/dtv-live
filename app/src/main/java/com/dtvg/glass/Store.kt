@@ -179,7 +179,7 @@ class AppState(context: Context) {
     val remarks = mutableStateMapOf<String, String>()
     /** Home filter: 0 all / 1 live only / 2 special only. */
     var homeStateFilter by mutableStateOf(0)
-    var homeQuery by mutableStateOf("")
+    var homeEditMode by mutableStateOf(false)
     /** Notify when a followed (or special-only) streamer goes live. */
     var liveNotify by mutableStateOf(false)
     var liveNotifySpecialOnly by mutableStateOf(false)
