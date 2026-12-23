@@ -787,6 +787,9 @@ private fun MiuixAppContent(state: AppState) {
                 state.screen in tabScreens ||
                     (!state.enablePredictiveBack && (state.screen == Screen.SEARCH || state.screen == Screen.THEME))
             } else state.screen == forced
+            // Credits is its own page: title 鸣谢, no dock, plain top bar
+            // (no background blur) instead of the settings shell's.
+            val creditsOpen = shellActive && state.showCreditsPage
             // Tap selection follows state.screen at once (see pager sync
             // above). A user swipe previews with currentPage (flips as the
             // page crosses halfway) and keeps previewing after release until
@@ -805,7 +808,26 @@ private fun MiuixAppContent(state: AppState) {
                     containerColor = surface,
                     contentWindowInsets = miuixPageHorizontalInsets(),
                     topBar = {
-                        if (shellScreen in tabScreens) {
+                        if (creditsOpen) {
+                            GlassTopAppBar(
+                                contentModifier = Modifier.miuixPageTopBarInsets(),
+                                defaultWindowInsetsPadding = false,
+                                expandable = false,
+                                backdrop = null,
+                                progressiveBlur = false,
+                                title = "鸣谢",
+                                navigationIcon = {
+                                    IconButton(onClick = { state.showCreditsPage = false }) {
+                                        Icon(
+                                            imageVector = MiuixIcons.Symbol.ChevronBackward.toImageVector(),
+                                            contentDescription = "返回",
+                                            tint = miuixColors().onBackground,
+                                            modifier = Modifier.size(28.dp),
+                                        )
+                                    }
+                                },
+                            )
+                        } else if (shellScreen in tabScreens) {
                             // KernelSU keeps each pager page's own top bar
                             // inside the page, so the title (and the
                             // platform search button) travels with the
@@ -895,7 +917,7 @@ private fun MiuixAppContent(state: AppState) {
                         if (shellActive) top.yukonga.miuix.kmp.basic.SnackbarHost(state = snackbarHostState)
                     },
                     bottomBar = {
-                        if (shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
+                        if (!creditsOpen && shellScreen != Screen.SEARCH && shellScreen != Screen.THEME) {
                             // Both docks live in the Scaffold bottom-bar slot:
                             // the Scaffold popup host (GlassBottomSheet /
                             // GlassDialog: B站登录、清理缓存、清空最近播放)
