@@ -8,7 +8,8 @@ struct CategorySelection: Equatable {
     var id: String { "\(parentId)-\(childId)-\(subId ?? "")" }
 }
 
-/// 分类弹层：可搜索、选中打勾、顶部全部清除；斗鱼钻三级，其余直选，行尾标记区分。
+/// 分类弹层（按预览）：顶部搜索，左一级列表，右二级网格；
+/// 斗鱼点二级在右侧展开三级网格，其余直选。选中打勾，左上「全部」清除。
 struct CategorySheet: View {
     let platform: Platform
     let current: CategorySelection?
@@ -18,62 +19,42 @@ struct CategorySheet: View {
     @State private var error: String?
     @State private var loading = false
     @State private var query = ""
+    @State private var selectedParentId: String?
+    @State private var expandedChild: LiveCategory?
+    @State private var subs: [LiveCategory] = []
+    @State private var loadingSubs = false
 
-    private var filtered: [LiveCategory] {
+    private var visibleParents: [LiveCategory] {
         guard !query.isEmpty else { return categories }
-        return categories.compactMap { category in
-            let children = category.children.filter { $0.name.localizedStandardContains(query) }
-            return children.isEmpty ? nil : LiveCategory(id: category.id, name: category.name, children: children)
+        return categories.filter { category in
+            category.name.localizedStandardContains(query)
+                || category.children.contains { $0.name.localizedStandardContains(query) }
         }
+    }
+
+    private var selectedParent: LiveCategory? {
+        visibleParents.first { $0.id == selectedParentId } ?? visibleParents.first
+    }
+
+    private var visibleChildren: [LiveCategory] {
+        guard let parent = selectedParent else { return [] }
+        guard !query.isEmpty else { return parent.children }
+        let matched = parent.children.filter { $0.name.localizedStandardContains(query) }
+        return matched.isEmpty ? parent.children : matched
     }
 
     var body: some View {
         NavigationStack {
-            List {
-                Section {
-                    Button { onSelect(nil) } label: {
-                        HStack {
-                            Text("全部").foregroundStyle(.primary)
-                            Spacer()
-                            if current == nil { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                        }
-                    }
-                }
-                ForEach(filtered) { category in
-                    Section(category.name) {
-                        ForEach(category.children) { child in
-                            if platform == .douyu {
-                                NavigationLink {
-                                    DouyuSubCategoryList(parent: category, child: child,
-                                                         current: current, onSelect: onSelect)
-                                } label: {
-                                    HStack {
-                                        Text(child.name)
-                                        Spacer()
-                                        if current?.childId == child.id {
-                                            Image(systemName: "checkmark").foregroundStyle(.tint)
-                                        }
-                                    }
-                                }
-                            } else {
-                                Button {
-                                    onSelect(CategorySelection(parentId: category.id, childId: child.id,
-                                                               subId: nil, name: child.name))
-                                } label: {
-                                    HStack {
-                                        Text(child.name).foregroundStyle(.primary)
-                                        Spacer()
-                                        if current?.childId == child.id && current?.parentId == category.id {
-                                            Image(systemName: "checkmark").foregroundStyle(.tint)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+            VStack(spacing: 0) {
+                searchField
+                Divider()
+                HStack(alignment: .top, spacing: 0) {
+                    parentList
+                        .frame(width: 104)
+                    Divider()
+                    childGrid
                 }
             }
-            .searchable(text: $query, prompt: "搜索分类")
             .navigationTitle("\(platform.rawValue)分类")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -92,13 +73,163 @@ struct CategorySheet: View {
                     }
                 } else if categories.isEmpty && !loading {
                     ContentUnavailableView("暂无分类", systemImage: "square.grid.2x2")
-                } else if filtered.isEmpty {
+                } else if visibleParents.isEmpty {
                     ContentUnavailableView.search(text: query)
                 }
             }
             .task { await load() }
         }
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.large])
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField("搜索分类", text: $query)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button("清除", systemImage: "xmark.circle.fill") { query = "" }
+                    .labelStyle(.iconOnly)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.horizontal, 16).padding(.vertical, 10)
+    }
+
+    private var parentList: some View {
+        ScrollView {
+            LazyVStack(spacing: 0) {
+                parentRow(id: nil, name: "全部", selected: current == nil && expandedChild == nil) {
+                    onSelect(nil)
+                }
+                ForEach(visibleParents) { category in
+                    parentRow(id: category.id, name: category.name,
+                              selected: selectedParent?.id == category.id) {
+                        selectedParentId = category.id
+                        expandedChild = nil
+                        subs = []
+                    }
+                }
+            }
+        }
+        .background(Color(.secondarySystemBackground))
+    }
+
+    private func parentRow(id: String?, name: String, selected: Bool,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 4) {
+                Text(name)
+                    .font(selected ? .subheadline.weight(.semibold) : .subheadline)
+                    .foregroundStyle(selected ? Color.accentColor : .primary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12).padding(.vertical, 13)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(selected ? Color(.systemBackground) : .clear)
+            .overlay(alignment: .leading) {
+                if selected {
+                    Rectangle().fill(Color.accentColor).frame(width: 3)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private var childGrid: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                if let parent = selectedParent {
+                    Text(parent.name).font(.headline)
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                              spacing: 10) {
+                        ForEach(visibleChildren) { child in
+                            childCell(parent: parent, child: child)
+                        }
+                    }
+                    if platform == .douyu, let expandedChild {
+                        Divider()
+                        HStack {
+                            Text("\(expandedChild.name) · 三级分类").font(.headline)
+                            Spacer()
+                            if loadingSubs { ProgressView() }
+                        }
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3),
+                                  spacing: 10) {
+                            gridCell(name: "全部",
+                                     selected: current?.childId == expandedChild.id && current?.subId == nil) {
+                                onSelect(CategorySelection(parentId: parent.id, childId: expandedChild.id,
+                                                           subId: nil, name: expandedChild.name))
+                            }
+                            ForEach(subs) { sub in
+                                gridCell(name: sub.name, selected: current?.subId == sub.id) {
+                                    onSelect(CategorySelection(parentId: parent.id, childId: expandedChild.id,
+                                                               subId: sub.id, name: sub.name))
+                                }
+                            }
+                        }
+                        if !loadingSubs && subs.isEmpty {
+                            Text("暂无三级分类，点「全部」看这个二级分类。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private func childCell(parent: LiveCategory, child: LiveCategory) -> some View {
+        let isCurrent = current?.childId == child.id && current?.parentId == parent.id
+        let isExpanded = expandedChild?.id == child.id
+        return gridCell(name: child.name, selected: isCurrent || isExpanded,
+                        chevron: platform == .douyu) {
+            if platform == .douyu {
+                expandedChild = child
+                Task { await loadSubs(child: child) }
+            } else {
+                onSelect(CategorySelection(parentId: parent.id, childId: child.id,
+                                           subId: nil, name: child.name))
+            }
+        }
+    }
+
+    private func gridCell(name: String, selected: Bool, chevron: Bool = false,
+                          action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 2) {
+                Text(name)
+                    .font(.subheadline)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if selected {
+                    Image(systemName: "checkmark").font(.caption.weight(.bold))
+                } else if chevron {
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+            }
+            .foregroundStyle(selected ? Color.accentColor : .primary)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .padding(.horizontal, 4)
+            .background(selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground),
+                        in: RoundedRectangle(cornerRadius: 10))
+            .overlay {
+                if selected {
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(Color.accentColor, lineWidth: 1)
+                }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func load() async {
@@ -107,51 +238,19 @@ struct CategorySheet: View {
         do {
             categories = try await PlatformService.shared.categories(platform)
             error = nil
+            if let current {
+                selectedParentId = current.parentId
+            } else {
+                selectedParentId = categories.first?.id
+            }
         } catch {
             self.error = error.localizedDescription
         }
     }
-}
 
-struct DouyuSubCategoryList: View {
-    let parent: LiveCategory
-    let child: LiveCategory
-    let current: CategorySelection?
-    let onSelect: (CategorySelection?) -> Void
-    @State private var subs: [LiveCategory] = []
-    @State private var loading = true
-    @State private var query = ""
-
-    var body: some View {
-        List {
-            Button { onSelect(CategorySelection(parentId: parent.id, childId: child.id, subId: nil, name: child.name)) } label: {
-                HStack {
-                    Text("全部").foregroundStyle(.primary)
-                    Spacer()
-                    if current?.childId == child.id && current?.subId == nil {
-                        Image(systemName: "checkmark").foregroundStyle(.tint)
-                    }
-                }
-            }
-            ForEach(subs.filter { query.isEmpty || $0.name.localizedStandardContains(query) }) { sub in
-                Button {
-                    onSelect(CategorySelection(parentId: parent.id, childId: child.id, subId: sub.id, name: sub.name))
-                } label: {
-                    HStack {
-                        Text(sub.name).foregroundStyle(.primary)
-                        Spacer()
-                        if current?.subId == sub.id { Image(systemName: "checkmark").foregroundStyle(.tint) }
-                    }
-                }
-            }
-        }
-        .searchable(text: $query, prompt: "搜索分类")
-        .navigationTitle(child.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .overlay { if loading { ProgressView() } }
-        .task {
-            subs = (try? await PlatformService.shared.douyuThreeCate(cate2Id: child.id)) ?? []
-            loading = false
-        }
+    private func loadSubs(child: LiveCategory) async {
+        loadingSubs = true
+        subs = (try? await PlatformService.shared.douyuThreeCate(cate2Id: child.id)) ?? []
+        loadingSubs = false
     }
 }

@@ -101,7 +101,6 @@ struct SettingsView: View {
     @AppStorage("danmakuPowerSave") private var danmakuPowerSave = false
     @AppStorage("liveNotify") private var liveNotify = false
     @AppStorage("liveNotifySpecialOnly") private var liveNotifySpecialOnly = false
-    @State private var confirmClearCache = false
 
     var body: some View {
             Form {
@@ -194,20 +193,9 @@ struct SettingsView: View {
                 }
                 BlockWordsEditor()
                 BlockUsersEditor()
-                Section("数据") {
-                    Button(role: .destructive) { confirmClearCache = true } label: {
-                        Label("清理缓存", systemImage: "trash")
-                    }
-                }
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
-            .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
-                Button("清理", role: .destructive) { URLCache.shared.removeAllCachedResponses() }
-                Button("取消", role: .cancel) { }
-            } message: {
-                Text("只清图片等网络缓存，不影响关注和设置。")
-            }
     }
 
 }
@@ -334,6 +322,7 @@ struct MoreView: View {
     @State private var loginStateVersion = 0
     @State private var showSync = false
     @State private var logoutPlatform: Platform?
+    @State private var confirmClearCache = false
 
     var body: some View {
         NavigationStack {
@@ -364,6 +353,9 @@ struct MoreView: View {
                         }
                     }
                     .foregroundStyle(.primary)
+                    Button(role: .destructive) { confirmClearCache = true } label: {
+                        Label("清理缓存", systemImage: "trash")
+                    }
                 }
                 Section("关于") {
                     LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0")
@@ -376,6 +368,12 @@ struct MoreView: View {
             .navigationTitle("More")
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
             .sheet(isPresented: $showSync) { SyncView() }
+            .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
+                Button("清理", role: .destructive) { URLCache.shared.removeAllCachedResponses() }
+                Button("取消", role: .cancel) { }
+            } message: {
+                Text("只清图片等网络缓存，不影响关注和设置。")
+            }
             .confirmationDialog("退出\(logoutPlatform?.rawValue ?? "")登录？",
                                 isPresented: Binding(get: { logoutPlatform != nil },
                                                      set: { if !$0 { logoutPlatform = nil } }),
