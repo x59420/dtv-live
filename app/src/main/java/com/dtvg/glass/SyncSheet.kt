@@ -15,26 +15,13 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -59,15 +46,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-// Both styles are adaptive -- the pane is exactly as tall as the visible
-// body's content, animated with each style's own motion spec. Content
-// follows upstream dtv_mobile's 数据同步 page.
+// The pane is adaptive -- exactly as tall as the visible body's content,
+// animated with the glass motion spec. Content follows upstream
+// dtv_mobile's 数据同步 page.
 
 /**
- * 数据同步抽屉：顶部切换「导出共享 / 导入」，上游 dtv_mobile 的局域网同步。
- * Two styles, own sheet/tab/text/buttons each (Miuix: GlassBottomSheet +
- * GlassSegmentedTabRow; Material: ModalBottomSheet + PrimaryTabRow); only
- * the sync logic holder below is shared, never UI.
+ * 数据同步抽屉：顶部切换「导出共享 / 导入」，上游 dtv_mobile 的局域网同步
+ * (GlassBottomSheet + GlassSegmentedTabRow); only the sync logic holder
+ * below is shared, never UI.
  */
 @Composable
 fun LanSyncSheet(
@@ -75,11 +61,7 @@ fun LanSyncSheet(
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
     onDismissRequest: () -> Unit,
 ) {
-    if (state.uiMode == UiModePref.Miuix) {
-        MiuixLanSyncSheet(state, backdrop, onDismissRequest)
-    } else {
-        MaterialLanSyncSheet(state, onDismissRequest)
-    }
+    MiuixLanSyncSheet(state, backdrop, onDismissRequest)
 }
 
 // ---------------- shared sync logic (no UI) ----------------
@@ -732,341 +714,6 @@ private fun MiuixSyncImportBody(holder: LanSyncHolder) {
     }
 }
 
-// ---------------- Material ----------------
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MaterialLanSyncSheet(state: AppState, onDismissRequest: () -> Unit) {
-    var tab by remember { mutableIntStateOf(0) }
-    var importVisited by remember { mutableStateOf(false) }
-    val focusManager = LocalFocusManager.current
-    val holder = rememberLanSyncHolder(state)
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                "数据同步",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            PrimaryTabRow(
-                selectedTabIndex = tab,
-                containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-            ) {
-                listOf("导出共享", "导入", "WebDAV").forEachIndexed { index, label ->
-                    Tab(
-                        selected = tab == index,
-                        onClick = {
-                            if (index != tab) focusManager.clearFocus()
-                            if (index == 1) importVisited = true
-                            tab = index
-                        },
-                        selectedContentColor = MaterialTheme.colorScheme.onSurface,
-                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                        text = { Text(label, style = MaterialTheme.typography.titleSmall) },
-                    )
-                }
-            }
-            // Adaptive height: the pane area is exactly as tall as the
-            // visible body's own content, animateContentSize with the
-            // Material expressive spatial spec moves the sheet smoothly
-            // between tabs. The visited import body stays composed
-            // (measured, but it does not size the area while hidden) so
-            // its input and results survive a switch away and back.
-            Layout(
-                content = {
-                    MaterialSyncPane(visible = tab == 0) {
-                        MaterialSyncExportBody(holder)
-                    }
-                    if (importVisited) {
-                        MaterialSyncPane(visible = tab == 1) {
-                            MaterialSyncImportBody(holder)
-                        }
-                    } else {
-                        MaterialSyncPane(visible = false) { Box(Modifier.fillMaxWidth()) }
-                    }
-                    MaterialSyncPane(visible = tab == 2) {
-                        MaterialSyncWebDavBody(holder)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth()
-                    .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
-                    .clipToBounds(),
-            ) { measurables, constraints ->
-                val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
-                val visible = placeables[tab.coerceAtMost(placeables.lastIndex)]
-                layout(visible.width, visible.height) {
-                    placeables.forEach { it.placeRelative(0, 0) }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MaterialSyncPane(visible: Boolean, content: @Composable () -> Unit) {
-    Box(
-        modifier = Modifier.fillMaxWidth()
-            .zIndex(if (visible) 1f else 0f)
-            .graphicsLayer { alpha = if (visible) 1f else 0f }
-            .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
-    ) {
-        content()
-        if (!visible) {
-            Box(
-                modifier = Modifier.matchParentSize().pointerInput(Unit) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            awaitPointerEvent().changes.forEach { it.consume() }
-                        }
-                    }
-                },
-            )
-        }
-    }
-}
-
-@Composable
-private fun MaterialSyncExportBody(holder: LanSyncHolder) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    val info = holder.shareInfo
-    val shareUrl = info?.lanHost?.let { info.shareUrl(it) }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            Text(
-                "一键导出（局域网共享）",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            Text(
-                "开启后，桌面端或其他设备可通过局域网导入（增量导入，重复跳过）。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            Text(
-                when {
-                    holder.shareError != null -> "状态：未共享\n${holder.shareError}"
-                    info == null -> "状态：未共享"
-                    shareUrl != null -> "状态：共享中 $shareUrl"
-                    else -> "状态：共享中（没找到局域网地址，确认已连接 Wi-Fi）"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = if (holder.shareError != null) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 2,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (info != null) {
-                OutlinedButton(
-                    onClick = { scope.launch { holder.toggleShare(context) } },
-                    enabled = !holder.shareBusy,
-                ) { Text(if (holder.shareBusy) "处理中…" else "结束共享") }
-            } else {
-                Button(
-                    onClick = { scope.launch { holder.toggleShare(context) } },
-                    enabled = !holder.shareBusy,
-                ) { Text(if (holder.shareBusy) "处理中…" else "开始共享") }
-            }
-            OutlinedButton(
-                onClick = { holder.refreshShareStatus() },
-                enabled = !holder.shareBusy,
-            ) { Text("刷新状态") }
-        }
-    }
-}
-
-@Composable
-private fun MaterialSyncImportBody(holder: LanSyncHolder) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var target by remember { mutableStateOf("") }
-    val scanQr = rememberLanSyncQrScanner(holder) { text ->
-        target = text
-        scope.launch { holder.importFrom(text) }
-    }
-    val busy = holder.searching || holder.importing || holder.scanning
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            Text(
-                "一键导入（局域网发现）",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            Text(
-                "扫描同一局域网内正在共享的数据源（mDNS）。如果扫描不到，请使用下方手动导入。",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = { scope.launch { holder.searchDevices(context) } },
-                enabled = !busy,
-            ) {
-                Text(if (holder.searching) "搜索中…" else "搜索设备")
-            }
-            OutlinedButton(
-                onClick = {
-                    holder.clearImport()
-                    target = ""
-                },
-                enabled = !holder.searching,
-            ) { Text("清空") }
-        }
-        // Status text keeps one row; the device list grows with the
-        // peers found, capped at three rows and scrolling inside past
-        // that, so the sheet height follows the content.
-        val statusHeightDp = if (
-            holder.importError == null && holder.importStatus == null &&
-            !holder.searching && !holder.scanning && !holder.importing &&
-            holder.peers.isNotEmpty()
-        ) {
-            minOf(holder.peers.size, 3) * 48
-        } else {
-            48
-        }
-        Box(
-            modifier = Modifier.fillMaxWidth().height(statusHeightDp.dp),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val message = holder.importError ?: holder.importStatus
-            when {
-                message != null -> Text(
-                    message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (holder.importError != null) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    maxLines = 2,
-                )
-                holder.searching -> Text(
-                    "正在搜索同一局域网里共享的设备…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                holder.scanning -> Text(
-                    "正在识别二维码…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                holder.importing -> Text(
-                    "正在导入…",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                holder.peers.isEmpty() -> Text(
-                    "未发现共享端。",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                else -> Column(modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-                    holder.peers.forEach { peer ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(peer.name, style = MaterialTheme.typography.bodyLarge, maxLines = 1)
-                                Text(
-                                    "${peer.host}:${peer.port}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1,
-                                )
-                            }
-                            TextButton(
-                                onClick = { scope.launch { holder.pushTo(peer) } },
-                                enabled = !busy,
-                            ) { Text("推送") }
-                            TextButton(
-                                onClick = {
-                                    scope.launch {
-                                        holder.importFrom(
-                                            peer.baseUrl + LAN_SYNC_HTTP_PATH +
-                                                "?token=" + (peer.token ?: LAN_SYNC_DEFAULT_TOKEN),
-                                        )
-                                    }
-                                },
-                                enabled = !busy,
-                            ) { Text("导入") }
-                        }
-                    }
-                }
-            }
-        }
-        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-            Text(
-                "手动导入",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface,
-                maxLines = 1,
-            )
-        }
-        OutlinedTextField(
-            value = target,
-            onValueChange = { target = it },
-            label = { Text("共享端 IP") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(
-                onClick = { scanQr() },
-                enabled = !holder.importing && !holder.scanning,
-            ) { Text(if (holder.scanning) "识别中…" else "扫码导入") }
-            Button(
-                onClick = { scope.launch { holder.importFrom(target) } },
-                enabled = target.isNotBlank() && !holder.importing && !holder.scanning,
-            ) {
-                Text(if (holder.importing) "导入中…" else "导入")
-            }
-        }
-    }
-}
-
 // ---------------- WebDAV bodies ----------------
 
 @Composable
@@ -1155,100 +802,6 @@ private fun MiuixSyncWebDavBody(holder: LanSyncHolder) {
                 },
                 enabled = !holder.webDavBusy && urlField.text.toString().isNotBlank(),
             )
-        }
-    }
-}
-
-@Composable
-private fun MaterialSyncWebDavBody(holder: LanSyncHolder) {
-    val scope = rememberCoroutineScope()
-    var url by remember { mutableStateOf(holder.webDavUrl) }
-    var user by remember { mutableStateOf(holder.webDavUser) }
-    var pass by remember { mutableStateOf("") }
-    var encrypt by remember { mutableStateOf("") }
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Text(
-            "WebDAV 备份",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-        )
-        Text(
-            "把关注、特别关注、备注和屏蔽词备份到 WebDAV（坚果云/Nextcloud/NAS）。填加密密码则加密上传，恢复时填同一密码。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it },
-            label = { Text("WebDAV 地址（目录或 .json 文件）") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        )
-        OutlinedTextField(
-            value = user,
-            onValueChange = { user = it },
-            label = { Text("账号") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        )
-        OutlinedTextField(
-            value = pass,
-            onValueChange = { pass = it },
-            label = { Text("WebDAV 密码 / 应用密码") },
-            singleLine = true,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        )
-        OutlinedTextField(
-            value = encrypt,
-            onValueChange = { encrypt = it },
-            label = { Text("加密密码（可空，空为明文备份）") },
-            singleLine = true,
-            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-            modifier = Modifier.fillMaxWidth().height(56.dp),
-        )
-        val message = holder.webDavError ?: holder.webDavStatus
-        if (message != null) {
-            Text(
-                message,
-                style = MaterialTheme.typography.bodySmall,
-                color = if (holder.webDavError != null) {
-                    MaterialTheme.colorScheme.error
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                maxLines = 2,
-            )
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Button(
-                onClick = {
-                    holder.webDavUrl = url
-                    holder.webDavUser = user
-                    holder.webDavPass = pass
-                    holder.encryptPass = encrypt
-                    scope.launch { holder.webDavUpload() }
-                },
-                enabled = !holder.webDavBusy && url.isNotBlank(),
-            ) { Text(if (holder.webDavBusy) "处理中…" else "上传备份") }
-            OutlinedButton(
-                onClick = {
-                    holder.webDavUrl = url
-                    holder.webDavUser = user
-                    holder.webDavPass = pass
-                    holder.encryptPass = encrypt
-                    scope.launch { holder.webDavDownload() }
-                },
-                enabled = !holder.webDavBusy && url.isNotBlank(),
-            ) { Text("下载恢复") }
         }
     }
 }

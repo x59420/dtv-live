@@ -2,27 +2,14 @@ package com.dtvg.glass
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.material3.ColorScheme
-import androidx.compose.material3.MaterialExpressiveTheme
-import androidx.compose.material3.MotionScheme
-import androidx.compose.material3.Typography
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Density
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowInsetsControllerCompat
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.Colors
@@ -30,26 +17,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.theme.ThemeColorSpec
 import top.yukonga.miuix.kmp.theme.ThemeController
 import top.yukonga.miuix.kmp.theme.ThemePaletteStyle
-import com.materialkolor.dynamiccolor.ColorSpec
-import com.materialkolor.dynamiccolor.DynamicScheme
-import com.materialkolor.hct.Hct
-import com.materialkolor.scheme.SchemeCmf
-import com.materialkolor.scheme.SchemeContent
-import com.materialkolor.scheme.SchemeExpressive
-import com.materialkolor.scheme.SchemeFidelity
-import com.materialkolor.scheme.SchemeFruitSalad
-import com.materialkolor.scheme.SchemeMonochrome
-import com.materialkolor.scheme.SchemeNeutral
-import com.materialkolor.scheme.SchemeRainbow
-import com.materialkolor.scheme.SchemeTonalSpot
-import com.materialkolor.scheme.SchemeVibrant
-
-/** True while the Miuix interface is active; shared components (GlassBox etc.) style themselves accordingly. */
-val LocalMiuixStyle = staticCompositionLocalOf { false }
 
 /**
  * KernelSU's seed rule (MiuixKernelSUTheme): a chosen key colour wins; otherwise Monet
  * takes the system dynamic colour; plain light/dark has no seed (Miuix's own palette).
+ * The Monet seed is the system dynamic accent resource (dark: accent1_200,
+ * light: accent1_600, the tones the platform dynamic scheme uses for primary).
  */
 @Composable
 fun dtvSeedColor(state: AppState, dark: Boolean): Color? {
@@ -57,8 +30,12 @@ fun dtvSeedColor(state: AppState, dark: Boolean): Color? {
     return remember(state.keyColorArgb, state.colorModePref, dark) {
         when {
             state.keyColorArgb != 0 -> Color(state.keyColorArgb)
-            state.colorModePref.isMonet ->
-                (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
+            state.colorModePref.isMonet -> Color(
+                context.getColor(
+                    if (dark) android.R.color.system_accent1_200
+                    else android.R.color.system_accent1_600
+                )
+            )
             else -> null
         }
     }
@@ -118,172 +95,10 @@ fun dtvPreviewColors(state: AppState, dark: Boolean): Colors? {
     }
 }
 
-/** KernelSU effectiveFor, materialkolor side: Cmf forces SPEC_2026, SPEC_2025 only for some styles. */
-private fun effectiveSpecVersion(palette: PalettePref, spec: ColorSpecPref): ColorSpec.SpecVersion = when {
-    palette == PalettePref.Cmf -> ColorSpec.SpecVersion.SPEC_2026
-    spec == ColorSpecPref.SPEC_2025 &&
-        palette !in setOf(PalettePref.TonalSpot, PalettePref.Neutral, PalettePref.Vibrant, PalettePref.Expressive) ->
-        ColorSpec.SpecVersion.SPEC_2021
-    spec == ColorSpecPref.SPEC_2025 -> ColorSpec.SpecVersion.SPEC_2025
-    else -> ColorSpec.SpecVersion.SPEC_2021
-}
-
-/** KernelSU createDynamicScheme (ThemeExt.kt): same seed/style/spec algorithm. */
-private fun createDynamicScheme(
-    seedColor: Color,
-    dark: Boolean,
-    palette: PalettePref,
-    spec: ColorSpecPref,
-): DynamicScheme {
-    val seed = listOf(Hct.fromInt(seedColor.toArgb()))
-    val specVersion = effectiveSpecVersion(palette, spec)
-    return when (palette) {
-        PalettePref.Neutral -> SchemeNeutral(seed, dark, 0.0, specVersion)
-        PalettePref.TonalSpot -> SchemeTonalSpot(seed, dark, 0.0, specVersion)
-        PalettePref.Vibrant -> SchemeVibrant(seed, dark, 0.0, specVersion)
-        PalettePref.Expressive -> SchemeExpressive(seed, dark, 0.0, specVersion)
-        PalettePref.Rainbow -> SchemeRainbow(seed, dark, 0.0, specVersion)
-        PalettePref.FruitSalad -> SchemeFruitSalad(seed, dark, 0.0, specVersion)
-        PalettePref.Monochrome -> SchemeMonochrome(seed, dark, 0.0, specVersion)
-        PalettePref.Fidelity -> SchemeFidelity(seed, dark, 0.0, specVersion)
-        PalettePref.Content -> SchemeContent(seed, dark, 0.0, specVersion)
-        PalettePref.Cmf -> SchemeCmf(seed, dark, 0.0, specVersion)
-    }
-}
-
-/** KernelSU rememberDynamicColorScheme + amoledBackground, fed by DTV's shared choices. */
-private fun materialColorScheme(
-    seed: Color?,
-    dark: Boolean,
-    palette: PalettePref,
-    spec: ColorSpecPref,
-    pureBlack: Boolean,
-): ColorScheme {
-    // no seed (Monet off, no key colour): plain Material light/dark, like Miuix's own palette
-    val base = if (seed == null) {
-        if (dark) darkColorScheme() else lightColorScheme()
-    } else {
-        val scheme = createDynamicScheme(seed, dark, palette, spec)
-        ColorScheme(
-            primary = Color(scheme.primary),
-            onPrimary = Color(scheme.onPrimary),
-            primaryContainer = Color(scheme.primaryContainer),
-            onPrimaryContainer = Color(scheme.onPrimaryContainer),
-            inversePrimary = Color(scheme.inversePrimary),
-            secondary = Color(scheme.secondary),
-            onSecondary = Color(scheme.onSecondary),
-            secondaryContainer = Color(scheme.secondaryContainer),
-            onSecondaryContainer = Color(scheme.onSecondaryContainer),
-            tertiary = Color(scheme.tertiary),
-            onTertiary = Color(scheme.onTertiary),
-            tertiaryContainer = Color(scheme.tertiaryContainer),
-            onTertiaryContainer = Color(scheme.onTertiaryContainer),
-            background = Color(scheme.background),
-            onBackground = Color(scheme.onBackground),
-            surface = Color(scheme.surface),
-            onSurface = Color(scheme.onSurface),
-            surfaceVariant = Color(scheme.surfaceVariant),
-            onSurfaceVariant = Color(scheme.onSurfaceVariant),
-            surfaceTint = Color(scheme.surfaceTint),
-            inverseSurface = Color(scheme.inverseSurface),
-            inverseOnSurface = Color(scheme.inverseOnSurface),
-            error = Color(scheme.error),
-            onError = Color(scheme.onError),
-            errorContainer = Color(scheme.errorContainer),
-            onErrorContainer = Color(scheme.onErrorContainer),
-            outline = Color(scheme.outline),
-            outlineVariant = Color(scheme.outlineVariant),
-            scrim = Color(scheme.scrim),
-            surfaceBright = Color(scheme.surfaceBright),
-            surfaceDim = Color(scheme.surfaceDim),
-            surfaceContainer = Color(scheme.surfaceContainer),
-            surfaceContainerHigh = Color(scheme.surfaceContainerHigh),
-            surfaceContainerHighest = Color(scheme.surfaceContainerHighest),
-            surfaceContainerLow = Color(scheme.surfaceContainerLow),
-            surfaceContainerLowest = Color(scheme.surfaceContainerLowest),
-            primaryFixed = Color(scheme.primaryFixed),
-            primaryFixedDim = Color(scheme.primaryFixedDim),
-            onPrimaryFixed = Color(scheme.onPrimaryFixed),
-            onPrimaryFixedVariant = Color(scheme.onPrimaryFixedVariant),
-            secondaryFixed = Color(scheme.secondaryFixed),
-            secondaryFixedDim = Color(scheme.secondaryFixedDim),
-            onSecondaryFixed = Color(scheme.onSecondaryFixed),
-            onSecondaryFixedVariant = Color(scheme.onSecondaryFixedVariant),
-            tertiaryFixed = Color(scheme.tertiaryFixed),
-            tertiaryFixedDim = Color(scheme.tertiaryFixedDim),
-            onTertiaryFixed = Color(scheme.onTertiaryFixed),
-            onTertiaryFixedVariant = Color(scheme.onTertiaryFixedVariant),
-        )
-    }
-    // KernelSU pure black (amoledBackground): only with Monet on, in dark mode
-    return if (!pureBlack) base else base.copy(
-        background = Color.Black,
-        onBackground = Color.White,
-        surface = Color.Black,
-        onSurface = Color.White,
-        surfaceDim = Color.Black,
-        surfaceContainerLowest = Color.Black,
-        surfaceContainerLow = Color.Black,
-        surfaceContainer = Color.Black,
-        surfaceContainerHigh = Color.Black,
-        surfaceContainerHighest = Color.Black,
-    )
-}
-
-/** KernelSU ColorButtonPalette: the five colours a Material accent button draws. */
-data class MaterialColorButtonPalette(
-    val surfaceContainer: Color,
-    val primaryContainer: Color,
-    val tertiaryContainer: Color,
-    val primary: Color,
-    val onPrimary: Color,
-)
-
-fun ColorScheme.toMaterialColorButtonPalette(): MaterialColorButtonPalette =
-    MaterialColorButtonPalette(
-        surfaceContainer = surfaceContainer,
-        primaryContainer = primaryContainer,
-        tertiaryContainer = tertiaryContainer,
-        primary = primary,
-        onPrimary = onPrimary,
-    )
-
-/** KernelSU computeColorButtonPalette, fed by DTV's shared palette/spec choices. */
-fun computeMaterialColorButtonPalette(
-    seedColor: Color,
-    dark: Boolean,
-    pureBlack: Boolean,
-    palette: PalettePref,
-    spec: ColorSpecPref,
-): MaterialColorButtonPalette {
-    val scheme = createDynamicScheme(seedColor, dark, palette, spec)
-    return MaterialColorButtonPalette(
-        surfaceContainer = if (pureBlack) Color.Black else Color(scheme.surfaceContainer),
-        primaryContainer = Color(scheme.primaryContainer),
-        tertiaryContainer = Color(scheme.tertiaryContainer),
-        primary = Color(scheme.primary),
-        onPrimary = Color(scheme.onPrimary),
-    )
-}
-
 /**
- * KernelSU Material typography (ui/theme/Type.kt): only bodyLarge is overridden,
- * every other style is the Material3 default.
- */
-private fun ksuMaterialTypography() = Typography(
-    bodyLarge = TextStyle(
-        fontWeight = FontWeight.Normal,
-        fontSize = 16.sp,
-        lineHeight = 24.sp,
-        letterSpacing = 0.5.sp,
-    ),
-)
-
-/**
- * Root theme for both interface styles. Colour choices are shared （跟随系统/浅/深、
- * Monet、强调色种子、色彩风格、色彩标准、纯黑）; Miuix colours are always provided
- * because the Miuix player and its sheets read them. The Material player reads
- * the Material scheme below; each style's player uses its own components.
+ * Root theme. Colour choices follow KernelSU （跟随系统/浅/深、Monet、强调色种子、
+ * 色彩风格、色彩标准、纯黑、界面缩放）; colours and text styles come from
+ * MiuixTheme alone.
  */
 @Composable
 fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
@@ -316,47 +131,10 @@ fun DtvAppTheme(state: AppState, content: @Composable () -> Unit) {
             else -> base
         }
         MiuixTheme(colors = colors) {
-            if (state.uiMode == UiModePref.Material) {
-                // KernelSU MaterialKernelSUTheme: expressive theme + motion, same seed
-                // choices. KernelSU always has a seed: chosen key colour, else the
-                // system dynamic colour (resolveDefaultSeedColor). Falling back to
-                // the Material baseline scheme here was the pink/purple default.
-                val materialSeed = seed ?: remember(dark) {
-                    (if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)).primary
-                }
-                val materialScheme = remember(materialSeed, dark, state.palettePref, state.colorSpecPref, pureBlack) {
-                    materialColorScheme(materialSeed, dark, state.palettePref, state.colorSpecPref, pureBlack)
-                }
-                MaterialExpressiveTheme(
-                    colorScheme = materialScheme,
-                    motionScheme = MotionScheme.expressive(),
-                    typography = ksuMaterialTypography(),
-                ) {
-                    CompositionLocalProvider(
-                        LocalMiuixStyle provides false,
-                        LocalDensity provides density,
-                    ) { content() }
-                }
-            } else {
-                // KernelSU's Miuix theme wraps no MaterialTheme: Miuix colours
-                // and text styles come from MiuixTheme alone, no Material
-                // bridge scheme or shared custom type scale.
-                CompositionLocalProvider(
-                    LocalMiuixStyle provides true,
-                    LocalDensity provides density,
-                ) { content() }
-            }
+            CompositionLocalProvider(
+                LocalDensity provides density,
+            ) { content() }
         }
     }
 }
 
-/**
- * Miuix player subtree: Miuix style flag on, nothing else. Only the Miuix
- * interface wraps its player/mini player in this; the Material interface
- * renders its own Material player without it. No MaterialTheme bridge:
- * the Miuix player reads MiuixTheme colours/text styles (KernelSU form).
- */
-@Composable
-fun MiuixPlayerStyle(content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalMiuixStyle provides true) { content() }
-}

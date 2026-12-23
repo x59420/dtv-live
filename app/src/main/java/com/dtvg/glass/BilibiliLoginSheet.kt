@@ -14,20 +14,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.PrimaryTabRow
-import androidx.compose.material3.Tab
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -62,17 +52,14 @@ private fun hasRequiredBilibiliCookies(cookieHeader: String?): Boolean {
 }
 
 /**
- * B站登录抽屉：顶部切换「网页登录 / 扫码登录」。
- * The two interface styles each get their own sheet, tab row, text and buttons
- * (Miuix: GlassBottomSheet + GlassSegmentedTabRow; Material: ModalBottomSheet +
- * PrimaryTabRow); only the login logic holders below are shared, never UI.
+ * B站登录抽屉：顶部切换「网页登录 / 扫码登录」
+ * (GlassBottomSheet + GlassSegmentedTabRow); only the login logic holders
+ * below are shared, never UI.
  *
- * Keyboard: the Miuix sheet applies its own official IME insets and the
- * content adds navigation-bar padding only; the Material sheet keeps its
- * content-side ime ∪ navigationBars insets. Either way IME padding is
- * applied exactly once, never double-counted.
+ * Keyboard: the sheet applies its own official IME insets and the content
+ * adds navigation-bar padding only, so IME padding is applied exactly
+ * once, never double-counted.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun BilibiliWebLoginSheet(
@@ -82,11 +69,7 @@ fun BilibiliWebLoginSheet(
   onLoggedIn: () -> Unit,
   onCookieCaptured: (cookieHeader: String) -> Unit,
 ) {
-  if (state.uiMode == UiModePref.Miuix) {
-    MiuixBilibiliLoginSheet(backdrop, onDismissRequest, onLoggedIn, onCookieCaptured, state)
-  } else {
-    MaterialBilibiliLoginSheet(onDismissRequest, onLoggedIn, onCookieCaptured, state)
-  }
+  MiuixBilibiliLoginSheet(backdrop, onDismissRequest, onLoggedIn, onCookieCaptured, state)
 }
 
 @Composable
@@ -150,90 +133,6 @@ private fun MiuixBilibiliLoginSheet(
         },
         modifier = Modifier.fillMaxWidth()
           .animateContentSize(top.yukonga.miuix.kmp.glass.GlassMotion.default())
-          .clipToBounds(),
-      ) { measurables, constraints ->
-        val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
-        val visible = placeables[tab.coerceAtMost(placeables.lastIndex)]
-        layout(visible.width, visible.height) {
-          placeables.forEach { it.placeRelative(0, 0) }
-        }
-      }
-    }
-  }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MaterialBilibiliLoginSheet(
-  onDismissRequest: () -> Unit,
-  onLoggedIn: () -> Unit,
-  onCookieCaptured: (cookieHeader: String) -> Unit,
-  state: AppState,
-) {
-  var tab by remember { mutableIntStateOf(0) }
-  var qrVisited by remember { mutableStateOf(false) }
-  val focusManager = LocalFocusManager.current
-  val loginSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-  ModalBottomSheet(
-    onDismissRequest = onDismissRequest,
-    sheetState = loginSheetState,
-    // Default ModalBottomSheet container (surfaceContainerLow per M3 spec);
-    // the tab row below uses the same colour so it sits flush in the sheet.
-    // Insets are applied on the content below, not by the sheet.
-    contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-  ) {
-    Column(
-      modifier = Modifier.fillMaxWidth()
-        .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-        .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
-      verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-      Text(
-        "B站登录",
-        style = MaterialTheme.typography.titleLarge,
-        color = MaterialTheme.colorScheme.onSurface,
-      )
-      // KernelSU ExpressiveTabRow norm: PrimaryTabRow on the sheet container,
-      // titleSmall labels, onSurface / onSurfaceVariant content colours.
-      PrimaryTabRow(
-        selectedTabIndex = tab,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
-        contentColor = MaterialTheme.colorScheme.onSurface,
-      ) {
-        listOf("网页登录", "扫码登录").forEachIndexed { index, label ->
-          Tab(
-            selected = tab == index,
-            onClick = {
-              if (index != tab) focusManager.clearFocus()
-              if (index == 1) qrVisited = true
-              tab = index
-            },
-            selectedContentColor = MaterialTheme.colorScheme.onSurface,
-            unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            text = { Text(label, style = MaterialTheme.typography.titleSmall) },
-          )
-        }
-      }
-      // Adaptive height: the pane area is exactly as tall as the visible
-      // body's own content (web taller, QR shorter), and animateContentSize
-      // with the Material expressive spatial spec moves the sheet smoothly
-      // between the two. Visited bodies stay composed (no crossfade -- the
-      // visible body swaps at once; the hidden one is measured but does
-      // not size the area) so the height animation never reveals a blank,
-      // reloaded WebView or a regenerated QR code.
-      Layout(
-        content = {
-          MaterialLoginPane(visible = tab == 0) {
-            MaterialWebLoginBody(onDismissRequest, onCookieCaptured)
-          }
-          if (qrVisited) {
-            MaterialLoginPane(visible = tab == 1) {
-              MaterialQrLoginBody(state, onLoggedIn)
-            }
-          }
-        },
-        modifier = Modifier.fillMaxWidth()
-          .animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())
           .clipToBounds(),
       ) { measurables, constraints ->
         val placeables = measurables.map { it.measure(constraints.copy(minHeight = 0)) }
@@ -473,108 +372,6 @@ private fun MiuixQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
       )
       if (showRetry) {
         top.yukonga.miuix.kmp.basic.TextButton(text = "重试", onClick = { holder.retryNonce += 1 })
-      }
-    }
-  }
-}
-
-/**
- * One retained Material login body at its own content height. Unlike
- * the Miuix pane there is no fade: the visible body swaps immediately
- * while the pane height animates, and the hidden body is removed from
- * semantics and swallows touches.
- */
-@Composable
-private fun MaterialLoginPane(visible: Boolean, content: @Composable () -> Unit) {
-  Box(
-    modifier = Modifier.fillMaxWidth()
-      .zIndex(if (visible) 1f else 0f)
-      .graphicsLayer { alpha = if (visible) 1f else 0f }
-      .then(if (visible) Modifier else Modifier.clearAndSetSemantics {}),
-  ) {
-    content()
-    if (!visible) {
-      Box(
-        modifier = Modifier.matchParentSize().pointerInput(Unit) {
-          awaitPointerEventScope {
-            while (true) {
-              awaitPointerEvent().changes.forEach { it.consume() }
-            }
-          }
-        },
-      )
-    }
-  }
-}
-
-// ---------------- Material bodies ----------------
-
-@Composable
-private fun MaterialWebLoginBody(
-  onDismissRequest: () -> Unit,
-  onCookieCaptured: (cookieHeader: String) -> Unit,
-) {
-  val holder = rememberWebLogin(onDismissRequest, onCookieCaptured)
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Box(modifier = Modifier.fillMaxWidth().height(20.dp), contentAlignment = Alignment.CenterStart) {
-      Text(
-        holder.status,
-        style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-      )
-    }
-    AndroidView(
-      factory = { holder.webView },
-      modifier = Modifier.fillMaxWidth().height(380.dp),
-    )
-    Row(
-      modifier = Modifier.fillMaxWidth().height(48.dp),
-      horizontalArrangement = Arrangement.SpaceBetween,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      TextButton(onClick = onDismissRequest) { Text("关闭") }
-      TextButton(onClick = { holder.probeAndMaybeFinish() }) { Text("完成") }
-    }
-  }
-}
-
-@Composable
-private fun MaterialQrLoginBody(state: AppState, onLoggedIn: () -> Unit) {
-  val holder = rememberQrLogin(state, onLoggedIn)
-  val showRetry = holder.error != null || holder.status.contains("过期") || holder.status.contains("失败")
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    // Reserve the QR area while the code is being generated so the
-    // status text does not jump when the image arrives.
-    Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
-      holder.qrUrl?.let { url ->
-        qrBitmap(url)?.let { bmp ->
-          Image(bitmap = bmp.asImageBitmap(), contentDescription = "B站登录二维码", modifier = Modifier.size(220.dp))
-        }
-      }
-    }
-    // Status, error and retry share one 40dp row: no empty reserved
-    // row under the status, and a failure never grows the adaptive pane.
-    Row(
-      modifier = Modifier.fillMaxWidth().height(40.dp),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        holder.error ?: holder.status,
-        style = MaterialTheme.typography.bodySmall,
-        color = if (showRetry) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.weight(1f),
-      )
-      if (showRetry) {
-        TextButton(onClick = { holder.retryNonce += 1 }) { Text("重试") }
       }
     }
   }

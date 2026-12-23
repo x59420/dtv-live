@@ -22,9 +22,6 @@ import org.json.JSONObject
 
 enum class Screen { HOME, PLATFORM, RECENT, SETTINGS, SEARCH, PLAYER, THEME }
 
-/** Interface style, KernelSU's UiMode: Miuix (default) / Material, switchable live. */
-enum class UiModePref { Miuix, Material }
-
 /** Floating bottom bar style, KernelSU's wording: 默认 (Miuix glass bar) / Liquid (liquid glass dock). */
 enum class DockPref(val label: String) { STANDARD("默认"), FLOATING("Liquid") }
 
@@ -78,7 +75,7 @@ class AppState(context: Context) {
     val remoteSubs = mutableStateListOf<Category>()
     var subsLoading by mutableStateOf(false)
 
-    var screen by mutableStateOf(Screen.HOME)
+    var screen by mutableStateOf(Screen.PLATFORM)
     // persistent scroll states so returning from player keeps the previous position
     val homeGridState = androidx.compose.foundation.lazy.grid.LazyGridState()
     val platformGridStates = mutableStateMapOf<Platform, androidx.compose.foundation.lazy.grid.LazyGridState>()
@@ -91,7 +88,7 @@ class AppState(context: Context) {
     val searchListState = androidx.compose.foundation.lazy.LazyListState()
     var loadedRoomsKey by mutableStateOf<String?>(null)
     val backStack = mutableStateListOf<Screen>()
-    var playerReturnScreen by mutableStateOf(Screen.HOME)
+    var playerReturnScreen by mutableStateOf(Screen.PLATFORM)
     fun navigate(target: Screen) {
         if (target == screen) return
         // main tabs are pager pages now; only subpages (search / theme) go on the back stack
@@ -106,14 +103,13 @@ class AppState(context: Context) {
             screen = backStack.removeAt(backStack.lastIndex)
             return true
         }
-        if (screen != Screen.HOME && screen != Screen.PLAYER) {
-            screen = Screen.HOME
+        if (screen != Screen.PLATFORM && screen != Screen.PLAYER) {
+            screen = Screen.PLATFORM
             return true
         }
         return false
     }
     var platform by mutableStateOf(Platform.DOUYU)
-    var uiMode by mutableStateOf(UiModePref.Miuix)
     var dockPref by mutableStateOf(DockPref.STANDARD)
     var colorModePref by mutableStateOf(ColorModePref.SYSTEM)
     var palettePref by mutableStateOf(PalettePref.TonalSpot)
@@ -152,7 +148,7 @@ class AppState(context: Context) {
 
     // data — no demo rows; everything comes from upstream APIs
     // Demo rows are gone; the old demo keys only matter as "is this a legacy key" filter.
-    // Instead of materialising every demo Streamer at startup (hundreds of allocations before
+    // Instead of creating every demo Streamer at startup (hundreds of allocations before
     // the first frame), recognise them by their generated "platform-i-seed" room-id shape.
     val rooms = mutableStateListOf<Streamer>()
     val followed = mutableStateListOf<String>().apply {
@@ -272,7 +268,6 @@ class AppState(context: Context) {
             }
         }
         dockPref = runCatching { DockPref.valueOf(prefs.getString("dock", "STANDARD")!!) }.getOrDefault(DockPref.STANDARD)
-        uiMode = runCatching { UiModePref.valueOf(prefs.getString("ui_mode", "Miuix")!!) }.getOrDefault(UiModePref.Miuix)
         colorModePref = runCatching { ColorModePref.valueOf(prefs.getString("color_mode", "SYSTEM")!!) }.getOrDefault(ColorModePref.SYSTEM)
         palettePref = runCatching { PalettePref.valueOf(prefs.getString("palette", "TonalSpot")!!) }.getOrDefault(PalettePref.TonalSpot)
         colorSpecPref = runCatching { ColorSpecPref.valueOf(prefs.getString("color_spec", "SPEC_2021")!!) }.getOrDefault(ColorSpecPref.SPEC_2021)
@@ -331,7 +326,6 @@ class AppState(context: Context) {
     fun persist() {
         prefs.edit()
             .putString("dock", dockPref.name)
-            .putString("ui_mode", uiMode.name)
             .putString("color_mode", colorModePref.name)
             .putString("palette", palettePref.name)
             .putString("color_spec", colorSpecPref.name)
@@ -823,7 +817,7 @@ class AppState(context: Context) {
         return addedFollows to addedKeywords
     }
     fun openPlayer(s: Streamer) {
-        playerReturnScreen = if (screen == Screen.PLAYER) Screen.HOME else screen
+        playerReturnScreen = if (screen == Screen.PLAYER) Screen.PLATFORM else screen
         DebugLog.append(localContext, "openPlayer ${s.key} ${s.name}")
         currentStreamer = mergeStreamer(s)
         miniStreamer = null

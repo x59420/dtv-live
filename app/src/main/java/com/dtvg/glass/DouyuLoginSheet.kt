@@ -8,18 +8,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -35,12 +27,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 /**
- * 斗鱼登录抽屉：只有扫码登录一种方式（桌面上游同款）。
- * Each style gets its own sheet/text/buttons (Miuix GlassBottomSheet,
- * Material ModalBottomSheet); only the login logic holder is shared.
- * Height adapts to the QR content, same as the Bilibili QR pane.
+ * 斗鱼登录抽屉：只有扫码登录一种方式（桌面上游同款，GlassBottomSheet）；
+ * only the login logic holder is shared. Height adapts to the QR content,
+ * same as the Bilibili QR pane.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DouyuLoginSheet(
   state: AppState,
@@ -48,41 +38,18 @@ fun DouyuLoginSheet(
   onDismissRequest: () -> Unit,
   onLoggedIn: () -> Unit,
 ) {
-  if (state.uiMode == UiModePref.Miuix) {
-    top.yukonga.miuix.kmp.glass.GlassBottomSheet(
-      show = true,
-      onDismissRequest = onDismissRequest,
-      backdrop = backdrop,
-      title = "斗鱼登录",
+  top.yukonga.miuix.kmp.glass.GlassBottomSheet(
+    show = true,
+    onDismissRequest = onDismissRequest,
+    backdrop = backdrop,
+    title = "斗鱼登录",
+  ) {
+    Column(
+      modifier = Modifier.fillMaxWidth()
+        .windowInsetsPadding(WindowInsets.navigationBars)
+        .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
     ) {
-      Column(
-        modifier = Modifier.fillMaxWidth()
-          .windowInsetsPadding(WindowInsets.navigationBars)
-          .padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 16.dp),
-      ) {
-        MiuixDouyuQrBody(state, onLoggedIn)
-      }
-    }
-  } else {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    ModalBottomSheet(
-      onDismissRequest = onDismissRequest,
-      sheetState = sheetState,
-      contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-    ) {
-      Column(
-        modifier = Modifier.fillMaxWidth()
-          .windowInsetsPadding(WindowInsets.ime.union(WindowInsets.navigationBars))
-          .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Text(
-          "斗鱼登录",
-          style = MaterialTheme.typography.titleLarge,
-          color = MaterialTheme.colorScheme.onSurface,
-        )
-        MaterialDouyuQrBody(state, onLoggedIn)
-      }
+      MiuixDouyuQrBody(state, onLoggedIn)
     }
   }
 }
@@ -186,52 +153,6 @@ private fun MiuixDouyuQrBody(state: AppState, onLoggedIn: () -> Unit) {
           text = "重试",
           onClick = { holder.retryNonce += 1 },
         )
-      }
-    }
-  }
-}
-
-// ---------------- Material body ----------------
-
-@Composable
-private fun MaterialDouyuQrBody(state: AppState, onLoggedIn: () -> Unit) {
-  val holder = rememberDouyuQrLogin(state, onLoggedIn)
-  val showRetry = holder.error != null ||
-    holder.status.contains("过期") || holder.status.contains("失败")
-  Column(
-    modifier = Modifier.fillMaxWidth(),
-    horizontalAlignment = Alignment.CenterHorizontally,
-    verticalArrangement = Arrangement.spacedBy(12.dp),
-  ) {
-    Box(modifier = Modifier.size(220.dp), contentAlignment = Alignment.Center) {
-      holder.qrUrl?.let { url ->
-        douyuQrBitmap(url)?.let { bmp ->
-          Image(
-            bitmap = bmp.asImageBitmap(),
-            contentDescription = "斗鱼登录二维码",
-            modifier = Modifier.size(220.dp),
-          )
-        }
-      }
-    }
-    Row(
-      modifier = Modifier.fillMaxWidth().height(40.dp),
-      horizontalArrangement = Arrangement.Center,
-      verticalAlignment = Alignment.CenterVertically,
-    ) {
-      Text(
-        holder.error ?: holder.status,
-        style = MaterialTheme.typography.bodySmall,
-        color = if (showRetry) {
-          MaterialTheme.colorScheme.error
-        } else {
-          MaterialTheme.colorScheme.onSurfaceVariant
-        },
-        textAlign = TextAlign.Center,
-        modifier = Modifier.weight(1f),
-      )
-      if (showRetry) {
-        TextButton(onClick = { holder.retryNonce += 1 }) { Text("重试") }
       }
     }
   }

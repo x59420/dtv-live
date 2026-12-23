@@ -3,7 +3,6 @@ package com.dtvg.glass
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,23 +34,15 @@ fun RemoteImage(
         ?.let { if (it.startsWith("//")) "https:$it" else it }
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         CoverGradient(fallbackKey, Modifier.fillMaxSize())
-        Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface.copy(alpha = 0.01f)))
+        Box(Modifier.fillMaxSize().background(top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.surface.copy(alpha = 0.01f)))
         if (cleaned == null) {
-            // Fallback initial follows the active style's type scale; white on the
-            // gradient cover is a legibility colour, kept in both styles.
-            if (LocalMiuixStyle.current) {
-                top.yukonga.miuix.kmp.basic.Text(
-                    label.take(1),
-                    color = androidx.compose.ui.graphics.Color.White,
-                    style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
-                )
-            } else {
-                androidx.compose.material3.Text(
-                    label.take(1),
-                    color = androidx.compose.ui.graphics.Color.White,
-                    style = MaterialTheme.typography.titleMedium,
-                )
-            }
+            // Fallback initial in the Miuix type scale; white on the
+            // gradient cover is a legibility colour.
+            top.yukonga.miuix.kmp.basic.Text(
+                label.take(1),
+                color = androidx.compose.ui.graphics.Color.White,
+                style = top.yukonga.miuix.kmp.theme.MiuixTheme.textStyles.headline1,
+            )
         } else {
             // One stable request per URL, with explicit memory + disk cache
             // policies and a disk key that matches AppState's prefetch, so a

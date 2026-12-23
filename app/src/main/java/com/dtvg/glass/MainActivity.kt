@@ -1,4 +1,4 @@
-@file:OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class, androidx.compose.foundation.ExperimentalFoundationApi::class)
+@file:OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 package com.dtvg.glass
 
 import android.os.Bundle
@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.FullscreenExit
-import androidx.compose.material.icons.filled.Fullscreen
-import androidx.compose.material.icons.filled.VolumeUp
-import androidx.compose.material.icons.filled.VolumeOff
 import kotlin.math.roundToInt
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.foundation.layout.offset
@@ -30,14 +25,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.Icons
-import androidx.compose.material3.Icon
 import top.yukonga.miuix.kmp.basic.Icon as MiuixIcon
-import androidx.compose.material3.FilledTonalIconButton
-import androidx.compose.material3.IconButtonDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -206,21 +194,14 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(state.screen, state.allowPip) {
                 updatePipAutoEnter(state.allowPip && state.screen == Screen.PLAYER)
             }
-            // Interface style (KernelSU UiMode): Miuix or Material, switchable live in settings
             DtvAppTheme(state) {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    if (state.uiMode == UiModePref.Material) MaterialApp(state) else MiuixApp(state)
-                }
+                MiuixApp(state)
             }
         }
     }
 }
 
-/**
- * Pure mini-window playback/drag state shared by the two style shells below.
- * Only data and player handles live here; every visual (card, buttons, text,
- * touch targets) is implemented separately per style.
- */
+/** Pure mini-window playback/drag state; visuals live in MiuixMiniPlayerWindow. */
 private class MiniPlayerLogic {
     var offset by mutableStateOf(Offset.Zero)
     var dragOffset by mutableStateOf(Offset.Zero)
@@ -237,11 +218,7 @@ fun MiniPlayerWindow(state: AppState, onOpen: () -> Unit) {
     LaunchedEffect(mini.key) {
         logic.url = runCatching { state.api.resolvePlaybackUrl(mini.platform, mini.roomId).getOrNull() }.getOrNull()
     }
-    if (LocalMiuixStyle.current) {
-        MiuixMiniPlayerWindow(state, mini, logic, onOpen)
-    } else {
-        MaterialMiniPlayerWindow(state, mini, logic, onOpen)
-    }
+    MiuixMiniPlayerWindow(state, mini, logic, onOpen)
 }
 
 private fun Modifier.miniDragAndOpen(logic: MiniPlayerLogic, key: String, onOpen: () -> Unit): Modifier =
@@ -349,74 +326,6 @@ private fun MiuixMiniPlayerWindow(state: AppState, mini: Streamer, logic: MiniPl
     }
 }
 
-/** Material mini window shell: Material Card (shapes.large), FilledTonal
- * buttons at the 48dp minimum touch target, Material typography. */
-@Composable
-private fun MaterialMiniPlayerWindow(state: AppState, mini: Streamer, logic: MiniPlayerLogic, onOpen: () -> Unit) {
-    val mcs = MaterialTheme.colorScheme
-    Box(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = 98.dp, start = 16.dp),
-        contentAlignment = Alignment.BottomStart,
-    ) {
-        androidx.compose.material3.Card(
-            modifier = Modifier.miniDragAndOpen(logic, mini.key, onOpen),
-            shape = MaterialTheme.shapes.large,
-        ) {
-            Column {
-                Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black)) {
-                    val u = logic.url
-                    if (u != null && !logic.collapsed) {
-                        dtv.mobile.ui.player.StreamPlayer(
-                            url = u, fullscreen = false, liveMode = true, zoomToFill = false,
-                            onVideoAspectRatioChanged = {}, onError = {},
-                            modifier = Modifier.fillMaxSize(),
-                            onControllerReady = { logic.player = it },
-                        )
-                    } else {
-                        CoverGradient(mini.key, Modifier.fillMaxSize())
-                        if (!logic.collapsed) {
-                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                Text(
-                                    "加载中…",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = Color.White.copy(alpha = 0.8f),
-                                )
-                            }
-                        }
-                    }
-                    Row(
-                        Modifier.align(Alignment.TopEnd).padding(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        MaterialMiniButton(if (logic.muted) Icons.Filled.VolumeOff else Icons.Filled.VolumeUp, if (logic.muted) "取消静音" else "静音", logic.muted) {
-                            logic.muted = !logic.muted
-                            logic.player?.volume = if (logic.muted) 0f else 1f
-                        }
-                        MaterialMiniButton(if (logic.collapsed) Icons.Filled.Fullscreen else Icons.Filled.FullscreenExit, if (logic.collapsed) "展开" else "收起", false) {
-                            logic.collapsed = !logic.collapsed
-                            if (logic.collapsed) logic.player?.pause() else logic.player?.play()
-                        }
-                        MaterialMiniButton(Icons.Filled.Close, "关闭小窗", false) { closeMini(state) }
-                    }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            mini.name, style = MaterialTheme.typography.titleSmall, color = mcs.onSurface,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            mini.title, style = MaterialTheme.typography.bodySmall, color = mcs.onSurfaceVariant,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
 /** Miuix mini button: GlassIconButton at mini size, Miuix Icon; red only muted. */
 @Composable
 private fun MiuixMiniButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, mutedRed: Boolean, onClick: () -> Unit) {
@@ -426,18 +335,5 @@ private fun MiuixMiniButton(icon: androidx.compose.ui.graphics.vector.ImageVecto
             tint = if (mutedRed) Color(0xFFFF2D55) else top.yukonga.miuix.kmp.theme.MiuixTheme.colorScheme.onSurface,
             modifier = Modifier.size(20.dp),
         )
-    }
-}
-
-/** Material mini button: FilledTonal at the 48dp minimum touch target. */
-@Composable
-private fun MaterialMiniButton(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, mutedRed: Boolean, onClick: () -> Unit) {
-    FilledTonalIconButton(
-        onClick = onClick,
-        modifier = Modifier.size(48.dp),
-        colors = if (mutedRed) IconButtonDefaults.filledTonalIconButtonColors(contentColor = Color(0xFFFF2D55))
-            else IconButtonDefaults.filledTonalIconButtonColors(),
-    ) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(24.dp))
     }
 }

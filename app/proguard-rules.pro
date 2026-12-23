@@ -53,7 +53,7 @@
 -dontnote kotlinx.serialization.**
 
 # Enum constant names are persisted outside the APK and read back by name:
-# Store.kt writes UiModePref/DockPref/ColorModePref/PalettePref/
+# Store.kt writes DockPref/ColorModePref/PalettePref/
 # ColorSpecPref .name into SharedPreferences and reads them with valueOf();
 # Streamer snapshots and category caches key JSON by Platform.name;
 # MiuixTheme.kt matches PalettePref.name against miuix
@@ -183,14 +183,14 @@
 #   - ZXing: only QRCodeWriter/BarcodeFormat/EncodeHintType are referenced
 #     directly (Bilibili login QR code); R8 shakes the other barcode
 #     formats, which is intended.
-#   - Miuix / Kyant backdrop+shapes / Material3 / Compose: all direct
+#   - Miuix / Kyant backdrop+shapes / Compose: all direct
 #     references (glass/blur effects are RuntimeShader AGSL strings, which
 #     R8 does not rewrite); the only reflective surface is Miuix nav
 #     serialization, covered by the @Serializable rules above. No
 #     reflection into Miuix/Kyant exists in this codebase (the only
 #     reflective call is DtvApplication -> ApplicationInfo, an Android
 #     framework class).
-#   - materialkolor scheme classes, lifecycle-process
+#   - lifecycle-process
 #     (ProcessLifecycleOwner), activity-compose, core-ktx: direct
 #     references / manifest-merged initializer, covered by consumer rules.
 # ---------------------------------------------------------------------------

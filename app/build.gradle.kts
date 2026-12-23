@@ -18,8 +18,8 @@ android {
         // miuix-blur (same as KernelSU) requires API 33+
         minSdk = 33
         targetSdk = 36
-        versionCode = 31
-        versionName = "1.2.8"
+        versionCode = 32
+        versionName = "1.2.9"
     }
 
     buildFeatures { compose = true }
@@ -64,7 +64,7 @@ android {
             signingConfig = signingConfigs.getByName("release")
             // R8 code shrinking/obfuscation/optimization + resource shrinking.
             // The bulk of the unminified APK is unused library code (thousands of
-            // material-icons-extended / miuix symbol icons, unused Miuix/Material3/
+            // material-icons-extended / miuix symbol icons, unused Miuix/
             // Media3/Ktor surface) and unused library resources; only ~42 material
             // icons and ~23 miuix symbol icons are actually referenced.
             // Reflective/JNI entry points that R8 cannot see are kept in
@@ -88,12 +88,6 @@ dependencies {
     implementation("org.jetbrains.compose.runtime:runtime:1.13.0")
     implementation("org.jetbrains.compose.foundation:foundation:1.13.0")
     implementation("org.jetbrains.compose.ui:ui:1.13.0")
-    implementation("org.jetbrains.compose.material3:material3:1.13.0")
-    // Compose Material 2 (org.jetbrains.compose.material:material) removed:
-    // zero references in the codebase (no androidx.compose.material.* import
-    // outside material3/material.icons, no M2 type in any source or layout);
-    // both UI styles are Material3 / Miuix only. If a library ever needs M2
-    // transitively, Gradle still pulls it through that library's own POM.
     // material-icons-extended stays: ~42 Icons.Filled/Outlined/AutoMirrored
     // icons are referenced (several extended-only, e.g. AspectRatio, Swipe,
     // ViewCarousel, Brightness*); R8 tree-shakes the unused icon classes.
@@ -131,8 +125,6 @@ dependencies {
     implementation("androidx.media3:media3-exoplayer:$media3Version")
     implementation("androidx.media3:media3-exoplayer-hls:$media3Version")
     implementation("androidx.media3:media3-ui:$media3Version")
-    // Material colour scheme generation from a seed, same library/version as KernelSU
-    implementation("com.materialkolor:material-color-utilities:6.1.0")
     // KernelSU's predictive-back toggle flips ApplicationInfo.setEnableOnBackInvokedCallback
     implementation("org.lsposed.hiddenapibypass:hiddenapibypass:6.2")
 }

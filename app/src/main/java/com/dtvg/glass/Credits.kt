@@ -14,11 +14,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,8 +96,8 @@ val CREDITS: List<Credit> = listOf(
         "https://github.com/androidx/media",
     ),
     Credit(
-        "Jetpack Compose / Material3",
-        "AndroidX：界面框架与 Material 3 Expressive 组件",
+        "Jetpack Compose",
+        "AndroidX：界面框架",
         "androidx",
         "https://github.com/androidx/androidx",
     ),
@@ -143,12 +138,6 @@ val CREDITS: List<Credit> = listOf(
         "https://github.com/zxing/zxing",
     ),
     Credit(
-        "MaterialKolor",
-        "jordond：Material 动态取色（material-color-utilities）",
-        "jordond",
-        "https://github.com/jordond/materialKolor",
-    ),
-    Credit(
         "HiddenApiBypass",
         "LSPosed：预测性返回开关的隐藏 API 调用",
         "LSPosed",
@@ -158,15 +147,10 @@ val CREDITS: List<Credit> = listOf(
 
 @Composable
 fun CreditsSheet(
-    state: AppState,
     backdrop: top.yukonga.miuix.kmp.blur.LayerBackdrop? = null,
     onDismissRequest: () -> Unit,
 ) {
-    if (state.uiMode == UiModePref.Miuix) {
-        MiuixCreditsSheet(backdrop, onDismissRequest)
-    } else {
-        MaterialCreditsSheet(onDismissRequest)
-    }
+    MiuixCreditsSheet(backdrop, onDismissRequest)
 }
 
 @Composable
@@ -218,69 +202,6 @@ private fun MiuixCreditsSheet(
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
                         )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun MaterialCreditsSheet(onDismissRequest: () -> Unit) {
-    val uriHandler = LocalUriHandler.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = false)
-    val maxHeight = (LocalConfiguration.current.screenHeightDp * 0.82f).dp
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
-        sheetState = sheetState,
-        contentWindowInsets = { WindowInsets(0, 0, 0, 0) },
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth()
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(start = 24.dp, end = 24.dp, top = 4.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                "鸣谢",
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = maxHeight),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(CREDITS, key = { it.name }) { credit ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth()
-                            .clickable { runCatching { uriHandler.openUri(credit.url) } }
-                            .padding(horizontal = 8.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        RemoteImage(
-                            credit.githubUser?.let { "https://github.com/$it.png?size=128" },
-                            credit.name,
-                            credit.name,
-                            Modifier.size(44.dp).clip(CircleShape),
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                credit.name,
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                credit.description,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
                     }
                 }
             }
