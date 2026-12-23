@@ -1876,46 +1876,16 @@ private fun MiuixPinnedRow(state: AppState, pinnedRooms: List<Streamer>, pickerA
                         modifier = Modifier
                             .size(58.dp)
                             .clip(CircleShape)
-                            .background(miuixColors().surfaceVariant)
+                            // Live = red ring around the avatar.
+                            .background(if (st.isLive) miuixColors().error else miuixColors().surfaceVariant)
                             .padding(2.5.dp)
                             .clickable(role = Role.Button) { onOpen(st) },
                         contentAlignment = Alignment.Center,
                     ) {
                         RemoteImage(st.avatar, st.key, st.name, Modifier.fillMaxSize().clip(CircleShape))
                     }
-                    if (st.isLive) {
-                        top.yukonga.miuix.kmp.basic.Badge(
-                            modifier = Modifier.align(Alignment.BottomEnd),
-                        )
-                    }
                 }
                 Text(st.name, style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-        }
-        item {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                // Same morph wiring as the top-bar all-platforms button:
-                // GlassIconButton + glassPopupAnchor on the button and
-                // glassPopupAnchorContent on the glyph, so the whole
-                // glass circle grows into the picker popup and shrinks
-                // back on close. No backdrop: the button sits inside the
-                // page layerBackdrop capture, where sampling is skipped
-                // (same as the in-page category GlassIconButton); the
-                // popup panel itself samples the page backdrop. Size
-                // stays 58dp so the pinned row layout is unchanged.
-                GlassIconButton(
-                    onClick = { state.showPicker = true },
-                    size = 58.dp,
-                    modifier = Modifier.glassPopupAnchor(pickerAnchor, cornerRadius = 29.dp),
-                ) {
-                    Icon(
-                        imageVector = MiuixIcons.Symbol.Add.toImageVector(),
-                        contentDescription = "添加置顶",
-                        tint = miuixColors().onSurfaceVariantSummary,
-                        modifier = Modifier.size(24.dp).glassPopupAnchorContent(pickerAnchor),
-                    )
-                }
-                Text("添加", style = MiuixTheme.textStyles.footnote1, color = miuixColors().onSurfaceVariantSummary)
             }
         }
     }
