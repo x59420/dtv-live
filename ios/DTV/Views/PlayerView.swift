@@ -179,9 +179,9 @@ struct PlayerView: View {
                         .disabled(sendingDanmaku
                                   || danmakuDraft.trimmingCharacters(in: .whitespaces).isEmpty)
                     } footer: {
-                        Text(current.platform == .bilibili
-                             ? "哔哩哔哩登录后可发（设置里扫码登录）。表情可点选插入。"
-                             : "\(current.platform.rawValue)发弹幕需要该平台登录签名，未接；目前只有哔哩哔哩登录后可发。")
+                        Text(current.platform == .bilibili || current.platform == .douyu
+                             ? "\(current.platform.rawValue)登录后可发（More 里扫码登录）。表情可点选插入。"
+                             : "\(current.platform.rawValue)发弹幕协议未接；目前哔哩哔哩、斗鱼登录后可发。")
                     }
                     if let sendStatus {
                         Section { Text(sendStatus).font(.footnote) }

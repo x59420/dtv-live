@@ -162,17 +162,22 @@ final class DanmakuService {
         if messages.count > cap { messages.removeFirst(messages.count - cap) }
     }
 
-    /// 发弹幕：目前只接哔哩哔哩（需扫码登录，msg/send + csrf）。
-    /// 斗鱼/虎牙/抖音/快手发送要各自登录签名协议，未接，直接说明不假装能发。
+    /// 发弹幕：哔哩哔哩 msg/send + csrf；斗鱼同接收 WS 发 chatmessage（照安卓）。
+    /// 虎牙/抖音/快手发送协议未接，直接说明不假装能发。
     func sendChat(_ streamer: Streamer, text: String) async throws {
         let content = text.trimmingCharacters(in: .whitespaces)
         guard !content.isEmpty else { throw APIError.unsupported("弹幕不能为空") }
+        if streamer.platform == .douyu {
+            try await sendDouyuChat(roomId: streamer.roomId, content: content)
+            onMessage(user: "我", content: content)
+            return
+        }
         guard streamer.platform == .bilibili else {
-            throw APIError.unsupported("\(streamer.platform.rawValue)发弹幕需要该平台登录签名，未接；目前只有哔哩哔哩登录后可发")
+            throw APIError.unsupported("\(streamer.platform.rawValue)发弹幕协议未接；目前哔哩哔哩、斗鱼登录后可发")
         }
         guard let csrf = LoginService.shared.bilibiliCsrf(),
               let cookie = LoginService.shared.bilibiliCookieHeader() else {
-            throw APIError.unsupported("先在设置里扫码登录哔哩哔哩才能发弹幕")
+            throw APIError.unsupported("先在 More 里扫码登录哔哩哔哩才能发弹幕")
         }
         func encode(_ value: String) -> String {
             var allowed = CharacterSet.alphanumerics
@@ -205,6 +210,25 @@ final class DanmakuService {
                 ? "弹幕发送失败（\(root.int("code"))）" : root.string("message"))
         }
         onMessage(user: "我", content: content)
+    }
+
+    private func sendDouyuChat(roomId: String, content: String) async throws {
+        guard DouyuCookieStore.shared.hasLogin() else {
+            throw APIError.unsupported("先在 More 里扫码登录斗鱼才能发弹幕")
+        }
+        let escaped = content.replacingOccurrences(of: "@", with: "@A")
+            .replacingOccurrences(of: "/", with: "@S")
+        var request = URLRequest(url: URL(string: "wss://danmuproxy.douyu.com:8506/")!)
+        request.setValue(DouyuCookieStore.shared.requestCookie(), forHTTPHeaderField: "Cookie")
+        let socket = DanmakuSocket(request: request, protocols: ["binary"])
+        socket.resume()
+        defer { socket.cancel() }
+        try await socket.waitOpen()
+        try await socket.send(Self.douyuEncode("type@=loginreq/roomid@=\(roomId)/"))
+        try await socket.send(Self.douyuEncode("type@=joingroup/rid@=\(roomId)/gid@=1/"))
+        try await socket.send(Self.douyuEncode("type@=chatmessage/rid@=\(roomId)/txt@=\(escaped)/"))
+        // 协议无 ack，等 600ms 按成功（照安卓）。
+        try? await Task.sleep(for: .milliseconds(600))
     }
 
     private func runSession(_ streamer: Streamer, generation: Int) async throws {
@@ -244,8 +268,14 @@ final class DanmakuSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sen
         config.httpShouldSetCookies = false
         super.init()
         session = URLSession(configuration: config, delegate: self, delegateQueue: nil)
-        task = protocols.map { session.webSocketTask(with: request.url!, protocols: $0) }
-            ?? session.webSocketTask(with: request)
+        // 带 protocols 时也不能丢 request 头（斗鱼 Cookie/抖音 UA 靠它），
+        // 协议名手动写进 Sec-WebSocket-Protocol 头。
+        var request = request
+        if let protocols, !protocols.isEmpty {
+            request.setValue(protocols.joined(separator: ", "),
+                             forHTTPHeaderField: "Sec-WebSocket-Protocol")
+        }
+        task = session.webSocketTask(with: request)
         task.maximumMessageSize = 16 * 1024 * 1024
     }
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
@@ -266,6 +296,7 @@ final class DanmakuSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sen
         try await withCheckedThrowingContinuation { openContinuation = $0 }
     }
     func resume() { task.resume() }
+    func cancel() { task.cancel(with: .normalClosure, reason: nil) }
     func send(_ data: Data) async throws { try await task.send(.data(data)) }
     func receive() async throws -> Data {
         switch try await task.receive() {

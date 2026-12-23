@@ -169,7 +169,7 @@ struct SettingsView: View {
                 } header: {
                     Text("弹幕样式")
                 } footer: {
-                    Text("省电时飘屏限条并降帧，系统低电量模式也会自动省电。发弹幕目前只有哔哩哔哩登录后可用，其余平台需各自登录签名、未接。")
+                    Text("省电时飘屏限条并降帧，系统低电量模式也会自动省电。发弹幕哔哩哔哩、斗鱼登录后可用，其余平台发送协议未接。")
                 }
                 Section {
                     Toggle(isOn: $liveNotify) {
