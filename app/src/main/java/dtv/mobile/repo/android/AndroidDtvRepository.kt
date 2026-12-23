@@ -1072,7 +1072,9 @@ class AndroidDtvRepository(
   }
 
   override suspend fun getBilibiliCookie(): String? {
-    return bilibiliCookieStore.getCookie()
+    // Login-state view for the settings page / danmaku send: anonymous
+    // cookies in the store do not count as logged in.
+    return bilibiliCookieStore.getCookie()?.takeIf { bilibiliCookieStore.hasLogin() }
   }
 
   override suspend fun mergeBilibiliCookie(cookieHeader: String) {

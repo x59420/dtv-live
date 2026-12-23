@@ -28,6 +28,14 @@ class BilibiliCookieStoreAndroid(
 
   fun getCookie(): String? = prefs.getString("cookie", null)?.takeIf { it.isNotBlank() }
 
+  /** Logged in only with the signed session cookies. The store also
+   * accumulates anonymous cookies (buvid3/buvid4/sid) from browsing, so
+   * a non-blank cookie alone must never read as logged in. */
+  fun hasLogin(): Boolean {
+    val fields = parseCookieHeader(getCookie().orEmpty())
+    return !fields["SESSDATA"].isNullOrBlank() && !fields["bili_jct"].isNullOrBlank()
+  }
+
   fun mergeFromCookieHeader(cookieHeader: String) {
     if (cookieHeader.isBlank()) return
     val existing = parseCookieHeader(getCookie().orEmpty())
