@@ -69,7 +69,7 @@ struct PlayerView: View {
             }
             merged.append(copy)
         }
-        return merged.reversed()
+        return Array(merged.reversed())
     }
     @State private var recommendations: [Streamer] = []
 
@@ -779,7 +779,7 @@ final class DanmakuScheduler {
             // 新增轨道立即可用，被砍掉的轨道上已出发弹幕照常飘完。
             laneReadyAt = (0..<lanes).map { $0 < laneReadyAt.count ? laneReadyAt[$0] : .distantPast }
         }
-        let velocity = max(width, 1) * 1.2 / max(speed, 1)
+        let velocity = max(width, 1) * 1.2 / CGFloat(max(speed, 1))
         // 排队上限：等太久的弹幕已经过时，丢新来的也不顶旧的。
         let maxWait = savingPower ? 2.5 : min(max(speed * 0.6, 3), 6)
         let gap: CGFloat = 40
@@ -816,7 +816,7 @@ final class DanmakuScheduler {
     }
 
     private static func measure(_ text: String, fontSize: Double) -> CGFloat {
-        let font = UIFont.systemFont(ofSize: fontSize, weight: .semibold)
+        let font = UIFont.systemFont(ofSize: CGFloat(fontSize), weight: .semibold)
         return (text as NSString).size(withAttributes: [.font: font]).width
     }
 }
@@ -848,7 +848,7 @@ struct DanmakuOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let laneHeight = fontSize + 10
+            let laneHeight = CGFloat(fontSize) + 10
             let areaHeight: CGFloat = switch position {
             case "full": proxy.size.height * 0.9
             case "bottom": proxy.size.height * 0.35
@@ -856,7 +856,7 @@ struct DanmakuOverlay: View {
             }
             let laneCount = max(3, Int(areaHeight / laneHeight))
             let topOffset: CGFloat = position == "bottom" ? proxy.size.height * 0.6 : 0
-            let velocity = max(proxy.size.width, 1) * 1.2 / max(speed, 1)
+            let velocity = max(proxy.size.width, 1) * 1.2 / CGFloat(max(speed, 1))
             TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (savingPower ? 0.5 : nil),
                                     paused: reduceMotion)) { timeline in
                 if reduceMotion {
@@ -873,7 +873,7 @@ struct DanmakuOverlay: View {
                         let age = timeline.date.timeIntervalSince(item.start)
                         // 头部从右边缘外进场，尾巴完全出左边缘才算飘完；
                         // age<0 是还在排队等轨道，不显示。
-                        let centerX = proxy.size.width + item.textWidth / 2 - velocity * age
+                        let centerX = proxy.size.width + item.textWidth / 2 - velocity * CGFloat(age)
                         if age >= 0, centerX + item.textWidth / 2 > 0 {
                             danmakuText(item.content)
                                 .position(x: centerX,
@@ -910,7 +910,7 @@ struct DanmakuOverlay: View {
 
     private func danmakuText(_ content: String) -> some View {
         Text(content)
-            .font(.system(size: fontSize, weight: .semibold))
+            .font(.system(size: CGFloat(fontSize), weight: .semibold))
             .foregroundStyle(textColor.opacity(opacity))
             .shadow(color: style == "none" ? .clear : .black.opacity(0.8),
                     radius: style == "stroke" ? 0 : 2,

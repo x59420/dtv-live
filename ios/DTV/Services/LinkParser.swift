@@ -40,8 +40,9 @@ enum LinkParser {
     }
 
     private static func parsePatterns(_ text: String) -> Streamer? {
-        for (platform, pattern) in patterns {
-            guard let regex = try? NSRegularExpression(pattern: pattern),
+        for entry in patterns {
+            let platform = entry.platform
+            guard let regex = try? NSRegularExpression(pattern: entry.regex),
                   let match = regex.firstMatch(
                     in: text, range: NSRange(text.startIndex..., in: text)),
                   match.numberOfRanges > 1,
@@ -86,12 +87,16 @@ enum LinkParser {
     // MARK: - 识别规则
 
     /// 直播间形态（顺序即优先级，与安卓一致）。
-    private static let patterns: [(Platform, String)] = [
-        (.kuaishou, #"(?:live\.)?kuaishou\.com/u/([A-Za-z0-9_\-]+)"#),
-        (.bilibili, #"live\.bilibili\.com/(\d+)"#),
-        (.douyin, #"live\.douyin\.com/([A-Za-z0-9_\-]+)"#),
-        (.douyu, #"(?:www\.|m\.)?douyu\.com/(?:room/)?(\d+)"#),
-        (.huya, #"(?:www\.|m\.)?huya\.com/([A-Za-z0-9_\-]+)"#),
+    private struct Pattern: Sendable {
+        let platform: Platform
+        let regex: String
+    }
+    private static let patterns: [Pattern] = [
+        Pattern(platform: .kuaishou, regex: #"(?:live\.)?kuaishou\.com/u/([A-Za-z0-9_\-]+)"#),
+        Pattern(platform: .bilibili, regex: #"live\.bilibili\.com/(\d+)"#),
+        Pattern(platform: .douyin, regex: #"live\.douyin\.com/([A-Za-z0-9_\-]+)"#),
+        Pattern(platform: .douyu, regex: #"(?:www\.|m\.)?douyu\.com/(?:room/)?(\d+)"#),
+        Pattern(platform: .huya, regex: #"(?:www\.|m\.)?huya\.com/([A-Za-z0-9_\-]+)"#),
     ]
 
     /// 虎牙站内非房间路径，长得像房间号也不能认。

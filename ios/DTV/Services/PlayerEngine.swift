@@ -355,21 +355,20 @@ final class PlayerEngine {
             let optionsRaw = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
             let shouldResume = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
                 .contains(.shouldResume)
+            let began = type == .began
+            let ended = type == .ended
             Task { @MainActor in
                 guard let self else { return }
-                switch type {
-                case .began:
+                if began {
                     self.wasPlayingBeforeInterruption = self.isPlaying
                     if self.isPlaying {
                         self.isPlaying = false
                         self.updateNowPlaying()
                         self.syncLiveActivity()
                     }
-                case .ended:
+                } else if ended {
                     if shouldResume, self.wasPlayingBeforeInterruption { self.resume() }
                     self.wasPlayingBeforeInterruption = false
-                @unknown default:
-                    break
                 }
             }
         }
