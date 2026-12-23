@@ -17,6 +17,17 @@ struct Streamer: Identifiable, Codable, Hashable, Sendable {
     var viewers: Int = 0
     var isLive: Bool = true
     var id: String { "\(platform.rawValue)-\(roomId)" }
+    /// 直播间链接（分享用），与 LinkParser 解析的地址格式一致。
+    var roomURL: URL {
+        let base: String = switch platform {
+        case .bilibili: "https://live.bilibili.com/"
+        case .douyu: "https://www.douyu.com/"
+        case .huya: "https://www.huya.com/"
+        case .douyin: "https://live.douyin.com/"
+        case .kuaishou: "https://live.kuaishou.com/u/"
+        }
+        return URL(string: base + roomId) ?? URL(string: base)!
+    }
     /// 人气照安卓 ViewerCountFormatter：过万显示 x.x万。
     var accessibilityText: String {
         "\(name)，\(title)，\(platform.rawValue)，\(isLive ? "直播中，人气 \(viewerText)" : "未开播")"

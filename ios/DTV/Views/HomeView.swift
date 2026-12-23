@@ -125,7 +125,7 @@ struct StreamerContextMenu: ViewModifier {
                 }
                 .disabled(index == library.pinned.count - 1)
             }
-            ShareLink(item: "\(streamer.platform.rawValue) · \(streamer.name) · \(streamer.title)") {
+            ShareLink(item: streamer.roomURL) {
                 Label("分享", systemImage: "square.and.arrow.up")
             }
         }
