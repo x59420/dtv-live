@@ -89,6 +89,7 @@ final class PlayerEngine {
         avPlayer?.play()
         isPlaying = true
         observeAVSize(item)
+        startAVWatchdog(item)
     }
 
     private func playWithVLC(_ resolved: ResolvedPlayback) {
@@ -142,6 +143,9 @@ final class PlayerEngine {
         if let referer = resolved.headers["Referer"] { media.addOption(":http-referrer=\(referer)") }
         if let cookie = resolved.headers["Cookie"] { media.addOption(":http-cookie=\(cookie)") }
         media.addOption(":network-caching=1500")
+        media.addOption(":live-caching=1500")
+        media.addOption(":clock-jitter=0")
+        media.addOption(":http-continuous")
         player.stop()
         player.media = media
         player.play()
@@ -201,6 +205,20 @@ final class PlayerEngine {
         }
         isPlaying = true
         updateNowPlaying()
+    }
+    /// HLS 无画面看门狗：12 秒仍无视频尺寸或未进入播放，判失败触发自动恢复/换线，
+    /// 不再无限黑屏转圈。
+    private func startAVWatchdog(_ item: AVPlayerItem) {
+        watchdogTask?.cancel()
+        watchdogTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(12))
+            guard let self, !Task.isCancelled, self.kind == .avPlayer,
+                  self.avPlayer?.currentItem === item else { return }
+            if item.presentationSize.width > 0, self.avPlayer?.timeControlStatus == .playing { return }
+            if item.status == .failed { return }
+            self.failure = "长时间无画面，可在播放设置换线路"
+            self.note = self.failure
+        }
     }
     private func observeAVSize(_ item: AVPlayerItem) {
         Task { [weak self] in

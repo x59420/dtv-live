@@ -555,7 +555,8 @@ struct PlayerView: View {
             options = fetched
             await switchPlayback(qualityId: fetched.defaultQualityId, lineId: fetched.defaultLineId)
         } catch {
-            self.error = "暂时拿不到播放地址，检查网络后重试。"
+            let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            self.error = "暂时拿不到播放地址：\(detail)"
             scheduleRecovery()
         }
     }
@@ -700,7 +701,8 @@ struct PlayerView: View {
             engine.setVolume(Float(playerVolume))
             if audioOnly { engine.setAudioOnly(true) }
         } catch {
-            self.error = "播放失败，可重试或换线路。"
+            let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
+            self.error = "播放失败：\(detail)"
         }
     }
 }

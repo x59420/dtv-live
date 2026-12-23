@@ -34,8 +34,7 @@ extension URLRequest {
     mutating func applyBilibiliLoginCookie() {
         guard value(forHTTPHeaderField: "Cookie") == nil,
               let host = url?.host?.lowercased(),
-              host == "bilibili.com" || host.hasSuffix(".bilibili.com"),
-              let cookie = LoginService.shared.bilibiliCookieHeader()
+              let cookie = LoginService.shared.cookieHeader(forHost: host)
         else { return }
         setValue(cookie, forHTTPHeaderField: "Cookie")
     }

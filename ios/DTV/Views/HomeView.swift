@@ -184,7 +184,6 @@ struct HomeView: View {
     @State private var hasMore = true
     @State private var generation = 0
     @State private var showCategories = false
-    @State private var showSettings = false
     @State private var showLinkOpen = false
     @State private var linkText = ""
     @State private var linkError: String?
@@ -215,9 +214,7 @@ struct HomeView: View {
             .navigationTitle(selectedCategory?.name ?? platform.rawValue)
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarLeading) {
-                    Button("设置", systemImage: "gearshape") { showSettings = true }
-                        .labelStyle(.iconOnly)
+                ToolbarItem(placement: .topBarLeading) {
                     Menu {
                         Picker("平台", selection: $platform) {
                             ForEach(Platform.allCases) { item in Text(item.rawValue).tag(item) }
@@ -234,7 +231,6 @@ struct HomeView: View {
                         .labelStyle(.iconOnly)
                 }
             }
-            .sheet(isPresented: $showSettings) { SettingsView() }
             .sheet(isPresented: $showLinkOpen) {
                 NavigationStack {
                     Form {

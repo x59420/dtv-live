@@ -101,27 +101,10 @@ struct SettingsView: View {
     @AppStorage("danmakuPowerSave") private var danmakuPowerSave = false
     @AppStorage("liveNotify") private var liveNotify = false
     @AppStorage("liveNotifySpecialOnly") private var liveNotifySpecialOnly = false
-    @State private var loginPlatform: Platform?
-    @State private var loginStateVersion = 0
-    @State private var showSync = false
     @State private var confirmClearCache = false
-    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        NavigationStack {
             Form {
-                Section("账号") {
-                    accountRow(title: "哔哩哔哩账号", icon: "play.tv.fill", color: .pink,
-                               status: LoginService.shared.hasBilibiliLogin() ? "已登录" : "未登录") {
-                        loginPlatform = .bilibili
-                    }
-                    .id("bilibili-\(loginStateVersion)")
-                    accountRow(title: "斗鱼账号", icon: "fish.fill", color: .orange,
-                               status: douyuAccountStatus) {
-                        loginPlatform = .douyu
-                    }
-                    .id("douyu-\(loginStateVersion)")
-                }
                 Section {
                     Toggle(isOn: $danmakuEnabled) {
                         Label("显示弹幕", systemImage: "captions.bubble")
@@ -212,70 +195,21 @@ struct SettingsView: View {
                 BlockWordsEditor()
                 BlockUsersEditor()
                 Section("数据") {
-                    Button { showSync = true } label: {
-                        HStack {
-                            Label("导入 / 共享", systemImage: "arrow.triangle.2.circlepath")
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
-                    }
-                    .foregroundStyle(.primary)
                     Button(role: .destructive) { confirmClearCache = true } label: {
                         Label("清理缓存", systemImage: "trash")
                     }
                 }
-                Section("关于") {
-                    LabeledContent("版本", value: versionText)
-                    LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
-                    NavigationLink("鸣谢") { CreditsView() }
-                    NavigationLink("开源许可") { LicensesView() }
-                    NavigationLink("隐私说明") { PrivacyView() }
-                }
             }
             .navigationTitle("设置")
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("完成") { dismiss() }
-                }
-            }
-            .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
-            .sheet(isPresented: $showSync) { SyncView() }
+            .navigationBarTitleDisplayMode(.inline)
             .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
                 Button("清理", role: .destructive) { URLCache.shared.removeAllCachedResponses() }
                 Button("取消", role: .cancel) { }
             } message: {
                 Text("只清图片等网络缓存，不影响关注和设置。")
             }
-        }
     }
 
-    private var versionText: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0"
-    }
-
-    private func accountRow(title: String, icon: String, color: Color,
-                            status: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 12) {
-                Image(systemName: icon)
-                    .font(.body.weight(.semibold)).foregroundStyle(.white)
-                    .frame(width: 30, height: 30)
-                    .background(color, in: RoundedRectangle(cornerRadius: 7))
-                    .accessibilityHidden(true)
-                Text(title)
-                Spacer()
-                Text(status).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-            }
-        }
-        .foregroundStyle(.primary)
-    }
-
-    private var douyuAccountStatus: String {
-        guard LoginService.shared.hasDouyuLogin() else { return "未登录" }
-        let name = LoginService.shared.douyuUserName()
-        return name.isEmpty ? "已登录" : name
-    }
 }
 
 /// 鸣谢：上游与实际依赖的作者，头像走 GitHub 头像，点行打开仓库。
@@ -391,5 +325,118 @@ struct PrivacyView: View {
         }
         .navigationTitle("隐私说明")
         .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+/// More tab：账号（五平台登录）、设置、数据同步、关于。
+struct MoreView: View {
+    @State private var loginPlatform: Platform?
+    @State private var loginStateVersion = 0
+    @State private var showSync = false
+    @State private var logoutPlatform: Platform?
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("账号") {
+                    ForEach(Platform.allCases) { platform in
+                        accountRow(platform)
+                            .id("\(platform.rawValue)-\(loginStateVersion)")
+                            .swipeActions {
+                                if isLoggedIn(platform) {
+                                    Button("退出登录", role: .destructive) { logoutPlatform = platform }
+                                }
+                            }
+                    }
+                }
+                Section {
+                    NavigationLink {
+                        SettingsView()
+                    } label: {
+                        Label("设置", systemImage: "gearshape")
+                    }
+                    Button { showSync = true } label: {
+                        HStack {
+                            Label("导入 / 共享", systemImage: "arrow.triangle.2.circlepath")
+                            Spacer()
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .foregroundStyle(.primary)
+                }
+                Section("关于") {
+                    LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0")
+                    LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
+                    NavigationLink("鸣谢") { CreditsView() }
+                    NavigationLink("开源许可") { LicensesView() }
+                    NavigationLink("隐私说明") { PrivacyView() }
+                }
+            }
+            .navigationTitle("More")
+            .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
+            .sheet(isPresented: $showSync) { SyncView() }
+            .confirmationDialog("退出\(logoutPlatform?.rawValue ?? "")登录？",
+                                isPresented: Binding(get: { logoutPlatform != nil },
+                                                     set: { if !$0 { logoutPlatform = nil } }),
+                                titleVisibility: .visible) {
+                Button("退出登录", role: .destructive) {
+                    if let platform = logoutPlatform { LoginService.shared.clearLogin(platform) }
+                    logoutPlatform = nil
+                    loginStateVersion += 1
+                }
+                Button("取消", role: .cancel) { logoutPlatform = nil }
+            }
+        }
+    }
+
+    private func isLoggedIn(_ platform: Platform) -> Bool {
+        LoginService.shared.hasLogin(platform)
+    }
+
+    private func accountRow(_ platform: Platform) -> some View {
+        Button { loginPlatform = platform } label: {
+            HStack(spacing: 12) {
+                Image(systemName: icon(platform))
+                    .font(.body.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 30, height: 30)
+                    .background(color(platform), in: RoundedRectangle(cornerRadius: 7))
+                    .accessibilityHidden(true)
+                Text("\(platform.rawValue)账号")
+                Spacer()
+                Text(status(platform)).foregroundStyle(.secondary)
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private func status(_ platform: Platform) -> String {
+        if platform == .douyu, LoginService.shared.hasDouyuLogin() {
+            let name = LoginService.shared.douyuUserName()
+            return name.isEmpty ? "已登录" : name
+        }
+        return isLoggedIn(platform) ? "已登录" : "未登录"
+    }
+
+    private func icon(_ platform: Platform) -> String {
+        switch platform {
+        case .bilibili: "play.tv.fill"
+        case .douyin: "music.note"
+        case .douyu: "fish.fill"
+        case .huya: "pawprint.fill"
+        case .kuaishou: "bolt.fill"
+        }
+    }
+
+    private func color(_ platform: Platform) -> Color {
+        switch platform {
+        case .bilibili: .pink
+        case .douyin: .black
+        case .douyu: .orange
+        case .huya: .yellow
+        case .kuaishou: .red
+        }
     }
 }

@@ -119,4 +119,79 @@ struct LoginService {
     func refreshDouyuCookie() async {
         _ = try? await DouyuService.shared.refreshCookie()
     }
+
+    // MARK: 网页登录（虎牙/抖音/快手，无扫码接口，走官网登录页抓 Cookie）
+
+    /// 网页登录入口与登录成功标记 Cookie（Focus Live 同思路：WebView 登录后收 Cookie）。
+    static func webLoginURL(_ platform: Platform) -> URL? {
+        switch platform {
+        case .huya: URL(string: "https://udb.huya.com/login")
+        case .douyin: URL(string: "https://live.douyin.com/")
+        case .kuaishou: URL(string: "https://live.kuaishou.com/")
+        default: nil
+        }
+    }
+
+    static func loginCookieMarkers(_ platform: Platform) -> [String] {
+        switch platform {
+        case .huya: ["yyuid", "udb_oar", "huya_ua"]
+        case .douyin: ["sessionid", "sessionid_ss", "sid_tt"]
+        case .kuaishou: ["userId", "kuaishou.live.web_st", "passToken"]
+        default: []
+        }
+    }
+
+    static func cookieDomain(_ platform: Platform) -> String {
+        switch platform {
+        case .bilibili: "bilibili.com"
+        case .douyin: "douyin.com"
+        case .douyu: "douyu.com"
+        case .huya: "huya.com"
+        case .kuaishou: "kuaishou.com"
+        }
+    }
+
+    private func webKeychainService(_ platform: Platform) -> String {
+        "com.dtvg.dtv.\(platform.rawValue)"
+    }
+
+    func webCookieHeader(_ platform: Platform) -> String? {
+        KeychainStore.get(service: webKeychainService(platform), account: "cookie")?.takeIfNonBlank
+    }
+
+    func saveWebCookies(_ platform: Platform, cookie: String) {
+        KeychainStore.set(cookie, service: webKeychainService(platform), account: "cookie")
+    }
+
+    func hasLogin(_ platform: Platform) -> Bool {
+        switch platform {
+        case .bilibili: return hasBilibiliLogin()
+        case .douyu: return hasDouyuLogin()
+        default:
+            let fields = DouyuCookieStore.parseCookieFields(webCookieHeader(platform) ?? "")
+            return Self.loginCookieMarkers(platform).contains { fields[$0]?.takeIfNonBlank != nil }
+        }
+    }
+
+    func clearLogin(_ platform: Platform) {
+        switch platform {
+        case .bilibili: clearBilibiliLogin()
+        case .douyu: clearDouyuLogin()
+        default: KeychainStore.delete(service: webKeychainService(platform), account: "cookie")
+        }
+    }
+
+    /// 按域名取已存登录 Cookie（APIClient 带登录态请求用）。
+    func cookieHeader(forHost host: String) -> String? {
+        for platform in Platform.allCases {
+            let domain = Self.cookieDomain(platform)
+            guard host == domain || host.hasSuffix("." + domain) else { continue }
+            switch platform {
+            case .bilibili: return bilibiliCookieHeader()
+            case .douyu: return DouyuCookieStore.shared.cookie()
+            default: return webCookieHeader(platform)
+            }
+        }
+        return nil
+    }
 }
