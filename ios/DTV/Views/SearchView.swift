@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// 搜索：五平台（哔哩哔哩/抖音/斗鱼/虎牙/快手）一次并发搜完，
-/// 结果按平台分组展示，不再切换平台；单平台失败只在底部提示，
+/// 结果上方分段切换平台（全部/五平台），全部时按平台分组展示；
+/// 单平台失败只在底部提示，
 /// 不影响其他平台结果。抖音登录后按主播名/标题搜，未登录只能
 /// 分区检索兜底，降级提示（notice）跟在抖音分组下/空状态里，
 /// 不当失败处理，有分区结果照常展示。
@@ -19,6 +20,8 @@ struct SearchView: View {
     /// 首页当前平台（HomeView 同 key 写入）：其结果分组排第一，其余顺序不变。
     @AppStorage("homePlatform") private var currentPlatform: Platform = .bilibili
     @State private var confirmClearHistory = false
+    /// 分段切换选中的平台，nil 为全部。
+    @State private var selectedPlatform: Platform?
 
     private var history: [String] {
         historyRaw.split(separator: "\n").map(String.init).filter { !$0.isEmpty }
@@ -28,8 +31,22 @@ struct SearchView: View {
         return visible.filter { $0.platform == currentPlatform }
             + visible.filter { $0.platform != currentPlatform }
     }
+    /// 分段切换后实际展示的分组。
+    private var displayedSections: [PlatformSearchSection] {
+        guard let selectedPlatform else { return resultSections }
+        return resultSections.filter { $0.platform == selectedPlatform }
+    }
     private var failedPlatforms: [Platform] {
         sections.filter { $0.error != nil }.map(\.platform)
+    }
+    /// 分段选中单平台时，降级提示和失败提示只留该平台的。
+    private var displayedEmptyNotices: [PlatformSearchSection] {
+        guard let selectedPlatform else { return emptyNotices }
+        return emptyNotices.filter { $0.platform == selectedPlatform }
+    }
+    private var displayedFailedPlatforms: [Platform] {
+        guard let selectedPlatform else { return failedPlatforms }
+        return failedPlatforms.filter { $0 == selectedPlatform }
     }
     /// 降级提示（如抖音未登录只能分区检索）：有结果的分组内已展示，
     /// 这里只收无结果分组的，免得抖音空结果时提示被吞掉。
@@ -52,46 +69,74 @@ struct SearchView: View {
             }
     }
 
+    /// 平台分段固定顺序：全部、哔哩哔哩、抖音、斗鱼、虎牙、快手，
+    /// 不随首页当前平台变化。
+    private static let segmentedPlatforms: [Platform] = [.bilibili, .douyin, .douyu, .huya, .kuaishou]
+
+    /// 平台分段切换：搜出结果后才出现，全部在最左。
+    private var platformSegmented: some View {
+        Picker("平台", selection: $selectedPlatform) {
+            Text("全部").tag(Platform?.none)
+            ForEach(Self.segmentedPlatforms) { platform in
+                Text(platform.rawValue).tag(Platform?.some(platform))
+            }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+    }
+
+    private func sectionView(_ section: PlatformSearchSection) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(section.platform.rawValue)
+                    .font(.title3.bold())
+                Text("\(section.items.count) 个结果")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+            if let notice = section.notice {
+                Label(notice, systemImage: "info.circle")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
+                      spacing: 20) {
+                ForEach(section.items) { streamer in
+                    NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
+                        .buttonStyle(.plain)
+                        .streamerContextMenu(streamer)
+                }
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             Group {
                 if !resultSections.isEmpty {
-                    ScrollView {
+                    VStack(spacing: 0) {
+                        platformSegmented
+                        ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24) {
-                            ForEach(resultSections) { section in
-                                VStack(alignment: .leading, spacing: 12) {
-                                    HStack(alignment: .firstTextBaseline, spacing: 8) {
-                                        Text(section.platform.rawValue)
-                                            .font(.title3.bold())
-                                        Text("\(section.items.count) 个结果")
-                                            .font(.subheadline)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    if let notice = section.notice {
-                                        Label(notice, systemImage: "info.circle")
-                                            .font(.footnote)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
-                                              spacing: 20) {
-                                        ForEach(section.items) { streamer in
-                                            NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
-                                                .buttonStyle(.plain)
-                                                .streamerContextMenu(streamer)
-                                        }
-                                    }
-                                }
+                            ForEach(displayedSections) { section in
+                                sectionView(section)
                             }
-                            ForEach(emptyNotices) { section in
+                            if displayedSections.isEmpty, let selectedPlatform {
+                                ContentUnavailableView("没有结果", systemImage: "magnifyingglass",
+                                                       description: Text("\(selectedPlatform.rawValue)没搜到「\(keyword)」"))
+                                    .frame(maxWidth: .infinity)
+                            }
+                            ForEach(displayedEmptyNotices) { section in
                                 Label("\(section.platform.rawValue)：\(section.notice ?? "")",
                                       systemImage: "info.circle")
                                     .font(.footnote)
                                     .foregroundStyle(.secondary)
                             }
-                            if !failedPlatforms.isEmpty {
+                            if !displayedFailedPlatforms.isEmpty {
                                 HStack(spacing: 8) {
                                     Image(systemName: "exclamationmark.triangle")
-                                    Text("\(failedPlatforms.map(\.rawValue).joined(separator: "、"))搜索失败，其他平台结果不受影响")
+                                    Text("\(displayedFailedPlatforms.map(\.rawValue).joined(separator: "、"))搜索失败，其他平台结果不受影响")
                                     Spacer()
                                     Button("重试") { startSearch() }
                                 }
@@ -100,6 +145,7 @@ struct SearchView: View {
                             }
                         }
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
+                        }
                     }
                 } else if !searched && !history.isEmpty {
                     List {
@@ -201,6 +247,7 @@ struct SearchView: View {
         sections = []
         searched = false
         loading = false
+        selectedPlatform = nil
     }
 
     private func startSearch() {
