@@ -70,7 +70,7 @@ targets:
   DTVWidget:
     type: app-extension
     platform: iOS
-    sources: [DTVWidget]
+    sources: [DTVWidget, Shared]
     entitlements:
       path: DTVWidget/DTVWidget.entitlements
     info:

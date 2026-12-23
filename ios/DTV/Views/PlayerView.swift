@@ -279,8 +279,7 @@ struct PlayerView: View {
                 #endif
             }
             if danmakuEnabled, !audioOnly {
-                DanmakuOverlay(messages: visibleDanmaku,
-                               roomKey: "\(current.platform.rawValue)-\(current.roomId)")
+                DanmakuOverlay(messages: visibleDanmaku)
             }
             if switching { ProgressView().tint(.white) }
             if let failure = engine.failure ?? error {
@@ -736,95 +735,8 @@ struct PlayerView: View {
     }
 }
 
-/// 弹幕轨道调度：新弹幕进场时预订轨道和出发时间，轨道入口没空就排队
-/// 等待（出发时间顺延），排队超过上限直接丢弃新来的。已经出发的弹幕
-/// 永远飘完整程，不会被新弹幕顶掉——旧实现只显示最后 18 条
-/// （suffix(18)），新弹幕一来就把还在飘的旧弹幕挤出窗口，且轨道按
-/// id 哈希随机分，同轨道会重叠。全部弹幕同速（速度只随画面宽度变），
-/// 同轨道只要入口间隔够就不会追尾。
-@MainActor
-@Observable
-final class DanmakuScheduler {
-    struct Item: Identifiable {
-        let id: UUID
-        var content: String
-        let lane: Int
-        /// 预订出发时刻（排队时在未来），到点才从右边缘进场。
-        let start: Date
-        let textWidth: CGFloat
-        /// 过了这个时刻必已飘出画面，可清理（留了旋转变窄的余量）。
-        let expiry: Date
-    }
-
-    private(set) var items: [Item] = []
-    private var seen: Set<UUID> = []
-    /// 每条轨道入口下次空闲的时刻：上一条的尾巴完全进场并留出间隔后。
-    private var laneReadyAt: [Date] = []
-
-    /// 换房间/重新出现时清掉旧弹幕，现有消息只标记已见、不重播，
-    /// 避免一进房就把历史弹幕成批刷上屏。
-    func reset(seenMessages: [DanmakuMessage]) {
-        items = []
-        laneReadyAt = []
-        seen = Set(seenMessages.map(\.id))
-    }
-
-    func ingest(_ messages: [DanmakuMessage], width: CGFloat, laneCount: Int,
-                fontSize: Double, speed: Double, savingPower: Bool) {
-        let now = Date()
-        prune(now: now)
-        let lanes = max(1, savingPower ? min(laneCount, 4) : laneCount)
-        if laneReadyAt.count != lanes {
-            // 轨道数随画面高度/位置设置变化：保留已有轨道的空闲时刻，
-            // 新增轨道立即可用，被砍掉的轨道上已出发弹幕照常飘完。
-            laneReadyAt = (0..<lanes).map { $0 < laneReadyAt.count ? laneReadyAt[$0] : .distantPast }
-        }
-        let velocity = max(width, 1) * 1.2 / CGFloat(max(speed, 1))
-        // 排队上限：等太久的弹幕已经过时，丢新来的也不顶旧的。
-        let maxWait = savingPower ? 2.5 : min(max(speed * 0.6, 3), 6)
-        let gap: CGFloat = 40
-        for message in messages {
-            if seen.contains(message.id) {
-                // 合并相同弹幕时 ×n 会变：只更新文字，不重新排队；
-                // 宽度按首次进场算，gap 余量足够吸收 ×n 的增宽。
-                if let index = items.firstIndex(where: { $0.id == message.id }),
-                   items[index].content != message.content {
-                    items[index].content = message.content
-                }
-                continue
-            }
-            seen.insert(message.id)
-            // 选入口最早空闲的轨道；都空闲时选最久没用的，摊开分布。
-            guard let lane = laneReadyAt.indices.min(by: { laneReadyAt[$0] < laneReadyAt[$1] })
-            else { continue }
-            let start = max(now, laneReadyAt[lane])
-            guard start.timeIntervalSince(now) <= maxWait else { continue }
-            let textWidth = Self.measure(message.content, fontSize: fontSize)
-            items.append(Item(id: message.id, content: message.content, lane: lane,
-                              start: start, textWidth: textWidth,
-                              expiry: start.addingTimeInterval(
-                                Double(width + textWidth) / Double(velocity) + 2)))
-            laneReadyAt[lane] = start.addingTimeInterval(Double(textWidth + gap) / Double(velocity))
-        }
-        if seen.count > 600 {
-            seen = Set(messages.map(\.id)).union(items.map(\.id))
-        }
-    }
-
-    func prune(now: Date) {
-        items.removeAll { $0.expiry <= now }
-    }
-
-    private static func measure(_ text: String, fontSize: Double) -> CGFloat {
-        let font = UIFont.systemFont(ofSize: CGFloat(fontSize), weight: .semibold)
-        return (text as NSString).size(withAttributes: [.font: font]).width
-    }
-}
-
 struct DanmakuOverlay: View {
     let messages: [DanmakuMessage]
-    let roomKey: String
-    @State private var scheduler = DanmakuScheduler()
     @AppStorage("danmakuOpacity") private var opacity = 0.9
     @AppStorage("danmakuFontSize") private var fontSize = 15.0
     @AppStorage("danmakuSpeed") private var speed = 8.0
@@ -848,7 +760,7 @@ struct DanmakuOverlay: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let laneHeight = CGFloat(fontSize) + 10
+            let laneHeight = fontSize + 10
             let areaHeight: CGFloat = switch position {
             case "full": proxy.size.height * 0.9
             case "bottom": proxy.size.height * 0.35
@@ -856,66 +768,29 @@ struct DanmakuOverlay: View {
             }
             let laneCount = max(3, Int(areaHeight / laneHeight))
             let topOffset: CGFloat = position == "bottom" ? proxy.size.height * 0.6 : 0
-            let velocity = max(proxy.size.width, 1) * 1.2 / CGFloat(max(speed, 1))
+            let shown = Array(messages.suffix(savingPower ? 8 : 18))
             TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (savingPower ? 0.5 : nil),
                                     paused: reduceMotion)) { timeline in
-                if reduceMotion {
-                    // 减少动态效果时不飘屏：静态列最近几条，一轨道一条。
-                    let staticShown = Array(messages.suffix(laneCount))
-                    ForEach(staticShown) { message in
-                        let index = staticShown.firstIndex(where: { $0.id == message.id }) ?? 0
-                        danmakuText(message.content)
-                            .position(x: proxy.size.width / 2,
-                                      y: topOffset + laneHeight / 2 + CGFloat(index) * laneHeight)
-                    }
-                } else {
-                    ForEach(scheduler.items) { item in
-                        let age = timeline.date.timeIntervalSince(item.start)
-                        // 头部从右边缘外进场，尾巴完全出左边缘才算飘完；
-                        // age<0 是还在排队等轨道，不显示。
-                        let centerX = proxy.size.width + item.textWidth / 2 - velocity * CGFloat(age)
-                        if age >= 0, centerX + item.textWidth / 2 > 0 {
-                            danmakuText(item.content)
-                                .position(x: centerX,
-                                          y: topOffset + laneHeight / 2
-                                            + CGFloat(item.lane % laneCount) * laneHeight)
-                        }
-                    }
-                }
-            }
-            .onAppear {
-                scheduler.reset(seenMessages: messages)
-                scheduler.ingest(messages, width: proxy.size.width, laneCount: laneCount,
-                                 fontSize: fontSize, speed: speed, savingPower: savingPower)
-            }
-            .onChange(of: roomKey) {
-                scheduler.reset(seenMessages: messages)
-            }
-            .onChange(of: messages.map(\.id)) {
-                scheduler.ingest(messages, width: proxy.size.width, laneCount: laneCount,
-                                 fontSize: fontSize, speed: speed, savingPower: savingPower)
-            }
-            .task(id: roomKey) {
-                // 没新弹幕时也要清掉飘完的，免得静默房间里堆着过期项逐帧重绘。
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(1))
-                    scheduler.prune(now: Date())
+                ForEach(shown) { message in
+                    let age = timeline.date.timeIntervalSince(message.date)
+                    let progress = reduceMotion ? 0.5 : min(max(age / speed, 0), 1)
+                    Text(message.content)
+                        .font(.system(size: fontSize, weight: .semibold))
+                        .foregroundStyle(textColor.opacity(opacity))
+                        .shadow(color: style == "none" ? .clear : .black.opacity(0.8),
+                                radius: style == "stroke" ? 0 : 2,
+                                x: style == "stroke" ? 1 : 0, y: style == "stroke" ? 1 : 0)
+                        .lineLimit(1)
+                        .fixedSize()
+                        .position(x: proxy.size.width * (1.1 - 1.2 * progress),
+                                  y: topOffset + laneHeight / 2
+                                    + CGFloat(abs(message.id.hashValue) % laneCount) * laneHeight)
+                        .opacity(age > speed && !reduceMotion ? 0 : 1)
                 }
             }
         }
         .allowsHitTesting(false)
         .clipped()
         .accessibilityHidden(true)
-    }
-
-    private func danmakuText(_ content: String) -> some View {
-        Text(content)
-            .font(.system(size: CGFloat(fontSize), weight: .semibold))
-            .foregroundStyle(textColor.opacity(opacity))
-            .shadow(color: style == "none" ? .clear : .black.opacity(0.8),
-                    radius: style == "stroke" ? 0 : 2,
-                    x: style == "stroke" ? 1 : 0, y: style == "stroke" ? 1 : 0)
-            .lineLimit(1)
-            .fixedSize()
     }
 }
