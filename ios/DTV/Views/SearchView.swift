@@ -63,7 +63,7 @@ struct SearchView: View {
                                             .foregroundStyle(.secondary)
                                     }
                                     LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
-                                              alignment: .top, spacing: 20) {
+                                              spacing: 20) {
                                         ForEach(section.items) { streamer in
                                             NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
                                                 .buttonStyle(.plain)

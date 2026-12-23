@@ -32,6 +32,7 @@ final class PlayerEngine {
     private weak var vlcView: UIView?
     private var pipController: AVPictureInPictureController?
     private var pipContentView: UIView?
+    private var pipContentVC: AVPictureInPictureVideoCallViewController?
     private var pipDrawableView: UIView?
     private var pipDelegateStorage: PiPDelegate?
     private weak var pipSourceView: UIView?
@@ -318,8 +319,11 @@ final class PlayerEngine {
         ])
         pipContentView = contentView
         pipDrawableView = drawable
+        let contentVC = AVPictureInPictureVideoCallViewController()
+        contentVC.view = contentView
+        pipContentVC = contentVC
         let source = AVPictureInPictureController.ContentSource(
-            activeVideoCallSourceView: sourceView, contentView: contentView)
+            activeVideoCallSourceView: sourceView, contentViewController: contentVC)
         let controller = AVPictureInPictureController(contentSource: source)
         let delegate = PiPDelegate(engine: self)
         pipDelegateStorage = delegate

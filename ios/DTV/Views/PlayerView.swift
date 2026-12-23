@@ -504,7 +504,7 @@ struct PlayerView: View {
     private var recommendationGrid: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("推荐直播").font(.title3.weight(.semibold))
-            LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), alignment: .top, spacing: 20) {
+            LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), spacing: 20) {
                 ForEach(recommendations) { item in
                     Button { current = item } label: { StreamerCard(streamer: item) }
                         .buttonStyle(.plain)

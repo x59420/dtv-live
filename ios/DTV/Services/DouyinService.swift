@@ -459,7 +459,7 @@ struct DouyinService {
                 "Cookie": cookie,
             ])
         updateCookie(from: response.setCookies)
-        guard let root = jsonObject(response.text) else { return [] }
+        guard let root = Self.jsonObject(response.text) else { return [] }
         let partitions = root.dict("data").array("SearchResult")
         var merged: [Streamer] = []
         var seen = Set<String>()

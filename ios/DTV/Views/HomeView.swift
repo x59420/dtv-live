@@ -205,7 +205,8 @@ struct HomeView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType), alignment: .top, spacing: 20) {
+                let columns: [GridItem] = streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType)
+                LazyVGrid(columns: columns, spacing: 20) {
                     ForEach(items) { streamer in
                         NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
                             .buttonStyle(.plain)
