@@ -32,7 +32,7 @@ public extension Notification.Name {
 /// 进程执行，发通知给正在播放的 PlayerEngine；应用被杀时按钮无效果
 /// （点活动本身会打开应用）。
 public struct TogglePlaybackIntent: LiveActivityIntent {
-    public static var title: LocalizedStringResource = "播放/暂停"
+    public static let title: LocalizedStringResource = "播放/暂停"
     public init() {}
     public func perform() async throws -> some IntentResult {
         NotificationCenter.default.post(name: .dtvTogglePlayback, object: nil)
