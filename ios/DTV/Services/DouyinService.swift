@@ -107,7 +107,8 @@ struct DouyinService {
                             name: nickname.isEmpty ? "抖音主播" : nickname,
                             title: title.isEmpty ? "直播中" : title,
                             coverURL: firstURL(room.dict("cover")),
-                            avatarURL: firstURL(owner.dict("avatar_thumb")),
+                            avatarURL: firstURL(owner.dict("avatar_thumb"))
+                                ?? firstURL(owner.dict("avatar_large")),
                             viewers: audienceCount(raw: entry, room: room))
         }
     }
@@ -416,7 +417,8 @@ struct DouyinService {
             coverURL: firstURL(room.dict("cover")) ?? firstURL(raw.dict("cover"))
                 ?? firstURL(owner.dict("avatar_large"))
                 ?? nonEmpty(raw.string("cover_url")).flatMap { URL(string: $0) },
-            avatarURL: firstURL(owner.dict("avatar_thumb")) ?? firstURL(owner.dict("avatar_large")),
+            avatarURL: firstURL(owner.dict("avatar_thumb")) ?? firstURL(owner.dict("avatar_large"))
+                ?? firstURL(roomOwner.dict("avatar_thumb")) ?? firstURL(roomOwner.dict("avatar_large")),
             viewers: audienceCount(raw: raw, room: room),
             isLive: status.map { $0 == 2 } ?? true)
     }
@@ -605,6 +607,9 @@ struct DouyinService {
         let data = root.dict("data")
         let room = data.array("data").first ?? [:]
         let user = data.dict("user")
+        // 主播信息在 room.owner（与分区列表同结构）；data.user 游客态
+        // 常为空，只读它就会拿到占位名「抖音主播」和空头像。
+        let owner = room.dict("owner")
         let streamURL = room.dict("stream_url")
         func stringMap(_ dict: [String: Any]) -> [String: String] {
             dict.compactMapValues { value in
@@ -617,8 +622,11 @@ struct DouyinService {
         let viewerCount = audience > 0 ? String(audience) : ""
         return EnterResult(
             title: nonEmpty(room.string("title")),
-            anchorName: nonEmpty(user.string("nickname")),
-            avatarURL: firstURLString(user.dict("avatar_thumb")),
+            anchorName: nonEmpty(owner.string("nickname")) ?? nonEmpty(user.string("nickname")),
+            avatarURL: firstURLString(owner.dict("avatar_thumb"))
+                ?? firstURLString(owner.dict("avatar_large"))
+                ?? firstURLString(user.dict("avatar_thumb"))
+                ?? firstURLString(user.dict("avatar_large")),
             coverURL: firstURLString(room.dict("cover")),
             viewerCountStr: nonEmpty(viewerCount),
             roomId: nonEmpty(room.string("id_str")) ?? nonEmpty(room.string("id")),

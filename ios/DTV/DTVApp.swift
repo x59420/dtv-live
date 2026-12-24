@@ -87,7 +87,11 @@ struct RootView: View {
         .onOpenURL { url in
             // dtv://player?platform=KUAISHOU&room=123 深链直达播放页。
             if let streamer = LinkParser.parse(url: url) {
-                deepLinkStreamer = streamer
+                // 灵动岛/锁屏点回来：就是正在播的房间时应用回到前台
+                // 已经在原播放页，不再用占位主播叠一个新播放页。
+                guard PlayerEngine.activeRoomKey != streamer.id else { return }
+                // 本地有关注/置顶/最近条目就用真实名字头像，别用占位。
+                deepLinkStreamer = library.knownStreamer(id: streamer.id) ?? streamer
             }
         }
         .sheet(item: $deepLinkStreamer) { streamer in

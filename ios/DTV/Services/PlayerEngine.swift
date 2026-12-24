@@ -29,6 +29,10 @@ final class PlayerEngine {
     /// 视频实际宽高比（竖屏直播不裁切），拿到尺寸后更新。
     private(set) var videoAspect: CGFloat = 16 / 9
     private var streamer: Streamer?
+    /// 当前正在播放的房间 id（streamer.id）。灵动岛/锁屏点回应用时
+    /// RootView 靠它认出「就是正在播的这个」，直接回到原播放页，
+    /// 不再用占位主播叠一个新播放页。stop 时清掉。
+    static var activeRoomKey: String?
     private var statusTask: Task<Void, Never>?
     private var pendingVLC: ResolvedPlayback?
     private weak var vlcView: UIView?
@@ -60,7 +64,10 @@ final class PlayerEngine {
 
     func play(_ resolved: ResolvedPlayback, streamer: Streamer? = nil) {
         CrashLog.log("起播 \(streamer?.platform.rawValue ?? "?") \(streamer?.name ?? "") FLV=\(resolved.isFLV)")
-        if let streamer { self.streamer = streamer }
+        if let streamer {
+            self.streamer = streamer
+            Self.activeRoomKey = streamer.id
+        }
         setupRemoteCommands()
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .moviePlayback)
@@ -267,6 +274,14 @@ final class PlayerEngine {
             }
         }
     }
+    /// 同一房间的主播信息被纠正（抖音进房刷新名字/标题/头像）时
+    /// 同步过来，锁屏 Now Playing 和灵动岛一起更新，不重起播放。
+    func updateStreamerInfo(_ updated: Streamer) {
+        guard streamer?.id == updated.id else { return }
+        streamer = updated
+        updateNowPlaying()
+    }
+
     /// 锁屏/控制中心正在播放信息与远程控制，两种内核一致。
     private func updateNowPlaying() {
         guard let streamer else { return }
@@ -364,7 +379,7 @@ final class PlayerEngine {
     private func syncLiveActivity(_ streamer: Streamer) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
-        if liveActivityMatches(roomId: streamer.roomId, platform: streamer.platform.rawValue) {
+        if liveActivityMatches(streamer) {
             pushLiveActivity(state)
             return
         }
@@ -377,9 +392,12 @@ final class PlayerEngine {
             guard let self, self.isPlaying,
                   self.streamer?.roomId == roomId,
                   self.streamer?.platform.rawValue == platform,
-                  !self.liveActivityMatches(roomId: roomId, platform: platform)
+                  !self.liveActivityMatches(streamer)
             else { return }
-            self.requestLiveActivity(streamer)
+            // 延后期间信息被纠正过、旧活动已先建好：先结束旧的再建，
+            // 不留两个灵动岛。
+            if self.liveActivity != nil { self.endLiveActivity() }
+            self.requestLiveActivity(self.streamer ?? streamer)
         }
     }
 
@@ -390,16 +408,23 @@ final class PlayerEngine {
             streamerName: streamer.name,
             title: streamer.title.isEmpty ? streamer.name : streamer.title,
             platform: streamer.platform.rawValue,
-            roomId: streamer.roomId)
+            roomId: streamer.roomId,
+            avatarURL: streamer.avatarURL?.absoluteString)
         liveActivity = try? Activity.request(
             attributes: attributes,
             content: ActivityContent(state: state, staleDate: nil))
     }
-    /// 当前实时活动是不是这个直播间。只读比对，不跨并发域。
-    nonisolated private func liveActivityMatches(roomId: String, platform: String) -> Bool {
+    /// 当前实时活动是不是这个直播间、且名字/标题/头像已是最新。
+    /// attributes 建好后不可变，占位名纠正后必须重建活动才显示得对。
+    /// 只读比对，不跨并发域。
+    nonisolated private func liveActivityMatches(_ streamer: Streamer) -> Bool {
         guard let activity = liveActivity else { return false }
-        return activity.attributes.roomId == roomId
-            && activity.attributes.platform == platform
+        let attributes = activity.attributes
+        return attributes.roomId == streamer.roomId
+            && attributes.platform == streamer.platform.rawValue
+            && attributes.streamerName == streamer.name
+            && attributes.title == (streamer.title.isEmpty ? streamer.name : streamer.title)
+            && attributes.avatarURL == streamer.avatarURL?.absoluteString
     }
 
     /// 把状态推给实时活动。
@@ -555,6 +580,7 @@ final class PlayerEngine {
 
     func stop() {
         CrashLog.log("停播")
+        if Self.activeRoomKey == streamer?.id { Self.activeRoomKey = nil }
         if pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()
         }

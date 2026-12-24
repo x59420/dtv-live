@@ -14,11 +14,15 @@ public struct PlaybackActivityAttributes: ActivityAttributes, Sendable {
     public var title: String
     public var platform: String
     public var roomId: String
-    public init(streamerName: String, title: String, platform: String, roomId: String) {
+    /// 主播头像（灵动岛/锁屏显示头像，不用封面做背景）；没有时显示图标占位。
+    public var avatarURL: String?
+    public init(streamerName: String, title: String, platform: String, roomId: String,
+                avatarURL: String? = nil) {
         self.streamerName = streamerName
         self.title = title
         self.platform = platform
         self.roomId = roomId
+        self.avatarURL = avatarURL
     }
 }
 

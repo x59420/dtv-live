@@ -682,8 +682,11 @@ final class KuaishouCookieCache: @unchecked Sendable {
 
 /// 房间页拿到的 liveStreamId，供弹幕 feed 用（照抖音 DouyinRoomPrime 落 UserDefaults）。
 enum KuaishouRoomPrime {
+    // cache 所有读写都在 lock 内；Swift 6 对 nonisolated 静态可变状态
+    // 直接报错（MutableGlobalVariable），故标 nonisolated(unsafe) 放行，
+    // 同 CrashLog.logFD 的处理。上一批编译失败就是这里。
     private static let lock = NSLock()
-    private static var cache: [String: (liveStreamId: String,
+    nonisolated(unsafe) private static var cache: [String: (liveStreamId: String,
                                         candidates: [KuaishouService.PlayCandidate])] = [:]
     static func store(authorId: String, liveStreamId: String) {
         store(authorId: authorId, liveStreamId: liveStreamId, candidates: [])

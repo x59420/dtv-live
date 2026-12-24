@@ -36,8 +36,21 @@ final class LibraryStore {
     }
 
     func record(_ streamer: Streamer) {
+        var incoming = streamer
+        // 深链/链接直达造的是占位主播（「抖音主播」/「直播中」/无头像），
+        // 不能把最近里已有的真实名字、标题、头像、封面冲掉。
+        if let existing = recent.first(where: { $0.id == streamer.id }) {
+            if incoming.name.isEmpty || incoming.name == "\(incoming.platform.rawValue)主播" {
+                incoming.name = existing.name
+            }
+            if incoming.title.isEmpty || incoming.title == "直播中" {
+                if !existing.title.isEmpty { incoming.title = existing.title }
+            }
+            if incoming.avatarURL == nil { incoming.avatarURL = existing.avatarURL }
+            if incoming.coverURL == nil { incoming.coverURL = existing.coverURL }
+        }
         recent.removeAll { $0.id == streamer.id }
-        recent.insert(streamer, at: 0)
+        recent.insert(incoming, at: 0)
         recent = Array(recent.prefix(50))
         save(recent, "recent")
     }
@@ -268,8 +281,15 @@ final class LibraryStore {
         func merge(_ list: inout [Streamer]) {
             guard let index = list.firstIndex(where: { $0.id == snapshot.id }) else { return }
             var current = list[index]
-            if !snapshot.name.isEmpty { current.name = snapshot.name }
-            if !snapshot.title.isEmpty { current.title = snapshot.title }
+            // 占位名/占位标题不覆盖已有真值（深链进房先记最近时就是占位）。
+            if !snapshot.name.isEmpty,
+               snapshot.name != "\(snapshot.platform.rawValue)主播" || current.name.isEmpty {
+                current.name = snapshot.name
+            }
+            if !snapshot.title.isEmpty,
+               snapshot.title != "直播中" || current.title.isEmpty {
+                current.title = snapshot.title
+            }
             if let cover = snapshot.coverURL { current.coverURL = cover }
             if let avatar = snapshot.avatarURL { current.avatarURL = avatar }
             if snapshot.viewers > 0 { current.viewers = snapshot.viewers }
@@ -279,6 +299,21 @@ final class LibraryStore {
         merge(&follows)
         merge(&pinned)
         merge(&recent)
+    }
+
+    /// 播放页拿到真实主播信息后回写关注/置顶/最近三处并落盘，
+    /// 占位名/标题/头像在卡片上也一起纠正。
+    @MainActor
+    func updateSnapshot(_ snapshot: Streamer) {
+        applySnapshot(snapshot)
+        save(follows, "follows")
+        savePinned()
+        save(recent, "recent")
+    }
+
+    /// 深链回来时先找本地已有的真实条目，别用占位主播新开播放页。
+    func knownStreamer(id: String) -> Streamer? {
+        (pinned + follows + recent).first { $0.id == id }
     }
 
     /// 单主播详情快照，接口照安卓 AndroidDtvRepository.fetchFollowedStreamerSnapshot。

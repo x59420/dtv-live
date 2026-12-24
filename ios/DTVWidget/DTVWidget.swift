@@ -136,7 +136,7 @@ struct DTVPlaybackActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Image(systemName: "play.tv.fill").foregroundStyle(.red)
+                    ActivityAvatar(urlString: context.attributes.avatarURL, size: 36)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -154,11 +154,11 @@ struct DTVPlaybackActivity: Widget {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } compactLeading: {
-                Image(systemName: "play.tv.fill").foregroundStyle(.red)
+                ActivityAvatar(urlString: context.attributes.avatarURL, size: 20)
             } compactTrailing: {
                 Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
             } minimal: {
-                Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
+                ActivityAvatar(urlString: context.attributes.avatarURL, size: 20)
             }
             .widgetURL(deepLink(context.attributes))
         }
@@ -173,6 +173,25 @@ struct DTVPlaybackActivity: Widget {
         default: attributes.platform
         }
         return URL(string: "dtv://player?platform=\(code)&room=\(attributes.roomId)")
+    }
+}
+
+/// 灵动岛/锁屏头像：圆头像，没头像或加载失败回退直播图标。
+/// 不用封面做背景（规范灵动岛黑底，内容是头像+主播名+播放状态）。
+struct ActivityAvatar: View {
+    var urlString: String?
+    var size: CGFloat
+    var body: some View {
+        AsyncImage(url: urlString.flatMap(URL.init(string:))) { image in
+            image.resizable().scaledToFill()
+        } placeholder: {
+            Image(systemName: "play.tv.fill")
+                .foregroundStyle(.red)
+                .font(.system(size: size * 0.7))
+        }
+        .frame(width: size, height: size)
+        .clipShape(Circle())
+        .accessibilityHidden(true)
     }
 }
 
@@ -192,7 +211,7 @@ struct PlaybackActivityLockView: View {
     var context: ActivityViewContext<PlaybackActivityAttributes>
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: "play.tv.fill").foregroundStyle(.red).font(.title3)
+            ActivityAvatar(urlString: context.attributes.avatarURL, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(context.attributes.streamerName)
                     .font(.headline).lineLimit(1)

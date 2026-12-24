@@ -176,6 +176,7 @@ struct PlayerView: View {
         }
         .task(id: current.id) { await load() }
         .task(id: current.id) { await loadRecommendations() }
+        .task(id: current.id) { await refreshDouyinRoomInfo() }
         .onChange(of: danmakuEnabled) { _, enabled in
             if enabled { danmakuService.start(current) } else { danmakuService.stop() }
         }
@@ -746,6 +747,32 @@ struct PlayerView: View {
                     let keptQuality = (line?.qualities.contains { $0.id == (qualityId ?? "") } ?? false) ? qualityId : nil
                     Task { await switchPlayback(qualityId: keptQuality, lineId: newValue) }
                 })
+    }
+
+    /// 抖音进房刷新真实主播信息：深链/链接直达和旧关注条目带的是
+    /// 占位名「抖音主播」、占位标题「直播中」、无头像，进房后用
+    /// enter 接口的 room.owner 纠正头像块和导航标题，并回写
+    /// 关注/置顶/最近，灵动岛/锁屏信息也跟着更新。只动抖音。
+    private func refreshDouyinRoomInfo() async {
+        guard current.platform == .douyin else { return }
+        let roomKey = current.id
+        guard let info = try? await DouyinService.shared.fetchEnter(
+            webRid: current.roomId, retryWhenNoStream: false),
+              info.hasRoomInfo, current.id == roomKey else { return }
+        var updated = current
+        if let name = info.anchorName, !name.isEmpty { updated.name = name }
+        if let title = info.title, !title.isEmpty { updated.title = title }
+        if let avatar = info.avatarURL.flatMap(URL.init(string:)) { updated.avatarURL = avatar }
+        if let cover = info.coverURL.flatMap(URL.init(string:)) { updated.coverURL = cover }
+        if let viewers = info.viewerCountStr {
+            let count = DouyinService.parseViewerCount(viewers)
+            if count > 0 { updated.viewers = count }
+        }
+        updated.isLive = info.isLive
+        guard updated != current else { return }
+        current = updated
+        library.updateSnapshot(updated)
+        engine.updateStreamerInfo(updated)
     }
 
     private func load() async {
