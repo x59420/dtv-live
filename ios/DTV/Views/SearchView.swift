@@ -184,7 +184,23 @@ struct SearchView: View {
                     }
                 }
             }
-            .overlay {
+            .overlay { searchOverlay }
+            .onAppear { douyinLoggedIn = LoginService.shared.hasLogin(.douyin) }
+            .onChange(of: keyword) { _, value in
+                if value.isEmpty { clearResults() }
+            }
+            .onDisappear {
+                // 离开搜索页清空关键词与结果；推入播放页时 path 非空，不清，
+                // 返回搜索页还能看到刚才的结果。历史保留。
+                if path.isEmpty {
+                    keyword = ""
+                    clearResults()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private var searchOverlay: some View {
                 if loading && resultSections.isEmpty {
                     ProgressView()
                 } else if allFailed {
@@ -224,20 +240,6 @@ struct SearchView: View {
                                                ? "输入主播名或标题关键词，一次搜索五个平台"
                                                : "输入主播名或标题关键词，一次搜索五个平台；抖音未登录时只能按分区检索，登录后可按主播名/标题搜索"))
                 }
-            }
-            .onAppear { douyinLoggedIn = LoginService.shared.hasLogin(.douyin) }
-            .onChange(of: keyword) { _, value in
-                if value.isEmpty { clearResults() }
-            }
-            .onDisappear {
-                // 离开搜索页清空关键词与结果；推入播放页时 path 非空，不清，
-                // 返回搜索页还能看到刚才的结果。历史保留。
-                if path.isEmpty {
-                    keyword = ""
-                    clearResults()
-                }
-            }
-        }
     }
 
     private func clearResults() {
