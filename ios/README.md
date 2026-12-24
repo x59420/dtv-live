@@ -39,3 +39,5 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 <!-- ci retrigger 2026-12-23 -->
 
 <!-- ci retrigger 2026-12-24 runner not acquired, rerun -->
+
+<!-- ci retrigger 2026-12-24 evening: previous run produced no package, rerun -->
