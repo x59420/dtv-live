@@ -42,7 +42,10 @@ final class PlayerEngine {
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var artworkStreamerId: String?
     @ObservationIgnored private var wasPlayingBeforeInterruption = false
-    @ObservationIgnored private var liveActivity: Activity<PlaybackActivityAttributes>?
+    // Activity 不是 Sendable，捕获进 Task 跨并发域会报 sending 数据竞争。
+    // 本类整体 @MainActor，此属性只在主线程读写，update/end 本身由
+    // ActivityKit 内部同步，故标 nonisolated(unsafe) 放行发送。
+    @ObservationIgnored nonisolated(unsafe) private var liveActivity: Activity<PlaybackActivityAttributes>?
     #if canImport(VLCKit)
     private(set) var vlcPlayer: VLCMediaPlayer?
     #endif
@@ -360,10 +363,12 @@ final class PlayerEngine {
     private func syncLiveActivity(_ streamer: Streamer) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
-        if let liveActivity,
-           liveActivity.attributes.roomId == streamer.roomId,
-           liveActivity.attributes.platform == streamer.platform.rawValue {
-            Task { await liveActivity.update(ActivityContent(state: state, staleDate: nil)) }
+        if let activity = liveActivity,
+           activity.attributes.roomId == streamer.roomId,
+           activity.attributes.platform == streamer.platform.rawValue {
+            Task { @MainActor in
+                await activity.update(ActivityContent(state: state, staleDate: nil))
+            }
             return
         }
         endLiveActivity()
@@ -377,11 +382,13 @@ final class PlayerEngine {
             content: ActivityContent(state: state, staleDate: nil))
     }
     private func endLiveActivity() {
-        guard let liveActivity else { return }
+        guard let activity = liveActivity else { return }
         self.liveActivity = nil
         let state = PlaybackActivityAttributes.ContentState(isPlaying: false)
-        Task { await liveActivity.end(ActivityContent(state: state, staleDate: nil),
-                                      dismissalPolicy: .immediate) }
+        Task { @MainActor in
+            await activity.end(ActivityContent(state: state, staleDate: nil),
+                               dismissalPolicy: .immediate)
+        }
     }
 
     /// 纯音频：AVPlayer 关视频轨（真省解码/带宽），VLCKit 无可靠关轨接口，
