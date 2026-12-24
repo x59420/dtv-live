@@ -96,10 +96,11 @@ struct StreamerCard: View {
 }
 
 /// 卡片/行长按菜单：关注、置顶、分享。
-/// 最近观看（inRecent）里未关注的主播不给备注/置顶，已关注的保留。
+/// 首页/最近（noteAndPinOnlyWhenFollowing）里未关注的主播不给备注/置顶，
+/// 已关注的保留；关注页等其它页面照旧全显示。
 struct StreamerContextMenu: ViewModifier {
     let streamer: Streamer
-    var inRecent = false
+    var noteAndPinOnlyWhenFollowing = false
     @Environment(LibraryStore.self) private var library
     @State private var showNoteEditor = false
     @State private var noteDraft = ""
@@ -166,14 +167,16 @@ struct StreamerContextMenu: ViewModifier {
             .presentationDetents([.medium])
         }
     }
-    /// 最近里只有已关注（含特别关注）才显示备注/置顶；其它页面照旧全显示。
+    /// 首页/最近里只有已关注（含特别关注）才显示备注/置顶。
     private var showNoteAndPin: Bool {
-        !inRecent || library.followState(streamer) != .none
+        !noteAndPinOnlyWhenFollowing || library.followState(streamer) != .none
     }
 }
 extension View {
-    func streamerContextMenu(_ streamer: Streamer, inRecent: Bool = false) -> some View {
-        modifier(StreamerContextMenu(streamer: streamer, inRecent: inRecent))
+    func streamerContextMenu(_ streamer: Streamer,
+                             noteAndPinOnlyWhenFollowing: Bool = false) -> some View {
+        modifier(StreamerContextMenu(streamer: streamer,
+                                     noteAndPinOnlyWhenFollowing: noteAndPinOnlyWhenFollowing))
     }
 }
 
@@ -215,7 +218,7 @@ struct HomeView: View {
                     ForEach(items) { streamer in
                         NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
                             .buttonStyle(.plain)
-                            .streamerContextMenu(streamer)
+                            .streamerContextMenu(streamer, noteAndPinOnlyWhenFollowing: true)
                             .onAppear {
                                 if streamer.id == items.last?.id { Task { await loadMore() } }
                             }

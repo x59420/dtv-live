@@ -400,11 +400,11 @@ struct MoreView: View {
             .toolbar(.visible, for: .tabBar)
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
             .sheet(isPresented: $showSync) { SyncView() }
-            .confirmationDialog("清理缓存？", isPresented: $confirmClearCache, titleVisibility: .visible) {
-                Button("清理", role: .destructive) { URLCache.shared.removeAllCachedResponses() }
-                Button("取消", role: .cancel) { }
-            } message: {
-                Text("只清图片等网络缓存，不影响关注和设置。")
+            .destructiveConfirmation("清理缓存？",
+                                     message: "只清图片等网络缓存，不影响关注和设置。",
+                                     confirmTitle: "清理",
+                                     isPresented: $confirmClearCache) {
+                URLCache.shared.removeAllCachedResponses()
             }
             .confirmationDialog("退出\(logoutPlatform?.rawValue ?? "")登录？",
                                 isPresented: Binding(get: { logoutPlatform != nil },

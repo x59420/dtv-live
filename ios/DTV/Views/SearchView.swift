@@ -62,10 +62,9 @@ struct SearchView: View {
     private var clearHistoryButton: some View {
         Button("清空历史", systemImage: "trash") { confirmClearHistory = true }
             .labelStyle(.iconOnly)
-            .confirmationDialog("清空搜索历史？", isPresented: $confirmClearHistory,
-                                titleVisibility: .visible) {
-                Button("清空", role: .destructive) { historyRaw = "" }
-                Button("取消", role: .cancel) { }
+            .destructiveConfirmation("清空搜索历史？", confirmTitle: "清空",
+                                     isPresented: $confirmClearHistory) {
+                historyRaw = ""
             }
     }
 
@@ -380,13 +379,10 @@ struct LibraryView: View {
         if kind == .recent && !library.recent.isEmpty {
             Button("清空", systemImage: "trash") { confirmClearRecent = true }
                 .labelStyle(.iconOnly)
-                .confirmationDialog("清空最近观看？", isPresented: $confirmClearRecent,
-                                    titleVisibility: .visible) {
-                    Button("清空", role: .destructive) {
-                        clearedRecent = library.recent
-                        library.clearRecent()
-                    }
-                    Button("取消", role: .cancel) { }
+                .destructiveConfirmation("清空最近观看？", confirmTitle: "清空",
+                                         isPresented: $confirmClearRecent) {
+                    clearedRecent = library.recent
+                    library.clearRecent()
                 }
         }
     }
@@ -417,7 +413,7 @@ struct LibraryView: View {
                                 }
                             }
                                 .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-                                .streamerContextMenu(streamer, inRecent: kind == .recent)
+                                .streamerContextMenu(streamer, noteAndPinOnlyWhenFollowing: kind == .recent)
                                 .swipeActions {
                                     if kind == .recent {
                                         Button("删除", role: .destructive) { library.deleteRecent(streamer) }
