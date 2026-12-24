@@ -101,9 +101,6 @@ struct DouyinService {
             let room = entry.dict("room")
             guard !room.isEmpty else { return nil }
             let owner = room.dict("owner")
-            let stats = room.dict("stats")
-            let userCount = stats.string("user_count_str").isEmpty
-                ? stats.string("total_user_str") : stats.string("user_count_str")
             let title = room.string("title").trimmingCharacters(in: .whitespaces)
             let nickname = owner.string("nickname").trimmingCharacters(in: .whitespaces)
             return Streamer(platform: .douyin, roomId: webRid,
@@ -111,7 +108,7 @@ struct DouyinService {
                             title: title.isEmpty ? "直播中" : title,
                             coverURL: firstURL(room.dict("cover")),
                             avatarURL: firstURL(owner.dict("avatar_thumb")),
-                            viewers: parseViewerCount(userCount))
+                            viewers: audienceCount(raw: entry, room: room))
         }
     }
 
@@ -420,20 +417,35 @@ struct DouyinService {
                 ?? firstURL(owner.dict("avatar_large"))
                 ?? nonEmpty(raw.string("cover_url")).flatMap { URL(string: $0) },
             avatarURL: firstURL(owner.dict("avatar_thumb")) ?? firstURL(owner.dict("avatar_large")),
-            viewers: parseViewerCount(audienceText(raw: raw, room: room)),
+            viewers: audienceCount(raw: raw, room: room),
             isLive: status.map { $0 == 2 } ?? true)
     }
 
-    /// 在线人数优先（user_count*），没有再用累计人气（total_user*）。
-    private static func audienceText(raw: [String: Any], room: [String: Any]) -> String {
-        let candidates = [
-            room.string("user_count_str"), room.dict("stats").string("user_count_str"),
-            raw.string("user_count_str"), raw.dict("stats").string("user_count_str"),
-            room.string("total_user_str"), room.dict("stats").string("total_user_str"),
-            room.dict("room_view_stats").string("display_value"),
-            raw.string("total_user_str"), raw.dict("stats").string("total_user_str"),
+    /// 人气：在线人数优先（user_count*），没有再用累计人气（total_user*）。
+    /// 人气字段位置不固定：分区列表/进房在 room 层（user_count_str），
+    /// 有的房间只在 stats 里，有的 stats 里是 "0" 而 room 层有真值——
+    /// 逐个候选取第一个大于 0 的，不能见 "0" 就停（部分房间人气为 0 的根因）。
+    private static func audienceCount(raw: [String: Any], room: [String: Any]) -> Int {
+        let stats = room.dict("stats")
+        let rawStats = raw.dict("stats")
+        let viewStats = room.dict("room_view_stats")
+        let candidates: [Int] = [
+            parseViewerCount(room.string("user_count_str")),
+            parseViewerCount(stats.string("user_count_str")),
+            parseViewerCount(raw.string("user_count_str")),
+            parseViewerCount(rawStats.string("user_count_str")),
+            room.int("user_count"), stats.int("user_count"),
+            raw.int("user_count"), rawStats.int("user_count"),
+            parseViewerCount(viewStats.string("display_value")),
+            viewStats.int("display_value"),
+            parseViewerCount(room.string("total_user_str")),
+            parseViewerCount(stats.string("total_user_str")),
+            parseViewerCount(raw.string("total_user_str")),
+            parseViewerCount(rawStats.string("total_user_str")),
+            room.int("total_user"), stats.int("total_user"),
+            raw.int("total_user"), rawStats.int("total_user"),
         ]
-        return candidates.first { $0.contains(where: { $0.isNumber }) } ?? ""
+        return candidates.first { $0 > 0 } ?? 0
     }
 
     /// 分区检索兜底：partition/search 按关键词找分区，取前 3 个分区的
@@ -579,9 +591,8 @@ struct DouyinService {
                 return string
             }
         }
-        let stats = room.dict("stats")
-        let viewerCount = stats.string("user_count_str").isEmpty
-            ? stats.string("total_user_str") : stats.string("user_count_str")
+        let audience = audienceCount(raw: data, room: room)
+        let viewerCount = audience > 0 ? String(audience) : ""
         return EnterResult(
             title: nonEmpty(room.string("title")),
             anchorName: nonEmpty(user.string("nickname")),
