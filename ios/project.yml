@@ -106,16 +106,26 @@ targets:
       configs:
         Release:
           GCC_OPTIMIZATION_LEVEL: s
-  # 灵动岛属性/意图共享静态库：主应用和 Widget 扩展都链接同一份，
-  # 意图只注册一份。不要把 Shared 源文件同时编进两个 target——
-  # 那样两边各出一份 AppIntents 元数据声明同一意图标识，
-  # 元数据提取/解析会挂（ios-v57 后恢复灵动岛连续没出包的嫌疑根源）。
+  # 灵动岛属性/意图共享静态 framework：主应用和 Widget 扩展都链接同一份。
+  # 必须用 framework.static，不能用 library.static：后者默认不定义 Swift
+  # module，主应用/Widget 里 import DTVShared 会报 No such module。
   DTVShared:
-    type: library.static
+    type: framework.static
     platform: iOS
     sources: [Shared]
+    info:
+      path: Shared/Info.plist
+      properties:
+        CFBundleDisplayName: DTVShared
     settings:
       base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dtvg.dtv.shared
+        PRODUCT_MODULE_NAME: DTVShared
+        DEFINES_MODULE: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        SKIP_INSTALL: YES
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
