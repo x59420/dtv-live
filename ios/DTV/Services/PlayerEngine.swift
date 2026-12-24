@@ -1,4 +1,4 @@
-import ActivityKit
+@preconcurrency import ActivityKit
 import DTVShared
 import AVFoundation
 import AVKit
@@ -363,12 +363,8 @@ final class PlayerEngine {
     private func syncLiveActivity(_ streamer: Streamer) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
         let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
-        if let activity = liveActivity,
-           activity.attributes.roomId == streamer.roomId,
-           activity.attributes.platform == streamer.platform.rawValue {
-            Task { @MainActor in
-                await activity.update(ActivityContent(state: state, staleDate: nil))
-            }
+        if liveActivityMatches(roomId: streamer.roomId, platform: streamer.platform.rawValue) {
+            pushLiveActivity(state)
             return
         }
         endLiveActivity()
@@ -381,11 +377,31 @@ final class PlayerEngine {
             attributes: attributes,
             content: ActivityContent(state: state, staleDate: nil))
     }
-    private func endLiveActivity() {
+    /// 当前实时活动是不是这个直播间。只读比对，不跨并发域。
+    nonisolated private func liveActivityMatches(roomId: String, platform: String) -> Bool {
+        guard let activity = liveActivity else { return false }
+        return activity.attributes.roomId == roomId
+            && activity.attributes.platform == platform
+    }
+
+    /// 把状态推给实时活动。
+    ///
+    /// Activity 不是 Sendable，而 ActivityKit 的 update/end 是 @concurrent async：
+    /// 在 @MainActor 里直接 await 会把主执行器隔离的引用送出去，Swift 6 报
+    /// sending 数据竞争。所以「读引用 + 起 Task」都放进 nonisolated 方法里做，
+    /// 这里拿到的引用不属于主执行器区域，发送才合法。
+    nonisolated private func pushLiveActivity(_ state: PlaybackActivityAttributes.ContentState) {
         guard let activity = liveActivity else { return }
-        self.liveActivity = nil
+        Task {
+            await activity.update(ActivityContent(state: state, staleDate: nil))
+        }
+    }
+
+    nonisolated private func endLiveActivity() {
+        guard let activity = liveActivity else { return }
+        liveActivity = nil
         let state = PlaybackActivityAttributes.ContentState(isPlaying: false)
-        Task { @MainActor in
+        Task {
             await activity.end(ActivityContent(state: state, staleDate: nil),
                                dismissalPolicy: .immediate)
         }
