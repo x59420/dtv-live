@@ -395,6 +395,7 @@ struct MoreView: View {
                 Section("关于") {
                     LabeledContent("版本", value: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1.0")
                     LabeledContent("构建", value: Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "1")
+                    NavigationLink("日志") { LogView() }
                     NavigationLink("鸣谢") { CreditsView() }
                     NavigationLink("开源许可") { LicensesView() }
                     NavigationLink("隐私说明") { PrivacyView() }
@@ -472,5 +473,34 @@ struct MoreView: View {
         case .huya: .yellow
         case .kuaishou: .red
         }
+    }
+}
+
+
+/// 日志页：闪退后打开看最后一行崩在哪；可分享、可清空。
+struct LogView: View {
+    @State private var text = ""
+    var body: some View {
+        ScrollView {
+            Text(text.isEmpty ? "暂无日志" : text)
+                .font(.system(.footnote, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+        }
+        .navigationTitle("日志")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarVisibility(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                ShareLink(item: text.isEmpty ? "暂无日志" : text) {
+                    Image(systemName: "square.and.arrow.up")
+                }
+                Button("清空", role: .destructive) {
+                    CrashLog.clear(); text = ""
+                }
+            }
+        }
+        .onAppear { text = CrashLog.read() }
     }
 }

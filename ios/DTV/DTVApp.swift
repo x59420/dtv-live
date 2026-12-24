@@ -5,6 +5,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     nonisolated(unsafe) static var orientationMask: UIInterfaceOrientationMask = .portrait
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        CrashLog.install()
         LiveNotifier.registerBackgroundRefresh()
         return true
     }

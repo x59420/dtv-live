@@ -54,6 +54,26 @@ struct CoverImage: View {
     }
 }
 
+/// 卡片主播名左边的小头像（首页/关注/最近共用）。
+struct StreamerAvatar: View {
+    let streamer: Streamer
+    var size: CGFloat = 18
+    var body: some View {
+        Color.clear
+            .overlay {
+                AsyncImage(url: streamer.avatarURL ?? streamer.coverURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    Circle().fill(.quaternary)
+                        .overlay { Image(systemName: "person.fill").font(.system(size: size * 0.55)).foregroundStyle(.secondary) }
+                }
+            }
+            .frame(width: size, height: size)
+            .clipShape(Circle())
+            .accessibilityHidden(true)
+    }
+}
+
 struct StreamerCard: View {
     let streamer: Streamer
     @Environment(LibraryStore.self) private var library
@@ -78,6 +98,7 @@ struct StreamerCard: View {
                 .lineLimit(2, reservesSpace: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 6) {
+                StreamerAvatar(streamer: streamer)
                 if library.isSpecial(streamer) {
                     Image(systemName: "star.fill").foregroundStyle(.yellow)
                         .accessibilityLabel("特别关注")
@@ -122,7 +143,7 @@ struct StreamerContextMenu: ViewModifier {
                 }
             }
             if showNoteAndPin {
-                Button("编辑备注", systemImage: "pencil") {
+                Button("备注", systemImage: "pencil") {
                     noteDraft = library.note(for: streamer)
                     showNoteEditor = true
                 }
@@ -150,7 +171,7 @@ struct StreamerContextMenu: ViewModifier {
                 Form {
                     TextField("备注名（留空清除）", text: $noteDraft)
                 }
-                .navigationTitle("编辑备注")
+                .navigationTitle("备注")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
@@ -540,14 +561,15 @@ struct FollowsView: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if !visiblePinned.isEmpty {
+                        // 标题在卡外（分组标题规范）；卡片背景色不变。
                         VStack(alignment: .leading, spacing: 8) {
                             Text("置顶").font(.headline).padding(.horizontal, 16)
                             PinnedAvatarRow(streamers: visiblePinned, editing: editing)
+                                .padding(.vertical, 8)
+                                .background(Color(.secondarySystemGroupedBackground),
+                                            in: RoundedRectangle(cornerRadius: 16))
+                                .padding(.horizontal, 16)
                         }
-                        .padding(.vertical, 12)
-                        .background(Color(.secondarySystemGroupedBackground),
-                                    in: RoundedRectangle(cornerRadius: 16))
-                        .padding(.horizontal, 16)
                     }
                     if !visibleItems.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
@@ -605,12 +627,17 @@ struct FollowsView: View {
             .navigationTitle("关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
-                ToolbarItemGroup(placement: .topBarTrailing) {
-                    if !library.follows.isEmpty || !library.pinned.isEmpty {
+                // 编辑是单独按钮（规范 Edit），不与过滤合并成一个胶囊：
+                // 两个独立 ToolbarItem 中间加固定间隔，系统各自成形。
+                if !library.follows.isEmpty || !library.pinned.isEmpty {
+                    ToolbarItem(placement: .topBarTrailing) {
                         Button(editing ? "完成" : "编辑") {
                             withAnimation { editing.toggle() }
                         }
                     }
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("平台", selection: $filterPlatform) {
                             Text("全部平台").tag(Platform?.none)

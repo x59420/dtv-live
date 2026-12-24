@@ -445,7 +445,29 @@ struct DouyinService {
             room.int("total_user"), stats.int("total_user"),
             raw.int("total_user"), rawStats.int("total_user"),
         ]
-        return candidates.first { $0 > 0 } ?? 0
+        if let hit = candidates.first(where: { $0 > 0 }) { return hit }
+        // 兜底深搜：人气字段埋在更深层（owner/room_view_stats 等）时整棵找，
+        // 按 key 优先级取第一个大于 0 的，不再漏成 0。
+        for key in ["user_count_str", "user_count", "display_value",
+                    "total_user_str", "total_user"] {
+            var found = 0
+            func search(_ value: Any) {
+                guard found == 0 else { return }
+                if let dict = value as? [String: Any] {
+                    if let raw = dict[key] {
+                        let n = (raw as? NSNumber)?.intValue
+                            ?? parseViewerCount(raw as? String ?? "")
+                        if n > 0 { found = n; return }
+                    }
+                    for child in dict.values { search(child); if found > 0 { return } }
+                } else if let array = value as? [Any] {
+                    for child in array { search(child); if found > 0 { return } }
+                }
+            }
+            search(room); if found > 0 { return found }
+            search(raw); if found > 0 { return found }
+        }
+        return 0
     }
 
     /// 分区检索兜底：partition/search 按关键词找分区，取前 3 个分区的

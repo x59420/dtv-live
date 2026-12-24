@@ -293,7 +293,7 @@ struct CompactRecentRow: View {
     @ScaledMetric(relativeTo: .body) private var coverWidth: CGFloat = 72
     var body: some View {
         HStack(spacing: 10) {
-            // 最近小封面：16:9 小封面图（没封面用头像），直播中红框。
+            // 最近小封面：16:9 小封面图（没封面用头像）。
             Color.clear
                 .overlay {
                     AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
@@ -306,13 +306,9 @@ struct CompactRecentRow: View {
                 .frame(width: coverWidth, height: coverWidth * 9 / 16)
                 .clipped()
                 .clipShape(RoundedRectangle(cornerRadius: 8))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 8)
-                        .stroke(streamer.isLive ? Color.red : Color.secondary.opacity(0.35),
-                                lineWidth: streamer.isLive ? 2 : 1)
-                }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
+                    StreamerAvatar(streamer: streamer)
                     if library.isSpecial(streamer) {
                         Image(systemName: "star.fill").foregroundStyle(.yellow)
                             .font(.caption2).accessibilityLabel("特别关注")

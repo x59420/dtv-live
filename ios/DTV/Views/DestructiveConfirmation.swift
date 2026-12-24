@@ -15,8 +15,6 @@ extension View {
                                          confirmTitle: confirmTitle,
                                          isPresented: isPresented,
                                          action: action)
-                .presentationSizing(.fitted)
-                .presentationDragIndicator(.hidden)
         }
     }
 }
@@ -27,6 +25,10 @@ private struct DestructiveConfirmationSheet: View {
     let confirmTitle: String
     @Binding var isPresented: Bool
     let action: () -> Void
+    // 规范底部确认单高度按内容定死：标题/说明块 + 红色按钮 + 取消。
+    // 不能用 presentationSizing(.fitted)：真机上它没按内容收高，
+    // 整张 sheet 撑满屏、按钮悬在中间、下面一大片空白。
+    @ScaledMetric(relativeTo: .body) private var sheetHeight: CGFloat = 252
 
     var body: some View {
         VStack(spacing: 8) {
@@ -73,5 +75,7 @@ private struct DestructiveConfirmationSheet: View {
         .padding(.horizontal, 16)
         .padding(.top, 16)
         .padding(.bottom, 8)
+        .presentationDetents([.height(sheetHeight - (message == nil ? 44 : 0))])
+        .presentationDragIndicator(.hidden)
     }
 }

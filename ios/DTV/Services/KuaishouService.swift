@@ -117,6 +117,17 @@ struct KuaishouService {
 
     private func subCategories(type: Int) async throws -> [LiveCategory] {
         let root = try await json("https://live.kuaishou.com/live_api/category/data?type=\(type)&page=1&size=50")
+        // 照安卓：只读 data.list[].id/name，整棵乱找会把别的 id 当子分类。
+        let precise = Self.dictArray(root.dict("data")["list"]).compactMap { item -> LiveCategory? in
+            let subId = Self.firstString(item, ["id"])
+            let name = Self.firstString(item, ["name"])
+            guard !subId.isEmpty, !name.isEmpty else { return nil }
+            return LiveCategory(id: Self.childId(type: type, subId: subId), name: name)
+        }
+        if !precise.isEmpty {
+            var seenIds = Set<String>()
+            return precise.filter { seenIds.insert($0.id).inserted }
+        }
         var out: [LiveCategory] = []
         var seen = Set<String>()
         Self.walk(root) { dict in
@@ -189,8 +200,16 @@ struct KuaishouService {
     func roomInfo(authorId: String) async throws -> RoomInfo {
         let id = authorId.trimmingCharacters(in: .whitespaces)
         guard !id.isEmpty else { throw APIError.unsupported("快手主播 id 为空") }
-        let html = try await text("https://live.kuaishou.com/u/\(Self.encode(id))")
+        let html = (try? await text("https://live.kuaishou.com/u/\(Self.encode(id))")) ?? ""
         guard let state = Self.initialState(html) else {
+            // 房间页被风控/为空：用列表 primed 的地址兜底（照安卓）。
+            if let primed = KuaishouRoomPrime.primed(authorId: id),
+               !primed.candidates.isEmpty {
+                return RoomInfo(
+                    streamer: Streamer(platform: .kuaishou, roomId: id,
+                                       name: "快手主播", title: "直播中"),
+                    liveStreamId: primed.liveStreamId, candidates: primed.candidates)
+            }
             throw APIError.unsupported("快手房间页解析失败（可能未开播或被风控）")
         }
         // 形状：liveroom.playList[0]，内含 author / liveStream / playUrls。
@@ -201,7 +220,10 @@ struct KuaishouService {
         let liveStream = room.dict("liveStream")
         let liveStreamId = Self.firstString(liveStream, ["id", "liveStreamId", "streamId"])
             .ifEmpty(Self.firstString(room, ["liveStreamId", "streamId"]))
-        let candidates = Self.playCandidates(room)
+        var candidates = Self.playCandidates(room)
+        if candidates.isEmpty, let primed = KuaishouRoomPrime.primed(authorId: id) {
+            candidates = primed.candidates
+        }
         if !liveStreamId.isEmpty {
             KuaishouRoomPrime.store(authorId: id, liveStreamId: liveStreamId)
         }
@@ -399,6 +421,17 @@ struct KuaishouService {
     static func extractStreamers(_ root: Any, authorOnly: Bool = false) -> [Streamer] {
         var out: [Streamer] = []
         walk(root) { dict in
+            // 照安卓 primeRoom：列表就存 liveStreamId+播放地址，
+            // 房间页被风控时兜底，不直接失败。
+            if dict["author"] != nil, let streamer = streamer(fromLiveInfo: dict) {
+                let liveStreamId = firstString(dict, ["id", "liveStreamId"])
+                let candidates = playCandidates(dict)
+                if !liveStreamId.isEmpty || !candidates.isEmpty {
+                    KuaishouRoomPrime.store(authorId: streamer.roomId,
+                                            liveStreamId: liveStreamId,
+                                            candidates: candidates)
+                }
+            }
             for liveInfo in dictArray(dict["liveInfo"]) {
                 if let streamer = streamer(fromLiveInfo: liveInfo) { out.append(streamer) }
             }
@@ -426,7 +459,7 @@ struct KuaishouService {
             ?? firstURL(liveStream, ["coverUrl", "poster", "cover"])
             ?? firstURL(author, ["headUrl", "avatar", "avatarUrl"])
         let avatar = firstURL(author, ["headUrl", "avatar", "avatarUrl", "headURL"])
-        let viewers = firstInt(liveInfo, ["watchingCount", "viewerCount", "onlineCount", "watchCount"])
+        let viewers = parseCount(liveInfo, ["watchingCount", "viewerCount", "onlineCount", "watchCount"])
         let living = liveInfo["isLiving"] as? Bool ?? liveInfo["living"] as? Bool
         return Streamer(platform: .kuaishou, roomId: authorId,
                         name: name.isEmpty ? "快手主播" : name,
@@ -451,7 +484,7 @@ struct KuaishouService {
                         coverURL: firstURL(author, ["coverUrl", "poster", "cover"])
                             ?? firstURL(author, ["headUrl", "avatar", "avatarUrl"]),
                         avatarURL: firstURL(author, ["headUrl", "avatar", "avatarUrl"]),
-                        viewers: firstInt(author, ["watchingCount", "viewerCount"]),
+                        viewers: parseCount(author, ["watchingCount", "viewerCount"]),
                         isLive: living)
     }
 
@@ -489,6 +522,7 @@ struct KuaishouService {
         if let body { request.httpBody = Data(body.utf8) }
         request.setValue(Self.desktopUA, forHTTPHeaderField: "User-Agent")
         request.setValue(Self.referer, forHTTPHeaderField: "Referer")
+        request.setValue("application/json, text/plain, */*", forHTTPHeaderField: "Accept")
         if let contentType { request.setValue(contentType, forHTTPHeaderField: "Content-Type") }
         // 匿名 Cookie 打底、网页登录 Cookie 覆盖同名（登录后取流/弹幕带登录态）。
         let cookie = LoginService.mergeCookieHeader(
@@ -496,6 +530,17 @@ struct KuaishouService {
             overlay: LoginService.shared.webCookieHeader(.kuaishou)) ?? ""
         if !cookie.isEmpty { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
         let (data, response) = try await session.data(for: request)
+        if let http = response as? HTTPURLResponse, let url = request.url {
+            // 照安卓 mergeSetCookies：每次响应都合并 Set-Cookie，
+            // 只靠首页那一份会被风控（快手不正常的主因之一）。
+            var fields: [String: String] = [:]
+            for (key, value) in http.allHeaderFields {
+                if let key = key as? String, let value = value as? String { fields[key] = value }
+            }
+            let incoming = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+                .map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
+            if !incoming.isEmpty { KuaishouCookieCache.shared.merge(incoming) }
+        }
         if let http = response as? HTTPURLResponse {
             if (http.statusCode == 401 || http.statusCode == 403), !retried {
                 // 匿名 Cookie 失效：清缓存重新取再重试一次。
@@ -562,6 +607,21 @@ struct KuaishouService {
         return 0
     }
 
+    /// 人气可能是 "1.2万" 字符串（安卓 formatWatching 同），不能只按整数读。
+    static func parseCount(_ dict: [String: Any], _ keys: [String]) -> Int {
+        for key in keys {
+            let text = dict.string(key).trimmingCharacters(in: .whitespaces)
+            if text.isEmpty { continue }
+            var value = text; var mult = 1.0
+            if value.hasSuffix("万") { mult = 10_000; value = String(value.dropLast()) }
+            if value.hasSuffix("亿") { mult = 100_000_000; value = String(value.dropLast()) }
+            if let n = Double(value.prefix { $0.isNumber || $0 == "." }), n > 0 {
+                return Int(n * mult)
+            }
+        }
+        return 0
+    }
+
     static func firstURL(_ dict: [String: Any], _ keys: [String]) -> URL? {
         for key in keys {
             var value = dict.string(key).trimmingCharacters(in: .whitespaces)
@@ -597,6 +657,21 @@ final class KuaishouCookieCache: @unchecked Sendable {
         fetchedAt = Date()
         lock.unlock()
     }
+    func merge(_ incoming: String) {
+        lock.lock(); defer { lock.unlock() }
+        var map: [String: String] = [:]
+        var order: [String] = []
+        for part in ((cookie ?? "") + "; " + incoming).split(separator: ";") {
+            let kv = part.split(separator: "=", maxSplits: 1).map {
+                $0.trimmingCharacters(in: .whitespaces)
+            }
+            guard kv.count == 2, !kv[0].isEmpty else { continue }
+            if map[kv[0]] == nil { order.append(kv[0]) }
+            map[kv[0]] = kv[1]
+        }
+        cookie = order.map { "\($0)=\(map[$0] ?? "")" }.joined(separator: "; ")
+        fetchedAt = Date()
+    }
     func clear() {
         lock.lock()
         cookie = nil
@@ -607,8 +682,26 @@ final class KuaishouCookieCache: @unchecked Sendable {
 
 /// 房间页拿到的 liveStreamId，供弹幕 feed 用（照抖音 DouyinRoomPrime 落 UserDefaults）。
 enum KuaishouRoomPrime {
+    private static let lock = NSLock()
+    private static var cache: [String: (liveStreamId: String,
+                                        candidates: [KuaishouService.PlayCandidate])] = [:]
     static func store(authorId: String, liveStreamId: String) {
-        UserDefaults.standard.set(liveStreamId, forKey: "kuaishouLiveStreamId.\(authorId)")
+        store(authorId: authorId, liveStreamId: liveStreamId, candidates: [])
+    }
+    static func store(authorId: String, liveStreamId: String,
+                      candidates: [KuaishouService.PlayCandidate]) {
+        if !liveStreamId.isEmpty {
+            UserDefaults.standard.set(liveStreamId, forKey: "kuaishouLiveStreamId.\(authorId)")
+        }
+        lock.lock(); defer { lock.unlock() }
+        let old = cache[authorId]
+        cache[authorId] = (liveStreamId.isEmpty ? (old?.liveStreamId ?? "") : liveStreamId,
+                           candidates.isEmpty ? (old?.candidates ?? []) : candidates)
+    }
+    static func primed(authorId: String)
+        -> (liveStreamId: String, candidates: [KuaishouService.PlayCandidate])? {
+        lock.lock(); defer { lock.unlock() }
+        return cache[authorId]
     }
     static func liveStreamId(authorId: String) -> String? {
         UserDefaults.standard.string(forKey: "kuaishouLiveStreamId.\(authorId)")

@@ -69,8 +69,8 @@ struct ThemeView: View {
                     Image(systemName: "house.fill")
                     Image(systemName: "heart.fill")
                     Image(systemName: "clock.fill")
-                    Image(systemName: "magnifyingglass")
                     Image(systemName: "ellipsis")
+                    Image(systemName: "magnifyingglass")
                 }
                 .font(.title2)
             }
@@ -88,9 +88,31 @@ struct ThemeView: View {
         }
     }
 
+    /// 哆啦A梦预览图标排：按实际 Dock 顺序（首页/关注/最近/More/搜索）叠在背景图底部，
+    /// 图标读已下载的本地文件原色显示，文字天天开心。；未下载时本地没图标，只显示占位。
+    private var doraemonPreviewIcons: some View {
+        let items = [("home.png", "天"), ("follow.png", "天"), ("category.png", "开"),
+                     ("more.png", "心"), ("search.png", "。")]
+        return HStack(spacing: 24) {
+            ForEach(items, id: \.0) { item in
+                VStack(spacing: 2) {
+                    if let ui = ThemeStore.image(item.0) {
+                        Image(uiImage: ui).renderingMode(.original)
+                            .resizable().scaledToFit()
+                            .frame(width: 28, height: 28)
+                    }
+                    Text(item.1).font(.caption2)
+                }
+            }
+        }
+        .padding(.horizontal, 18)
+        .padding(.vertical, 8)
+        .background(.regularMaterial, in: Capsule())
+    }
+
     private var doraemonCard: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Group {
+            ZStack(alignment: .bottom) {
                 if downloaded, let ui = ThemeStore.image("background.webp") {
                     Image(uiImage: ui).resizable().scaledToFill()
                 } else {
@@ -98,6 +120,9 @@ struct ThemeView: View {
                         RoundedRectangle(cornerRadius: 16).fill(Color(.secondarySystemGroupedBackground))
                         Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary)
                     }
+                }
+                if downloaded {
+                    doraemonPreviewIcons.padding(.bottom, 12)
                 }
             }
             .frame(height: 160)

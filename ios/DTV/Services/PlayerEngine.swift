@@ -59,6 +59,7 @@ final class PlayerEngine {
     }
 
     func play(_ resolved: ResolvedPlayback, streamer: Streamer? = nil) {
+        CrashLog.log("起播 \(streamer?.platform.rawValue ?? "?") \(streamer?.name ?? "") FLV=\(resolved.isFLV)")
         if let streamer { self.streamer = streamer }
         setupRemoteCommands()
         let session = AVAudioSession.sharedInstance()
@@ -553,6 +554,7 @@ final class PlayerEngine {
     }
 
     func stop() {
+        CrashLog.log("停播")
         if pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()
         }

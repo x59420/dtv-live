@@ -1,3 +1,5 @@
+import AVFoundation
+import MediaPlayer
 import Observation
 import SwiftUI
 import UIKit
@@ -40,6 +42,20 @@ struct PlayerView: View {
     @State private var toastTask: Task<Void, Never>?
     @State private var screenshotURL: URL?
     @State private var showScreenshot = false
+    // 播放手势：左半屏上下滑调亮度、右半屏上下滑调系统音量，
+    // 双击暂停/播放，单击显隐控件（双击优先，单击等双击判定失败才触发）。
+    @State private var videoSize: CGSize = .zero
+    @State private var dragAdjust: DragAdjust?
+    @State private var adjustIndicator: AdjustIndicator?
+    @State private var indicatorTask: Task<Void, Never>?
+    @State private var playPauseFlash: Bool?
+    @State private var flashTask: Task<Void, Never>?
+    @State private var originalBrightness: CGFloat?
+    @State private var volumeControl = SystemVolumeControl()
+
+    private enum AdjustKind { case brightness, volume }
+    private struct DragAdjust { let kind: AdjustKind; let startValue: CGFloat }
+    private struct AdjustIndicator { let kind: AdjustKind; let value: CGFloat }
 
     init(streamer: Streamer) {
         self.streamer = streamer
@@ -72,6 +88,11 @@ struct PlayerView: View {
         return Array(merged.reversed())
     }
     @State private var recommendations: [Streamer] = []
+    @State private var recommendationPage = 0
+    @State private var recommendationHasMore = true
+    @State private var recommendationLoadingMore = false
+    @State private var recommendationLoadMoreError: String?
+    @State private var recommendationGeneration = 0
 
     /// 视频宽高比显式标注类型，免大 body 里三目推断拖慢类型检查。
     private var videoRatio: CGFloat? {
@@ -82,18 +103,19 @@ struct PlayerView: View {
         VStack(spacing: 0) {
             videoArea
             if !isFullscreen {
-                ScrollView {
-                    // 头像区与推荐是两个独立区块：头像区自成一张卡，
-                    // 与下面推荐之间留分隔线和间距，不连成一片。
-                    VStack(spacing: 24) {
-                        streamerRow
-                        if !recommendations.isEmpty {
-                            Divider().padding(.horizontal)
-                            recommendationGrid
-                        }
-                    }
+                // 头像块连着播放器固定，不进滚动区：下拉刷新、上下滑推荐时
+                // 它都不动，也不会从播放器下方划过去。
+                streamerRow
                     .padding(.top, 12)
-                    .padding(.bottom, 24)
+                if !recommendations.isEmpty {
+                    Divider().padding(.horizontal).padding(.top, 12)
+                }
+                ScrollView {
+                    if !recommendations.isEmpty {
+                        recommendationGrid
+                            .padding(.top, 12)
+                            .padding(.bottom, 24)
+                    }
                 }
                 // 下拉只刷新下面同平台推荐，不重拉播放流/弹幕。
                 // 内容不够一屏（推荐为空）时也要能下拉重试，故 always 回弹。
@@ -246,9 +268,13 @@ struct PlayerView: View {
             .accessibilityHidden(true)
         }
         .onAppear {
+            CrashLog.log("进播放页 \(current.platform.rawValue) \(current.name)")
             stopTask?.cancel(); scheduleHideControls()
         }
         .onDisappear {
+            // 亮度手势只在播放页内生效，离开恢复进页前的系统亮度。
+            if let originalBrightness { UIScreen.main.brightness = originalBrightness }
+            originalBrightness = nil
             recoveryTask?.cancel(); recoveryTask = nil
             sleepTask?.cancel(); sleepTask = nil
             danmakuService.stop()
@@ -326,6 +352,34 @@ struct PlayerView: View {
                 }
                 .allowsHitTesting(false)
             }
+            if let adjustIndicator {
+                VStack(spacing: 8) {
+                    Image(systemName: adjustIndicator.kind == .brightness
+                          ? "sun.max.fill"
+                          : (adjustIndicator.value <= 0 ? "speaker.slash.fill" : "speaker.wave.2.fill"))
+                        .font(.title2)
+                    Text("\(Int((adjustIndicator.value * 100).rounded()))%")
+                        .font(.caption.weight(.semibold))
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(.white.opacity(0.25)).frame(width: 72, height: 4)
+                        Capsule().fill(.white)
+                            .frame(width: 72 * adjustIndicator.value, height: 4)
+                    }
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .allowsHitTesting(false)
+            }
+            if let playPauseFlash {
+                Image(systemName: playPauseFlash ? "play.fill" : "pause.fill")
+                    .font(.largeTitle)
+                    .foregroundStyle(.white)
+                    .padding(22)
+                    .background(.black.opacity(0.45), in: Circle())
+                    .transition(.opacity.combined(with: .scale(scale: 0.8)))
+                    .allowsHitTesting(false)
+            }
             VStack {
                 Spacer()
                 HStack {
@@ -347,10 +401,26 @@ struct PlayerView: View {
         .frame(maxWidth: .infinity, maxHeight: isFullscreen ? .infinity : nil)
         .clipped()
         .contentShape(Rectangle())
-        .onTapGesture {
-            withAnimation { controlsVisible.toggle() }
-            if controlsVisible { scheduleHideControls() }
+        .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { videoSize = $0 })
+        .background {
+            // 隐藏的系统音量视图：右半屏滑动靠它改系统音量，
+            // 在层级里系统就不再弹自己的音量 HUD，只显示上面的指示器。
+            SystemVolumeView(control: volumeControl)
+                .frame(width: 1, height: 1).opacity(0.01)
+                .accessibilityHidden(true)
         }
+        .gesture(
+            TapGesture(count: 2).onEnded { doubleTapTogglePlay() }
+                .exclusively(before: TapGesture(count: 1).onEnded {
+                    withAnimation { controlsVisible.toggle() }
+                    if controlsVisible { scheduleHideControls() }
+                })
+        )
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { handleAdjustDrag($0) }
+                .onEnded { _ in endAdjustDrag() }
+        )
     }
 
     /// 礼物/进场/醒目留言小提示：视频左下最近 3 条；普通 5 秒淡出，
@@ -509,10 +579,72 @@ struct PlayerView: View {
                     Button { current = item } label: { StreamerCard(streamer: item) }
                         .buttonStyle(.plain)
                         .streamerContextMenu(item)
+                        .onAppear {
+                            if item.id == recommendations.last?.id {
+                                Task { await loadMoreRecommendations() }
+                            }
+                        }
                 }
+            }
+            if recommendationLoadingMore {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if recommendationLoadMoreError != nil {
+                Button("加载更多失败，点按重试") { Task { await loadMoreRecommendations() } }
+                    .frame(maxWidth: .infinity)
             }
         }
         .padding(.horizontal)
+    }
+
+    private func doubleTapTogglePlay() {
+        // 播放失败时双击不切播放状态，避免把失败态切成假播放。
+        guard engine.failure == nil, error == nil else { return }
+        engine.togglePlay()
+        flashTask?.cancel()
+        withAnimation(.easeOut(duration: 0.15)) { playPauseFlash = engine.isPlaying }
+        flashTask = Task {
+            try? await Task.sleep(for: .seconds(0.6))
+            if !Task.isCancelled { withAnimation { playPauseFlash = nil } }
+        }
+        // 暂停时控件常驻，恢复播放后照常自动隐藏。
+        withAnimation { controlsVisible = true }
+        if engine.isPlaying { scheduleHideControls() } else { hideTask?.cancel() }
+    }
+
+    private func handleAdjustDrag(_ value: DragGesture.Value) {
+        guard videoSize.width > 0 else { return }
+        let range = max(videoSize.height, 160)
+        if dragAdjust == nil {
+            // 先确认是上下滑再锁定调哪一个，横滑不误调。
+            guard abs(value.translation.height) > abs(value.translation.width) else { return }
+            let kind: AdjustKind = value.startLocation.x < videoSize.width / 2 ? .brightness : .volume
+            let current: CGFloat = kind == .brightness
+                ? UIScreen.main.brightness
+                : CGFloat(AVAudioSession.sharedInstance().outputVolume)
+            if kind == .brightness, originalBrightness == nil {
+                originalBrightness = UIScreen.main.brightness
+            }
+            // 锁定前手指已经滑了一段，把这段算进起点，数值不跳。
+            dragAdjust = DragAdjust(kind: kind,
+                                    startValue: current + value.translation.height / range)
+        }
+        guard let dragAdjust else { return }
+        let newValue = min(max(dragAdjust.startValue - value.translation.height / range, 0), 1)
+        switch dragAdjust.kind {
+        case .brightness: UIScreen.main.brightness = newValue
+        case .volume: volumeControl.setVolume(Float(newValue))
+        }
+        indicatorTask?.cancel()
+        adjustIndicator = AdjustIndicator(kind: dragAdjust.kind, value: newValue)
+    }
+
+    private func endAdjustDrag() {
+        dragAdjust = nil
+        indicatorTask?.cancel()
+        indicatorTask = Task {
+            try? await Task.sleep(for: .seconds(0.8))
+            if !Task.isCancelled { withAnimation { adjustIndicator = nil } }
+        }
     }
 
     private func scheduleHideControls() {
@@ -548,24 +680,59 @@ struct PlayerView: View {
         Task { await switchPlayback(qualityId: nil, lineId: next.id) }
     }
 
-    /// 首次进房和下拉刷新共用：重拉同平台前三页再随机抽 10 个，
-    /// 下拉能刷到新开播/换一批。刷新失败（拿不到新数据）保留旧推荐，
-    /// 不把已显示的推荐清掉；刷新途中切了房间则丢弃这次结果，
-    /// 避免旧房间的推荐盖掉新房间的。
+    /// 首次进房和下拉刷新共用：重拉同平台第一页随机排，
+    /// 下拉能刷到新开播/换一批；之后滑到底逐页无限加载。
+    /// 刷新失败（拿不到新数据）保留旧推荐，不把已显示的推荐清掉；
+    /// 刷新途中切了房间则丢弃这次结果，避免旧房间的推荐盖掉新房间的。
     private func loadRecommendations() async {
+        recommendationGeneration += 1
+        let generation = recommendationGeneration
+        recommendationLoadingMore = false
         let target = current
-        var pool: [Streamer] = []
-        for page in 1...3 {
-            let batch = (try? await PlatformService.shared.home(target.platform, page: page)) ?? []
-            pool.append(contentsOf: batch)
-            if batch.isEmpty { break }
+        guard let batch = try? await PlatformService.shared.home(target.platform, page: 1) else { return }
+        guard generation == recommendationGeneration, current.id == target.id else { return }
+        let candidates = deduplicatedRecommendations(batch, excluding: target)
+        guard !candidates.isEmpty else {
+            if recommendations.isEmpty { recommendationHasMore = false }
+            return
         }
+        recommendations = candidates.shuffled()
+        recommendationPage = 1
+        recommendationHasMore = true
+        recommendationLoadMoreError = nil
+    }
+
+    /// 滑到底自动加载下一页同平台推荐，去重后追加；
+    /// 某页拿不到新房间（空页或全是已显示的，如不分页的推荐流）就停，
+    /// 不再反复请求。加载途中切房间/下拉刷新则丢弃这次结果。
+    private func loadMoreRecommendations() async {
+        guard recommendationHasMore, !recommendationLoadingMore, !recommendations.isEmpty else { return }
+        let generation = recommendationGeneration
+        let target = current
+        let nextPage = recommendationPage + 1
+        recommendationLoadingMore = true
+        defer { if generation == recommendationGeneration { recommendationLoadingMore = false } }
+        do {
+            let batch = try await PlatformService.shared.home(target.platform, page: nextPage)
+            guard generation == recommendationGeneration, current.id == target.id else { return }
+            let known = Set(recommendations.map(\.id))
+            let fresh = deduplicatedRecommendations(batch, excluding: target)
+                .filter { !known.contains($0.id) }
+            recommendations += fresh.shuffled()
+            recommendationPage = nextPage
+            recommendationHasMore = !batch.isEmpty && !fresh.isEmpty
+            recommendationLoadMoreError = nil
+        } catch {
+            guard generation == recommendationGeneration, current.id == target.id else { return }
+            recommendationLoadMoreError = error.localizedDescription
+        }
+    }
+
+    private func deduplicatedRecommendations(_ batch: [Streamer], excluding target: Streamer) -> [Streamer] {
         var seen = Set<String>()
-        let candidates = pool.filter {
+        return batch.filter {
             $0.id != target.id && !$0.roomId.isEmpty && seen.insert($0.id).inserted
         }
-        guard current.id == target.id, !candidates.isEmpty else { return }
-        recommendations = Array(candidates.shuffled().prefix(10))
     }
 
     private var qualityBinding: Binding<String> {
@@ -922,5 +1089,33 @@ struct DanmakuOverlay: View {
                     x: style == "stroke" ? 1 : 0, y: style == "stroke" ? 1 : 0)
             .lineLimit(1)
             .fixedSize()
+    }
+}
+
+/// 系统音量控制：持有隐藏的 MPVolumeView，滑动时改它的 slider，
+/// 系统音量随之变化且不弹系统 HUD。引用不进观察状态，不触发重绘。
+final class SystemVolumeControl {
+    weak var volumeView: MPVolumeView?
+
+    func setVolume(_ value: Float) {
+        guard let slider = volumeView?.subviews.compactMap({ $0 as? UISlider }).first
+        else { return }
+        slider.setValue(min(max(value, 0), 1), animated: false)
+        slider.sendActions(for: .valueChanged)
+    }
+}
+
+struct SystemVolumeView: UIViewRepresentable {
+    let control: SystemVolumeControl
+
+    func makeUIView(context: Context) -> MPVolumeView {
+        let view = MPVolumeView(frame: .zero)
+        view.showsRouteButton = false
+        control.volumeView = view
+        return view
+    }
+
+    func updateUIView(_ uiView: MPVolumeView, context: Context) {
+        control.volumeView = uiView
     }
 }
