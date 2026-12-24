@@ -232,6 +232,7 @@ struct HomeView: View {
                         .font(.footnote).padding()
                 }
             }
+            .themedPageBackground()
             .navigationTitle(selectedCategory?.name ?? platform.rawValue)
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
@@ -383,6 +384,7 @@ struct HomeView: View {
 /// 点按进播放页，长按菜单可取消置顶/左移/右移（顺序持久化，见 LibraryStore）。
 struct PinnedAvatarRow: View {
     let streamers: [Streamer]
+    var editing = false
     @ScaledMetric(relativeTo: .body) private var avatarSize: CGFloat = 56
 
     var body: some View {
@@ -391,7 +393,7 @@ struct PinnedAvatarRow: View {
                 // 每项独立 view + 绑死 id：长按菜单在 LazyHStack 里直接挂
                 // NavigationLink 会串项，菜单总对应到第一个置顶。
                 ForEach(streamers, id: \.id) { streamer in
-                    PinnedAvatarItem(streamer: streamer, avatarSize: avatarSize)
+                    PinnedAvatarItem(streamer: streamer, avatarSize: avatarSize, editing: editing)
                         .id(streamer.id)
                 }
             }
@@ -406,21 +408,44 @@ struct PinnedAvatarRow: View {
 private struct PinnedAvatarItem: View {
     let streamer: Streamer
     let avatarSize: CGFloat
+    var editing = false
     @Environment(LibraryStore.self) private var library
 
     var body: some View {
-        NavigationLink(value: streamer) {
-            VStack(spacing: 6) {
-                avatar
-                Text(displayName)
-                    .font(.caption)
-                    .lineLimit(1)
-                    .frame(width: avatarSize + 12)
+        Group {
+            if editing {
+                VStack(spacing: 6) {
+                    avatar
+                    Text(displayName)
+                        .font(.caption)
+                        .lineLimit(1)
+                        .frame(width: avatarSize + 12)
+                }
+                .overlay(alignment: .topLeading) {
+                    Button {
+                        library.toggleFollow(streamer)
+                    } label: {
+                        Image(systemName: "minus.circle.fill")
+                            .font(.title3)
+                            .foregroundStyle(.white, .red)
+                    }
+                    .accessibilityLabel("取消关注\(displayName)")
+                }
+            } else {
+                NavigationLink(value: streamer) {
+                    VStack(spacing: 6) {
+                        avatar
+                        Text(displayName)
+                            .font(.caption)
+                            .lineLimit(1)
+                            .frame(width: avatarSize + 12)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .streamerContextMenu(streamer)
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .streamerContextMenu(streamer)
         .accessibilityLabel("置顶，\(streamer.accessibilityText)")
     }
 
@@ -470,6 +495,10 @@ struct FollowsView: View {
     @State private var filterPlatform: Platform?
     @State private var liveOnly = false
     @State private var specialOnly = false
+    /// 编辑模式：卡片左上角删除钮取消关注，置顶头像同样可删；
+    /// 置顶顺序长按左右移（见 PinnedAvatarItem 菜单），关注顺序
+    /// 编辑模式下点卡片上的上移/下移调整并持久化。
+    @State private var editing = false
 
     /// 置顶是排序不是复制：关注列表去掉已置顶的，同一人只出现一次。
     private var sortedFollows: [Streamer] {
@@ -495,6 +524,17 @@ struct FollowsView: View {
         !filterText.isEmpty || filterPlatform != nil || liveOnly || specialOnly
     }
 
+    /// 编辑模式上下移一位：按当前可见顺序换位后写回关注顺序并持久化。
+    private func moveFollow(_ streamer: Streamer, offset: Int) {
+        let ordered = visibleItems
+        guard let index = ordered.firstIndex(where: { $0.id == streamer.id }) else { return }
+        let target = index + offset
+        guard ordered.indices.contains(target) else { return }
+        library.moveFollows(from: IndexSet(integer: index),
+                            to: offset > 0 ? target + 1 : target,
+                            ordered: ordered)
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -502,8 +542,12 @@ struct FollowsView: View {
                     if !visiblePinned.isEmpty {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("置顶").font(.headline).padding(.horizontal, 16)
-                            PinnedAvatarRow(streamers: visiblePinned)
+                            PinnedAvatarRow(streamers: visiblePinned, editing: editing)
                         }
+                        .padding(.vertical, 12)
+                        .background(Color(.secondarySystemGroupedBackground),
+                                    in: RoundedRectangle(cornerRadius: 16))
+                        .padding(.horizontal, 16)
                     }
                     if !visibleItems.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
@@ -511,9 +555,43 @@ struct FollowsView: View {
                             LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
                                       spacing: 20) {
                                 ForEach(visibleItems) { streamer in
-                                    NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
-                                        .buttonStyle(.plain)
-                                        .streamerContextMenu(streamer)
+                                    if editing {
+                                        StreamerCard(streamer: streamer)
+                                            .overlay(alignment: .topLeading) {
+                                                Button {
+                                                    library.toggleFollow(streamer)
+                                                } label: {
+                                                    Image(systemName: "minus.circle.fill")
+                                                        .font(.title3)
+                                                        .foregroundStyle(.white, .red)
+                                                }
+                                                .padding(6)
+                                                .accessibilityLabel("取消关注\(streamer.name)")
+                                            }
+                                            .overlay(alignment: .topTrailing) {
+                                                HStack(spacing: 4) {
+                                                    Button {
+                                                        moveFollow(streamer, offset: -1)
+                                                    } label: {
+                                                        Image(systemName: "arrow.up.circle.fill")
+                                                            .font(.title3)
+                                                    }
+                                                    .accessibilityLabel("上移\(streamer.name)")
+                                                    Button {
+                                                        moveFollow(streamer, offset: 1)
+                                                    } label: {
+                                                        Image(systemName: "arrow.down.circle.fill")
+                                                            .font(.title3)
+                                                    }
+                                                    .accessibilityLabel("下移\(streamer.name)")
+                                                }
+                                                .padding(6)
+                                            }
+                                    } else {
+                                        NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
+                                            .buttonStyle(.plain)
+                                            .streamerContextMenu(streamer)
+                                    }
                                 }
                             }
                         }
@@ -522,11 +600,17 @@ struct FollowsView: View {
                 }
                 .padding(.top, 8).padding(.bottom, 24)
             }
+            .themedPageBackground()
             .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
             .navigationTitle("关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
                 ToolbarItemGroup(placement: .topBarTrailing) {
+                    if !library.follows.isEmpty || !library.pinned.isEmpty {
+                        Button(editing ? "完成" : "编辑") {
+                            withAnimation { editing.toggle() }
+                        }
+                    }
                     Menu {
                         Picker("平台", selection: $filterPlatform) {
                             Text("全部平台").tag(Platform?.none)

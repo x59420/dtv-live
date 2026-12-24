@@ -368,6 +368,23 @@ final class PlayerEngine {
             return
         }
         endLiveActivity()
+        // 进播放页/起播瞬间同步 request 实时活动，在侧载签名或扩展
+        // 未就绪时会把进程带崩；延后一秒、确认还在播这个房间再启动。
+        let roomId = streamer.roomId
+        let platform = streamer.platform.rawValue
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            guard let self, self.isPlaying,
+                  self.streamer?.roomId == roomId,
+                  self.streamer?.platform.rawValue == platform,
+                  !self.liveActivityMatches(roomId: roomId, platform: platform)
+            else { return }
+            self.requestLiveActivity(streamer)
+        }
+    }
+
+    private func requestLiveActivity(_ streamer: Streamer) {
+        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
         let attributes = PlaybackActivityAttributes(
             streamerName: streamer.name,
             title: streamer.title.isEmpty ? streamer.name : streamer.title,
@@ -425,7 +442,10 @@ final class PlayerEngine {
     private func prepareFLVPiP(sourceView: UIView) {
         // 源视图还没进窗口时建 PiP 控制器会抛异常闪退（进播放页即崩），
         // 等视图上屏后再预建；startPiP 时也会补建。
-        guard sourceView.window != nil,
+        // 视图没上屏或还没布局（bounds 为零）时建 PiP 控制器会抛
+        // NSException 闪退，进播放页即崩；等上屏且有尺寸后再预建。
+        guard sourceView.window != nil, sourceView.bounds.width > 0,
+              sourceView.bounds.height > 0,
               AVPictureInPictureController.isPictureInPictureSupported() else { return }
         if pipController != nil, pipSourceView === sourceView { return }
         pipSourceView = sourceView
@@ -586,7 +606,9 @@ struct VLCPlayerView: UIViewRepresentable {
     }
     func updateUIView(_ view: UIView, context: Context) {
         context.coordinator.boundPlayer = player
-        engine.attachVLC(view)
+        // attach 里会建 PiP 控制器、切 drawable、stop/play，不能在
+        // SwiftUI 视图更新周期里同步做（重入布局/抛异常闪退），下一帧做。
+        DispatchQueue.main.async { engine.attachVLC(view) }
     }
     static func dismantleUIView(_ view: UIView, coordinator: Coordinator) {
         if (coordinator.boundPlayer?.drawable as? UIView) === view { coordinator.boundPlayer?.drawable = nil }

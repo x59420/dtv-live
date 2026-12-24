@@ -396,6 +396,7 @@ struct MoreView: View {
                     NavigationLink("隐私说明") { PrivacyView() }
                 }
             }
+            .themedPageBackground()
             .navigationTitle("More")
             .toolbar(.visible, for: .tabBar)
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }

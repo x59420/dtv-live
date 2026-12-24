@@ -167,6 +167,7 @@ struct SearchView: View {
                     Color.clear
                 }
             }
+            .themedPageBackground()
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索五平台主播/标题")
@@ -438,6 +439,7 @@ struct LibraryView: View {
                     }
                 }
             }
+            .themedPageBackground()
             .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
             .navigationTitle(kind == .recent ? "最近" : "关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }

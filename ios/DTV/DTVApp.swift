@@ -32,7 +32,9 @@ struct RootView: View {
         if doraemon, let ui = ThemeStore.image(name) {
             let size = CGSize(width: 25, height: 25)
             let resized = UIGraphicsImageRenderer(size: size).image { _ in ui.draw(in: CGRect(origin: .zero, size: size)) }
-            return Image(uiImage: resized).renderingMode(.original)
+            // tab 栏默认把图标当模板图染色（彩色图变白剪影、选中变蓝），
+            // 必须在 UIImage 层标 alwaysOriginal，Image.renderingMode 拦不住。
+            return Image(uiImage: resized.withRenderingMode(.alwaysOriginal))
         }
         return Image(systemName: system)
     }
@@ -98,4 +100,30 @@ struct RootView: View {
             selection = tab
         }
     }
+}
+
+/// 主题页面背景：哆啦A梦主题时把背景图铺在页面内容后面。
+/// 只挂在 TabView 外层没用——每个 tab 的 NavigationStack/List 自带
+/// 不透明系统背景，会把外层背景盖住，所以各 tab 根页面都要挂这一层，
+/// 并隐藏 List/Form 的滚动内容背景让图透出来。系统主题时不做任何事。
+struct ThemedPageBackground: ViewModifier {
+    @AppStorage("appTheme") private var appTheme = "system"
+    private var active: Bool { appTheme == "doraemon" && ThemeStore.isDownloaded }
+    func body(content: Content) -> some View {
+        content
+            .scrollContentBackground(active ? .hidden : .automatic)
+            .background {
+                if active, let bg = ThemeStore.image("background.webp") {
+                    Image(uiImage: bg)
+                        .resizable()
+                        .scaledToFill()
+                        .overlay(Color(.systemBackground).opacity(0.78))
+                        .ignoresSafeArea()
+                }
+            }
+    }
+}
+
+extension View {
+    func themedPageBackground() -> some View { modifier(ThemedPageBackground()) }
 }
