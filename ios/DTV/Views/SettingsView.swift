@@ -231,7 +231,8 @@ struct SettingsView: View {
 /// 鸣谢：上游与实际依赖的作者，头像走 GitHub 头像，点行打开仓库。
 /// 名单按代码实际引用核对：project.yml 唯一第三方依赖 VLCKit；
 /// webmssdk.js 来自 douyin-parse-danmu（文件头标注 hua0512 修改）；
-/// 四平台接口与同步协议源自 dtv_mobile；快手接口与自愈/互推/WebDAV
+/// 哔哩哔哩/斗鱼/虎牙/抖音接口与弹幕参考 AllLive，同步协议源自 dtv_mobile；
+/// 快手接口与自愈/互推/WebDAV
 /// 思路参考 Focus Live / pure_live（只参考思路与接口，不抄代码）。
 struct CreditsView: View {
     private struct Credit: Identifiable {
@@ -251,6 +252,9 @@ struct CreditsView: View {
         Credit(author: "chen-zeong", project: "DTV / dtv_mobile",
                description: "上游项目，四平台接口与局域网同步协议来源",
                repo: "chen-zeong/dtv_mobile"),
+        Credit(author: "xiaoyaocz", project: "AllLive",
+               description: "哔哩哔哩/斗鱼/虎牙/抖音接口与弹幕来源",
+               repo: "xiaoyaocz/AllLive"),
         Credit(author: "superxyline", project: "Focus Live",
                description: "快手接口与断流自愈、互推、WebDAV 思路参考",
                repo: "superxyline/purelive"),
@@ -407,16 +411,13 @@ struct MoreView: View {
                                      isPresented: $confirmClearCache) {
                 URLCache.shared.removeAllCachedResponses()
             }
-            .confirmationDialog("退出\(logoutPlatform?.rawValue ?? "")登录？",
-                                isPresented: Binding(get: { logoutPlatform != nil },
-                                                     set: { if !$0 { logoutPlatform = nil } }),
-                                titleVisibility: .visible) {
-                Button("退出登录", role: .destructive) {
-                    if let platform = logoutPlatform { LoginService.shared.clearLogin(platform) }
-                    logoutPlatform = nil
-                    loginStateVersion += 1
-                }
-                Button("取消", role: .cancel) { logoutPlatform = nil }
+            .destructiveConfirmation("退出\(logoutPlatform?.rawValue ?? "")登录？",
+                                     confirmTitle: "退出登录",
+                                     isPresented: Binding(get: { logoutPlatform != nil },
+                                                          set: { if !$0 { logoutPlatform = nil } })) {
+                if let platform = logoutPlatform { LoginService.shared.clearLogin(platform) }
+                logoutPlatform = nil
+                loginStateVersion += 1
             }
         }
     }
