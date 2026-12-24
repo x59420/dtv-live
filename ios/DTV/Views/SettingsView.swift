@@ -223,7 +223,7 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar(.hidden, for: .tabBar)
+            .toolbarVisibility(.hidden, for: .tabBar)
     }
 
 }
@@ -282,7 +282,7 @@ struct CreditsView: View {
         }
         .navigationTitle("鸣谢")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 
     private func row(_ credit: Credit) -> some View {
@@ -333,7 +333,7 @@ struct LicensesView: View {
         }
         .navigationTitle("开源许可")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 }
 
@@ -347,7 +347,7 @@ struct PrivacyView: View {
         }
         .navigationTitle("隐私说明")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 }
 
@@ -402,7 +402,9 @@ struct MoreView: View {
             }
             .themedPageBackground()
             .navigationTitle("More")
-            .toolbar(.visible, for: .tabBar)
+            // 根页不能显式写 toolbarVisibility(.visible, for: .tabBar)：
+            // 它会盖住子页（设置/鸣谢/开源许可/隐私说明）的隐藏，Dock 就不藏了。
+            // 不写就是默认显示，返回 More 时 Dock 自动回来。
             .sheet(item: $loginPlatform, onDismiss: { loginStateVersion += 1 }) { LoginView(platform: $0) }
             .sheet(isPresented: $showSync) { SyncView() }
             .destructiveConfirmation("清理缓存？",
