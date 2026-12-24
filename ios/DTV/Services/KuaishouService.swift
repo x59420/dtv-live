@@ -65,7 +65,7 @@ struct KuaishouService {
     // MARK: - 首页（live_api/home/list）
 
     func home(page: Int) async throws -> [Streamer] {
-        let root = try await json("https://live.kuaishou.com/live_api/home/list?page=\(page)&count=30")
+        let root = try await json("https://live.kuaishou.com/live_api/home/list")
         // 形状：data.list[].gameLiveInfo[].liveInfo[]（author/watchingCount/playUrls）。
         var out: [Streamer] = []
         var seen = Set<String>()
@@ -116,7 +116,7 @@ struct KuaishouService {
     }
 
     private func subCategories(type: Int) async throws -> [LiveCategory] {
-        let root = try await json("https://live.kuaishou.com/live_api/category/data?type=\(type)")
+        let root = try await json("https://live.kuaishou.com/live_api/category/data?type=\(type)&page=1&size=50")
         var out: [LiveCategory] = []
         var seen = Set<String>()
         Self.walk(root) { dict in
@@ -137,12 +137,11 @@ struct KuaishouService {
         let parts = childId.split(separator: "|").map(String.init)
         let type = parts.count >= 3 ? (Int(parts[0]) ?? 7) : 7
         let subId = parts.count >= 3 ? parts[1] : childId
-        let board = parts.count >= 3 ? parts[2] : Self.board(forType: type)
-        // 参数名未联调确认：常用别名一并带上，服务端忽略多余参数；
-        // 带子分类查不到时退回只按 type 查一次。
+        // 上游 focuslive：live_api/gameboard|non-gameboard/list（无 category 段），
+        // 按子分类 id 长度选 board（<7 游戏类），参数 filterType/pageSize/gameId/page。
+        let board = subId.count < 7 ? "gameboard" : "non-gameboard"
         let urls = [
-            "https://live.kuaishou.com/live_api/category/\(board)/list?type=\(type)&categoryId=\(subId)&gameId=\(subId)&id=\(subId)&page=\(page)&count=30",
-            "https://live.kuaishou.com/live_api/category/\(board)/list?type=\(type)&page=\(page)&count=30",
+            "https://live.kuaishou.com/live_api/\(board)/list?filterType=0&pageSize=20&gameId=\(subId)&page=\(max(page, 1))",
         ]
         var lastError: Error?
         for url in urls {
@@ -165,10 +164,9 @@ struct KuaishouService {
         let trimmed = keyword.trimmingCharacters(in: .whitespaces)
         guard !trimmed.isEmpty else { return [] }
         let encoded = Self.encode(trimmed)
-        // 关键词参数名未联调确认：keyword 查不到再换 query 查一次。
+        // 上游 focuslive：keyword/page/lssid（空）。
         let urls = [
-            "https://live.kuaishou.com/live_api/search/author?keyword=\(encoded)&page=1&count=30",
-            "https://live.kuaishou.com/live_api/search/author?query=\(encoded)&page=1&count=30",
+            "https://live.kuaishou.com/live_api/search/author?keyword=\(encoded)&page=1&lssid=",
         ]
         var lastError: Error?
         for url in urls {
