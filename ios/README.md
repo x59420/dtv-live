@@ -37,3 +37,5 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - Tab 共 6 个（含搜索 role .search），iPhone 上底栏呈现待真机确认是否符合预期。
 
 <!-- ci retrigger 2026-12-23 -->
+
+<!-- ci retrigger 2026-12-24 runner not acquired, rerun -->
