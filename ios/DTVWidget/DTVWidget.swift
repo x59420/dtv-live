@@ -2,6 +2,7 @@ import ActivityKit
 import DTVShared
 import AppIntents
 import SwiftUI
+import UIKit
 import WidgetKit
 
 /// 关注小组件：显示关注主播直播状态（直播中优先、特别关注优先），
@@ -136,7 +137,7 @@ struct DTVPlaybackActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    ActivityAvatar(urlString: context.attributes.avatarURL, size: 36)
+                    ActivityAvatar(fileName: context.state.avatarFileName, size: 36)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -150,15 +151,15 @@ struct DTVPlaybackActivity: Widget {
                     PlaybackToggleButton(isPlaying: context.state.isPlaying)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    Text(context.state.isPlaying ? "直播中" : "已暂停")
+                    Text("\(context.attributes.platform) · \(context.state.isPlaying ? "直播中" : "已暂停")")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } compactLeading: {
-                ActivityAvatar(urlString: context.attributes.avatarURL, size: 20)
+                ActivityAvatar(fileName: context.state.avatarFileName, size: 20)
             } compactTrailing: {
                 Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
             } minimal: {
-                ActivityAvatar(urlString: context.attributes.avatarURL, size: 20)
+                ActivityAvatar(fileName: context.state.avatarFileName, size: 20)
             }
             .widgetURL(deepLink(context.attributes))
         }
@@ -176,18 +177,28 @@ struct DTVPlaybackActivity: Widget {
     }
 }
 
-/// 灵动岛/锁屏头像：圆头像，没头像或加载失败回退直播图标。
-/// 不用封面做背景（规范灵动岛黑底，内容是头像+主播名+播放状态）。
+/// 灵动岛/锁屏头像：圆头像，读主应用放进 App Group 共享区的
+/// 本地小图。Widget 扩展里 AsyncImage 拉网络图拉不到（真机一直
+/// 显示红色图标占位），所以绝不在这里拉网络。没头像/文件不在
+/// 时显示人像占位。不用封面做背景（规范灵动岛黑底，内容是
+/// 头像+主播名+标题+播放暂停控件，直播没有进度控件）。
 struct ActivityAvatar: View {
-    var urlString: String?
+    var fileName: String?
     var size: CGFloat
     var body: some View {
-        AsyncImage(url: urlString.flatMap(URL.init(string:))) { image in
-            image.resizable().scaledToFill()
-        } placeholder: {
-            Image(systemName: "play.tv.fill")
-                .foregroundStyle(.red)
-                .font(.system(size: size * 0.7))
+        Group {
+            if let fileName,
+               let url = LiveActivityAvatarStore.fileURL(fileName: fileName),
+               let image = UIImage(contentsOfFile: url.path) {
+                Image(uiImage: image).resizable().scaledToFill()
+            } else {
+                Circle().fill(.quaternary)
+                    .overlay {
+                        Image(systemName: "person.fill")
+                            .font(.system(size: size * 0.55))
+                            .foregroundStyle(.secondary)
+                    }
+            }
         }
         .frame(width: size, height: size)
         .clipShape(Circle())
@@ -211,7 +222,7 @@ struct PlaybackActivityLockView: View {
     var context: ActivityViewContext<PlaybackActivityAttributes>
     var body: some View {
         HStack(spacing: 10) {
-            ActivityAvatar(urlString: context.attributes.avatarURL, size: 40)
+            ActivityAvatar(fileName: context.state.avatarFileName, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(context.attributes.streamerName)
                     .font(.headline).lineLimit(1)

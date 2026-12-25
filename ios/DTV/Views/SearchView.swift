@@ -171,11 +171,8 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索五平台主播/标题")
-            .searchSuggestions {
-                ForEach(history.filter { keyword.isEmpty || $0.localizedStandardContains(keyword) }, id: \.self) { entry in
-                    Label(entry, systemImage: "clock.arrow.circlepath").searchCompletion(entry)
-                }
-            }
+            // 不用 searchSuggestions：它会在搜索框下多渲染一条黑底建议条，
+            // 和页面里的搜索历史列表重复。历史只留列表一处。
             .onSubmit(of: .search) { startSearch() }
             .toolbar {
                 if !history.isEmpty && resultSections.isEmpty && !searched {

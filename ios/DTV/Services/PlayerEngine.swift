@@ -45,6 +45,10 @@ final class PlayerEngine {
     private var watchdogTask: Task<Void, Never>?
     @ObservationIgnored private var artwork: MPMediaItemArtwork?
     @ObservationIgnored private var artworkStreamerId: String?
+    /// 灵动岛头像本地文件（App Group 共享区），下载完经 ContentState
+    /// 推给活动；Widget 扩展拉不到网络图，只能读本地文件。
+    @ObservationIgnored private var liveActivityAvatarFileName: String?
+    @ObservationIgnored private var liveActivityAvatarStreamerId: String?
     @ObservationIgnored private var wasPlayingBeforeInterruption = false
     // Activity 不是 Sendable，捕获进 Task 跨并发域会报 sending 数据竞争。
     // 本类整体 @MainActor，此属性只在主线程读写，update/end 本身由
@@ -296,6 +300,7 @@ final class PlayerEngine {
         MPNowPlayingInfoCenter.default().playbackState = isPlaying ? .playing : .paused
         syncLiveActivity(streamer)
         fetchArtworkIfNeeded(streamer)
+        fetchLiveActivityAvatarIfNeeded(streamer)
     }
     /// 锁屏/灵动岛封面：优先封面图，没有用头像；每个主播只拉一次。
     private func fetchArtworkIfNeeded(_ streamer: Streamer) {
@@ -306,8 +311,18 @@ final class PlayerEngine {
         Task { [weak self] in
             guard let (data, _) = try? await URLSession.shared.data(from: url),
                   let image = UIImage(data: data) else { return }
-            guard let self, self.artworkStreamerId == streamer.id else { return }
-            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            guard let self, self.artworkStreamerId == streamer.id,
+                  image.size.width > 0, image.size.height > 0 else { return }
+            CrashLog.log("封面图拉到 \(Int(image.size.width))x\(Int(image.size.height))")
+            // 缩到 512 内再给系统：原图过大/异常尺寸时 Now Playing
+            // 封面处理可能陷阱崩溃，锁屏/灵动岛也用不上大图。
+            let scale = min(1, 512 / max(image.size.width, image.size.height))
+            let target = CGSize(width: image.size.width * scale,
+                                height: image.size.height * scale)
+            let resized = UIGraphicsImageRenderer(size: target).image { _ in
+                image.draw(in: CGRect(origin: .zero, size: target))
+            }
+            self.artwork = MPMediaItemArtwork(boundsSize: target) { _ in resized }
             self.updateNowPlaying()
         }
     }
@@ -373,12 +388,75 @@ final class PlayerEngine {
     }
 
 
+
+    /// 当前活动状态：播放状态 + 已下载好的头像文件名（头像还没
+    /// 下载完时为 nil，下载完再 update 一次，头像就出现了）。
+    private func currentLiveActivityState() -> PlaybackActivityAttributes.ContentState {
+        let fileName = streamer.map { liveActivityAvatarStreamerId == Self.liveActivityAvatarKey($0) } == true
+            ? liveActivityAvatarFileName : nil
+        return .init(isPlaying: isPlaying, avatarFileName: fileName)
+    }
+
+    /// 灵动岛头像：主应用下载头像（没有用封面），中心裁方、缩到
+    /// 120 写进 App Group 共享区，Widget 扩展读本地文件显示。
+    /// 每个主播只拉一次；侧载签名没给 App Group 时共享区不可用，
+    /// 灵动岛保持人像占位并在日志明说，不假装能显示。
+    private static func liveActivityAvatarKey(_ streamer: Streamer) -> String {
+        "\(streamer.id)|\(streamer.avatarURL?.absoluteString ?? streamer.coverURL?.absoluteString ?? "")"
+    }
+
+    private func fetchLiveActivityAvatarIfNeeded(_ streamer: Streamer) {
+        guard liveActivityAvatarStreamerId != Self.liveActivityAvatarKey(streamer),
+              let url = streamer.avatarURL ?? streamer.coverURL else { return }
+        liveActivityAvatarStreamerId = Self.liveActivityAvatarKey(streamer)
+        liveActivityAvatarFileName = nil
+        Task { [weak self] in
+            guard let (data, _) = try? await URLSession.shared.data(from: url),
+                  let image = UIImage(data: data),
+                  image.size.width > 0, image.size.height > 0 else { return }
+            guard let self, self.liveActivityAvatarStreamerId == Self.liveActivityAvatarKey(streamer) else { return }
+            let side: CGFloat = 120
+            let scale = max(side / image.size.width, side / image.size.height)
+            let drawn = CGSize(width: image.size.width * scale,
+                               height: image.size.height * scale)
+            let square = UIGraphicsImageRenderer(size: CGSize(width: side, height: side))
+                .image { _ in
+                    image.draw(in: CGRect(x: (side - drawn.width) / 2,
+                                          y: (side - drawn.height) / 2,
+                                          width: drawn.width, height: drawn.height))
+                }
+            guard let jpeg = square.jpegData(compressionQuality: 0.8) else { return }
+            let safeId = streamer.id.map { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" ? $0 : "_" }
+            let fileName = "live-activity-avatar-\(String(safeId)).jpg"
+            guard let fileURL = LiveActivityAvatarStore.fileURL(fileName: fileName) else {
+                CrashLog.log("灵动岛头像共享区不可用（App Group 未生效）")
+                return
+            }
+            do {
+                try jpeg.write(to: fileURL, options: .atomic)
+            } catch {
+                CrashLog.log("灵动岛头像写共享区失败")
+                return
+            }
+            self.liveActivityAvatarFileName = fileName
+            CrashLog.log("灵动岛头像已备好 \(streamer.name)")
+            // 活动已建好就直接 update 把头像推过去；还没建（延后
+            // 1 秒请求）则请求时 currentLiveActivityState 会带上。
+            if self.liveActivityMatches(streamer) {
+                self.pushLiveActivity(self.currentLiveActivityState())
+            }
+        }
+    }
+
     /// 灵动岛/锁屏实时活动：播放时启动，暂停/恢复更新状态，换主播重建，
     /// stop 时结束。侧载签名下系统可能拒绝启动，失败静默（锁屏 Now
     /// Playing 不受影响），真机验。
     private func syncLiveActivity(_ streamer: Streamer) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
+        // 崩溃自愈：上次请求灵动岛后没等到成功清除标记就崩了，
+        // 本次启动已停用灵动岛（CrashLog.install 里判定），保播放优先。
+        guard !UserDefaults.standard.bool(forKey: "liveActivityDisabled"),
+              ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        let state = currentLiveActivityState()
         if liveActivityMatches(streamer) {
             pushLiveActivity(state)
             return
@@ -403,16 +481,23 @@ final class PlayerEngine {
 
     private func requestLiveActivity(_ streamer: Streamer) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let state = PlaybackActivityAttributes.ContentState(isPlaying: isPlaying)
+        let state = currentLiveActivityState()
         let attributes = PlaybackActivityAttributes(
             streamerName: streamer.name,
             title: streamer.title.isEmpty ? streamer.name : streamer.title,
             platform: streamer.platform.rawValue,
             roomId: streamer.roomId,
             avatarURL: streamer.avatarURL?.absoluteString)
+        CrashLog.log("灵动岛请求前 \(streamer.platform.rawValue) \(streamer.name)")
+        UserDefaults.standard.set(true, forKey: "liveActivityRequestPending")
         liveActivity = try? Activity.request(
             attributes: attributes,
             content: ActivityContent(state: state, staleDate: nil))
+        CrashLog.log("灵动岛请求后 成功=\(liveActivity != nil)")
+        // 请求后活过 3 秒才清标记；期间崩溃则下次启动停用灵动岛。
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
+            UserDefaults.standard.set(false, forKey: "liveActivityRequestPending")
+        }
     }
     /// 当前实时活动是不是这个直播间、且名字/标题/头像已是最新。
     /// attributes 建好后不可变，占位名纠正后必须重建活动才显示得对。
@@ -580,6 +665,7 @@ final class PlayerEngine {
 
     func stop() {
         CrashLog.log("停播")
+        UserDefaults.standard.set(false, forKey: "liveActivityRequestPending")
         if Self.activeRoomKey == streamer?.id { Self.activeRoomKey = nil }
         if pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()

@@ -142,7 +142,7 @@ final class DanmakuService {
     fileprivate func onAuthenticating() { if readyAt == nil { phase = .authenticating } }
     fileprivate func onInbound() { lastInboundAt = Date() }
     fileprivate func onReady() {
-        if readyAt == nil { readyAt = Date() }
+        if readyAt == nil { readyAt = Date(); CrashLog.log("弹幕已连接") }
         if lastInboundAt == .distantPast { lastInboundAt = Date() }
         phase = .ready
     }
@@ -163,6 +163,7 @@ final class DanmakuService {
         if count > 0 { onlineCount = count }
     }
     fileprivate func onMessage(user: String, content: String) {
+        if messages.isEmpty { CrashLog.log("弹幕首条到达") }
         onInbound()
         guard !content.isEmpty else { return }
         messages.append(DanmakuMessage(user: user.isEmpty ? "匿名" : user, content: content))

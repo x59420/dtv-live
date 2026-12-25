@@ -17,6 +17,13 @@ enum CrashLog {
     }
 
     static func install() {
+        // 上次灵动岛请求标记没清掉就退出了 = 请求后崩溃：
+        // 停用灵动岛保播放，日志里明说，不再每进播放页必崩。
+        if UserDefaults.standard.bool(forKey: "liveActivityRequestPending") {
+            UserDefaults.standard.set(false, forKey: "liveActivityRequestPending")
+            UserDefaults.standard.set(true, forKey: "liveActivityDisabled")
+            log("检测到上次灵动岛请求后崩溃，已停用灵动岛")
+        }
         trimIfNeeded()
         NSSetUncaughtExceptionHandler { exception in
             let text = "\n=== 未捕获异常 \(Date()) ===\n\(exception.name.rawValue): \(exception.reason ?? "")\n"

@@ -47,6 +47,10 @@ struct KuaishouService {
         var streamer: Streamer
         var liveStreamId: String
         var candidates: [PlayCandidate]
+        /// 房间页是否真带了 author。被风控时 author 为空、isLiving=false、
+        /// liveStream 为空（errorType「请求过快」），那是状态未知，
+        /// 不是未开播（照安卓 KuaishouRoomDetail.hasAuthor）。
+        var hasAuthor: Bool = false
     }
 
     enum FeedEvent {
@@ -215,8 +219,10 @@ struct KuaishouService {
         // 形状：liveroom.playList[0]，内含 author / liveStream / playUrls。
         let playList = state.dict("liveroom").array("playList")
         let room = playList.first ?? state.dict("liveroom")
-        let streamer = Self.streamer(fromLiveInfo: room, fallbackId: id)
+        var streamer = Self.streamer(fromLiveInfo: room, fallbackId: id)
             ?? Streamer(platform: .kuaishou, roomId: id, name: "快手主播", title: "直播中")
+        let hasAuthor = !Self.firstString(room.dict("author"),
+                                          ["id", "userId", "authorId", "uid"]).isEmpty
         let liveStream = room.dict("liveStream")
         let liveStreamId = Self.firstString(liveStream, ["id", "liveStreamId", "streamId"])
             .ifEmpty(Self.firstString(room, ["liveStreamId", "streamId"]))
@@ -227,12 +233,20 @@ struct KuaishouService {
         if !liveStreamId.isEmpty {
             KuaishouRoomPrime.store(authorId: id, liveStreamId: liveStreamId)
         }
-        return RoomInfo(streamer: streamer, liveStreamId: liveStreamId, candidates: candidates)
+        // 有可播地址就是在播，盖掉风控页的 isLiving=false。
+        if !candidates.isEmpty { streamer.isLive = true }
+        return RoomInfo(streamer: streamer, liveStreamId: liveStreamId,
+                        candidates: candidates, hasAuthor: hasAuthor)
     }
 
     /// 关注快照：房间页拿最新标题/封面/开播状态，拿不到返回 nil 保留原卡片。
     func snapshot(authorId: String) async -> Streamer? {
         guard let info = try? await roomInfo(authorId: authorId) else { return nil }
+        // 房间页被风控（无 author、无播放地址）时状态未知，返回 nil
+        // 保留卡片原状态；照安卓 fetchFollowedStreamerSnapshot 同处理。
+        // 原来这里直接把 isLive 写成 false，关注/最近的快手卡片
+        // 刷新一次就全部变未开播。
+        guard info.hasAuthor || !info.candidates.isEmpty else { return nil }
         var streamer = info.streamer
         streamer.isLive = !info.candidates.isEmpty || !info.liveStreamId.isEmpty
         return streamer
@@ -460,7 +474,15 @@ struct KuaishouService {
             ?? firstURL(author, ["headUrl", "avatar", "avatarUrl"])
         let avatar = firstURL(author, ["headUrl", "avatar", "avatarUrl", "headURL"])
         let viewers = parseCount(liveInfo, ["watchingCount", "viewerCount", "onlineCount", "watchCount"])
-        let living = liveInfo["isLiving"] as? Bool ?? liveInfo["living"] as? Bool
+        // 不能读 liveInfo["living"]：实测首页/分类列表里正在直播的房间
+        // living 和 author.living 都是 false（type="live"、有 caption/
+        // poster/watchingCount），读它卡片就全部显示未开播。安卓
+        // parseRoomItem 同样不读该字段、列表房间直接 isLive=true。
+        // 只有房间页 playList 的 isLiving 可信；列表无此字段，
+        // 而首页/分类列表本身只含直播间，故缺省为直播中。
+        // 搜索结果是裸 author 对象，走 streamer(fromAuthor:)，
+        // 那里的 living 才是开播状态，不受此影响。
+        let living = liveInfo["isLiving"] as? Bool
         return Streamer(platform: .kuaishou, roomId: authorId,
                         name: name.isEmpty ? "快手主播" : name,
                         title: title.isEmpty ? "直播中" : title,

@@ -1053,7 +1053,7 @@ struct DanmakuOverlay: View {
             case "bottom": proxy.size.height * 0.35
             default: proxy.size.height * 0.6
             }
-            let laneCount = min(max(3, Int(areaHeight / laneHeight)), 12)
+            let laneCount = areaHeight.isFinite && laneHeight > 0 ? min(max(3, Int(areaHeight / laneHeight)), 12) : 3
             let topOffset: CGFloat = position == "bottom" ? proxy.size.height * 0.6 : 0
             let velocity = max(proxy.size.width, 1) * 1.2 / CGFloat(min(max(speed, 4), 14))
             TimelineView(.animation(minimumInterval: reduceMotion ? 1 : (savingPower ? 0.5 : nil),

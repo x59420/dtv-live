@@ -38,7 +38,7 @@ enum ThemeStore {
     }
 }
 
-/// 主题页：每张卡上面预览图、下面主题名、右边下载/应用按钮。
+/// 主题页：按壁纸/主题选择规范一行两个预览卡，上面预览图、下面主题名和下载/应用按钮。
 struct ThemeView: View {
     @AppStorage("appTheme") private var appTheme = "system"
     @State private var downloaded = ThemeStore.isDownloaded
@@ -47,9 +47,14 @@ struct ThemeView: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
-                systemCard
-                doraemonCard
+            VStack(spacing: 16) {
+                // 一行两个：两个主题并排预览，和系统壁纸选择一样的网格形态。
+                LazyVGrid(columns: [GridItem(.flexible(), spacing: 16),
+                                    GridItem(.flexible(), spacing: 16)],
+                          alignment: .leading, spacing: 16) {
+                    systemCard
+                    doraemonCard
+                }
                 if let errorText {
                     Text(errorText).font(.footnote).foregroundStyle(.red)
                 }
@@ -65,26 +70,25 @@ struct ThemeView: View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack {
                 RoundedRectangle(cornerRadius: 16).fill(Color(.secondarySystemGroupedBackground))
-                HStack(spacing: 28) {
+                HStack(spacing: 14) {
                     Image(systemName: "house.fill")
                     Image(systemName: "heart.fill")
                     Image(systemName: "clock.fill")
                     Image(systemName: "ellipsis")
                     Image(systemName: "magnifyingglass")
                 }
-                .font(.title2)
+                .font(.title3)
             }
-            .frame(height: 160)
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("系统").font(.headline)
-                    Text("系统 tab 图标和背景").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button(appTheme == "system" ? "使用中" : "应用") { appTheme = "system" }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(appTheme == "system")
+            .frame(height: 120)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("系统").font(.headline)
+                Text("系统 tab 图标和背景").font(.footnote).foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
             }
+            Button(appTheme == "system" ? "使用中" : "应用") { appTheme = "system" }
+                .buttonStyle(.borderedProminent)
+                .disabled(appTheme == "system")
+                .frame(maxWidth: .infinity)
         }
     }
 
@@ -93,20 +97,20 @@ struct ThemeView: View {
     private var doraemonPreviewIcons: some View {
         let items = [("home.png", "天"), ("follow.png", "天"), ("category.png", "开"),
                      ("more.png", "心"), ("search.png", "。")]
-        return HStack(spacing: 24) {
+        return HStack(spacing: 10) {
             ForEach(items, id: \.0) { item in
                 VStack(spacing: 2) {
                     if let ui = ThemeStore.image(item.0) {
                         Image(uiImage: ui).renderingMode(.original)
                             .resizable().scaledToFit()
-                            .frame(width: 28, height: 28)
+                            .frame(width: 20, height: 20)
                     }
                     Text(item.1).font(.caption2)
                 }
             }
         }
-        .padding(.horizontal, 18)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
         .background(.regularMaterial, in: Capsule())
     }
 
@@ -122,27 +126,27 @@ struct ThemeView: View {
                     }
                 }
                 if downloaded {
-                    doraemonPreviewIcons.padding(.bottom, 12)
+                    doraemonPreviewIcons.padding(.bottom, 8)
                 }
             }
-            .frame(height: 160)
+            .frame(height: 120)
             .clipShape(RoundedRectangle(cornerRadius: 16))
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("哆啦A梦").font(.headline)
-                    Text("换 tab 图标、文字（天天开心。）和页面背景").font(.footnote).foregroundStyle(.secondary)
-                }
-                Spacer()
-                if downloading {
-                    ProgressView()
-                } else if !downloaded {
-                    Button("下载") { Task { await download() } }
-                        .buttonStyle(.borderedProminent)
-                } else {
-                    Button(appTheme == "doraemon" ? "使用中" : "应用") { appTheme = "doraemon" }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(appTheme == "doraemon")
-                }
+            VStack(alignment: .leading, spacing: 2) {
+                Text("哆啦A梦").font(.headline)
+                Text("换 tab 图标、文字（天天开心。）和页面背景").font(.footnote).foregroundStyle(.secondary)
+                    .lineLimit(2, reservesSpace: true)
+            }
+            if downloading {
+                ProgressView().frame(maxWidth: .infinity)
+            } else if !downloaded {
+                Button("下载") { Task { await download() } }
+                    .buttonStyle(.borderedProminent)
+                    .frame(maxWidth: .infinity)
+            } else {
+                Button(appTheme == "doraemon" ? "使用中" : "应用") { appTheme = "doraemon" }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(appTheme == "doraemon")
+                    .frame(maxWidth: .infinity)
             }
         }
     }

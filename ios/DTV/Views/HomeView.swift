@@ -562,18 +562,23 @@ struct FollowsView: View {
                 LazyVStack(alignment: .leading, spacing: 20) {
                     if !visiblePinned.isEmpty {
                         // 标题在卡外（分组标题规范）；卡片背景色不变。
+                        // 小标题缩进与最近页系统 List 分组标题一致：
+                        // 卡片边距 16 之外再缩进 20，不贴卡片左边缘。
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("置顶").font(.headline).padding(.horizontal, 16)
+                            Text("置顶").font(.headline).padding(.leading, 36)
                             PinnedAvatarRow(streamers: visiblePinned, editing: editing)
                                 .padding(.vertical, 8)
+                                // 分组卡圆角 16，连续曲率（iOS 规范 squircle）。
                                 .background(Color(.secondarySystemGroupedBackground),
-                                            in: RoundedRectangle(cornerRadius: 16))
+                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 .padding(.horizontal, 16)
                         }
                     }
                     if !visibleItems.isEmpty {
                         VStack(alignment: .leading, spacing: 12) {
-                            Text("全部关注").font(.headline)
+                            // 同置顶标题：容器已有 16 边距，再缩进 20，
+                            // 与最近页系统 List 分组标题对齐。
+                            Text("全部关注").font(.headline).padding(.leading, 20)
                             LazyVGrid(columns: streamerColumns(sizeClass: sizeClass, dynamicType: dynamicType),
                                       spacing: 20) {
                                 ForEach(visibleItems) { streamer in
@@ -628,15 +633,7 @@ struct FollowsView: View {
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {
                 // 编辑是单独按钮（规范 Edit），不与过滤合并成一个胶囊：
-                // 两个独立 ToolbarItem 中间加固定间隔，系统各自成形。
-                if !library.follows.isEmpty || !library.pinned.isEmpty {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button(editing ? "完成" : "编辑") {
-                            withAnimation { editing.toggle() }
-                        }
-                    }
-                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
-                }
+                // 过滤在左、编辑在最右，中间固定间隔，系统各自成形。
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Picker("平台", selection: $filterPlatform) {
@@ -659,6 +656,14 @@ struct FollowsView: View {
                               : "line.3.horizontal.decrease.circle")
                     }
                     .labelStyle(.iconOnly)
+                }
+                if !library.follows.isEmpty || !library.pinned.isEmpty {
+                    ToolbarSpacer(.fixed, placement: .topBarTrailing)
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button(editing ? "完成" : "编辑") {
+                            withAnimation { editing.toggle() }
+                        }
+                    }
                 }
             }
             .overlay {

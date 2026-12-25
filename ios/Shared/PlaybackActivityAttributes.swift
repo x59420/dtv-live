@@ -8,13 +8,24 @@ import Foundation
 public struct PlaybackActivityAttributes: ActivityAttributes, Sendable {
     public struct ContentState: Codable, Hashable, Sendable {
         public var isPlaying: Bool
-        public init(isPlaying: Bool) { self.isPlaying = isPlaying }
+        /// 头像在 App Group 共享区里的文件名。灵动岛/锁屏由 Widget
+        /// 扩展渲染，扩展里 AsyncImage 拉网络图拉不到（真机一直是
+        /// 图标占位），规范做法是主应用下载好小图放共享区，扩展
+        /// 只读本地文件。放 ContentState 是为了头像下载完能 update
+        /// 刷新，不用重建整个活动。
+        public var avatarFileName: String?
+        public init(isPlaying: Bool, avatarFileName: String? = nil) {
+            self.isPlaying = isPlaying
+            self.avatarFileName = avatarFileName
+        }
     }
     public var streamerName: String
     public var title: String
     public var platform: String
     public var roomId: String
-    /// 主播头像（灵动岛/锁屏显示头像，不用封面做背景）；没有时显示图标占位。
+    /// 主播头像地址，只作活动身份比对（头像纠正后重建活动）；
+    /// 灵动岛实际显示的头像走 ContentState.avatarFileName 本地文件，
+    /// 不用封面做背景（黑底是规范）。
     public var avatarURL: String?
     public init(streamerName: String, title: String, platform: String, roomId: String,
                 avatarURL: String? = nil) {
@@ -41,5 +52,15 @@ public struct TogglePlaybackIntent: LiveActivityIntent {
     public func perform() async throws -> some IntentResult {
         NotificationCenter.default.post(name: .dtvTogglePlayback, object: nil)
         return .result()
+    }
+}
+
+/// 灵动岛头像共享区：主应用写、Widget 扩展读，同一 App Group。
+public enum LiveActivityAvatarStore {
+    public static let appGroupID = "group.com.dtvg.dtv"
+    public static func fileURL(fileName: String) -> URL? {
+        FileManager.default
+            .containerURL(forSecurityApplicationGroupIdentifier: appGroupID)?
+            .appendingPathComponent(fileName)
     }
 }
