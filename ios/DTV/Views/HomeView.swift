@@ -8,7 +8,7 @@ struct StreamerRow: View {
         HStack(spacing: 12) {
             CoverImage(streamer: streamer)
                 .frame(width: coverWidth, height: coverWidth * 9 / 16)
-                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .clipShape(DTVRadius.rect(DTVRadius.thumbnail))
             VStack(alignment: .leading, spacing: 4) {
                 Text(streamer.title.isEmpty ? streamer.name : streamer.title)
                     .font(.body.weight(.semibold)).lineLimit(2)
@@ -82,7 +82,7 @@ struct StreamerCard: View {
             CoverImage(streamer: streamer)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .clipShape(DTVRadius.rect(DTVRadius.thumbnail))
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 4) {
                         Circle().fill(streamer.isLive ? .red : .gray).frame(width: 6, height: 6)
@@ -574,7 +574,7 @@ struct FollowsView: View {
                                 .padding(.vertical, 8)
                                 // 分组卡圆角 16，连续曲率（iOS 规范 squircle）。
                                 .background(Color(.secondarySystemGroupedBackground),
-                                            in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                                            in: DTVRadius.rect(DTVRadius.card))
                                 .padding(.horizontal, 16)
                         }
                     }

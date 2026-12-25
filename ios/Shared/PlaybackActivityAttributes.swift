@@ -14,9 +14,14 @@ public struct PlaybackActivityAttributes: ActivityAttributes, Sendable {
         /// 只读本地文件。放 ContentState 是为了头像下载完能 update
         /// 刷新，不用重建整个活动。
         public var avatarFileName: String?
-        public init(isPlaying: Bool, avatarFileName: String? = nil) {
+        /// 直接随状态带过去的小头像（JPEG，≤ 1.8KB）。侧载签名拿不到
+        /// App Group 时共享区文件读不到，靠它保证灵动岛/锁屏一定画出人像；
+        /// 共享区可用时优先用文件（更清晰）。
+        public var avatarData: Data?
+        public init(isPlaying: Bool, avatarFileName: String? = nil, avatarData: Data? = nil) {
             self.isPlaying = isPlaying
             self.avatarFileName = avatarFileName
+            self.avatarData = avatarData
         }
     }
     public var streamerName: String

@@ -46,7 +46,7 @@ private struct DestructiveConfirmationSheet: View {
             .frame(maxWidth: .infinity)
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
-            .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .glassEffect(.regular, in: DTVRadius.rect(DTVRadius.card))
 
             Button(role: .destructive) {
                 action()

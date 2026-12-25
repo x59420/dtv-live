@@ -9,6 +9,25 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - 内容层保留的非玻璃自绘：直播封面圆角缩略图、视频区 ZStack + 弹幕文字层、登录二维码图——都是内容本身，不是界面框架。
 - 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；分类页手搓搜索框改 `.searchable`；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController；圆角统一连续曲率 `.continuous`。
 
+## build 88 六项反馈修复 + 规范复查
+- 搜索：`.searchable(text:isPresented:)` 绑定搜索栏展开态，点关闭/取消收起时
+  把进行中的搜索 `cancel` + 清结果，收起后不再后台继续搜、过几秒把结果顶出来。
+- 圆角：新增 `DTVRadius`（card 16 / thumbnail 12 / icon 8，全部 `.continuous`），
+  封面、卡片、主题预览、平台图标、确认单、浮层 HUD 统一用同一套，散数清零。
+- 分类：左侧一级栏加宽到 128 并按行高自适应，分类名两行完整显示；
+  「全部」改成标准 List 选中行（nil 选择，系统勾）；右侧网格改自适应列
+  （手机两列），格子文字两行居中不截断。
+- 灵动岛头像：除 App Group 共享区文件外，再压一张 56px JPEG（≤1.4KB）随
+  `ContentState.avatarData` 带过去；侧载签名拿不到 App Group 时 Widget 也能画出人像；
+  拉图失败清 key 允许下次重试。
+- 播放控件点击无效：根因是控件条 `glassEffect(.interactive())` 吃掉子按钮点按 +
+  整块视频区父级手势抢点击。现在手势只挂在画面层，控件条改回 `.glassEffect(.regular)`；
+  HLS（AVPlayer）不再显示点了没反应的小窗按钮（离开应用自动小窗）。
+- 只出声没画面：VLC 视图未上屏/零尺寸时先不绑 drawable 起 vout（重试到上屏为止）；
+  看门狗发现「在出声但无视频尺寸」3 秒后重绑 drawable 起 vout 重试。
+  AVPlayer 看门狗：出声无画面时先开回视频轨，再不行重建 item 重试一次；
+  纯音频开关在 item 就绪后重新套一次轨道。
+
 ## build 87 闪退定位 + 规范第三轮
 
 ### 播放闪退（SIGTRAP，起播即崩）

@@ -13,6 +13,8 @@ struct SearchView: View {
     @State private var sections: [PlatformSearchSection] = []
     @State private var loading = false
     @State private var searched = false
+    /// 搜索栏是否处于激活状态：点关闭/取消收起搜索栏时把进行中的搜索一起停掉。
+    @State private var searchPresented = false
     @State private var path: [Streamer] = []
     @State private var searchTask: Task<Void, Never>?
     @State private var generation = 0
@@ -159,7 +161,8 @@ struct SearchView: View {
             .themedPageBackground()
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
-            .searchable(text: $keyword, prompt: "搜索五平台主播/标题")
+            .searchable(text: $keyword, isPresented: $searchPresented,
+                        prompt: "搜索五平台主播/标题")
             .searchToolbarBehavior(.minimize)
             // 不用 searchSuggestions：它会在搜索框下多渲染一条黑底建议条，
             // 和页面里的搜索历史列表重复。历史只留列表一处。
@@ -190,6 +193,14 @@ struct SearchView: View {
             .onAppear { douyinLoggedIn = LoginService.shared.hasLogin(.douyin) }
             .onChange(of: keyword) { _, value in
                 if value.isEmpty { clearResults() }
+            }
+            .onChange(of: searchPresented) { _, presented in
+                // 点关闭/取消收起搜索栏：正在跑的搜索一并停掉，
+                // 不许收起来之后还在后台继续搜、过几秒把结果顶出来。
+                if !presented, path.isEmpty {
+                    keyword = ""
+                    clearResults()
+                }
             }
             .onDisappear {
                 // 离开搜索页清空关键词与结果；推入播放页时 path 非空，不清，
@@ -301,13 +312,13 @@ struct CompactRecentRow: View {
                     AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary)
+                        DTVRadius.rect(DTVRadius.thumbnail).fill(.quaternary)
                             .overlay { Image(systemName: "play.rectangle").foregroundStyle(.secondary) }
                     }
                 }
                 .frame(width: coverWidth, height: coverWidth * 9 / 16)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .clipShape(DTVRadius.rect(DTVRadius.thumbnail))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     StreamerAvatar(streamer: streamer)

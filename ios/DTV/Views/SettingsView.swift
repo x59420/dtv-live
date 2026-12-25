@@ -426,7 +426,7 @@ struct MoreView: View {
                     .font(.body.weight(.semibold))
                     .foregroundStyle(platform == .huya ? Color.black : Color.white)
                     .frame(width: 30, height: 30)
-                    .background(color(platform), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                    .background(color(platform), in: DTVRadius.rect(DTVRadius.icon))
                     .accessibilityHidden(true)
                 Text("\(platform.rawValue)账号")
                 Spacer()

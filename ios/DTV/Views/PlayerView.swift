@@ -311,25 +311,43 @@ struct PlayerView: View {
     /// 视频固定顶部：弹幕飘屏 + 一套浮动玻璃控件，点按显隐自动隐藏。
     private var videoArea: some View {
         ZStack {
-            Color.black
-            switch engine.kind {
-            case .avPlayer:
-                if let player = engine.avPlayer {
-                    AVPlayerControllerView(player: player)
-                } else if error == nil {
+            // 画面层单独一组：单击显隐、双击暂停、上下滑调亮度/音量的手势
+            // 只挂在画面这一层。挂到整个 ZStack 上会被外层手势抢走
+            // 控件条按钮的点按（实测只有系统 Menu 的画质还能点）。
+            ZStack {
+                Color.black
+                switch engine.kind {
+                case .avPlayer:
+                    if let player = engine.avPlayer {
+                        AVPlayerControllerView(player: player)
+                    } else if error == nil {
+                        ProgressView().tint(.white)
+                    }
+                case .vlc:
+                    #if canImport(VLCKit)
+                    if let player = engine.vlcPlayer {
+                        VLCPlayerView(player: player, engine: engine)
+                    } else {
+                        ProgressView().tint(.white)
+                    }
+                    #else
                     ProgressView().tint(.white)
+                    #endif
                 }
-            case .vlc:
-                #if canImport(VLCKit)
-                if let player = engine.vlcPlayer {
-                    VLCPlayerView(player: player, engine: engine)
-                } else {
-                    ProgressView().tint(.white)
-                }
-                #else
-                ProgressView().tint(.white)
-                #endif
             }
+            .contentShape(Rectangle())
+            .gesture(
+                TapGesture(count: 2).onEnded { doubleTapTogglePlay() }
+                    .exclusively(before: TapGesture(count: 1).onEnded {
+                        withAnimation { controlsVisible.toggle() }
+                        if controlsVisible { scheduleHideControls() }
+                    })
+            )
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 12)
+                    .onChanged { handleAdjustDrag($0) }
+                    .onEnded { _ in endAdjustDrag() }
+            )
             if danmakuEnabled, !audioOnly {
                 DanmakuOverlay(messages: visibleDanmaku,
                                roomKey: "\(current.platform.rawValue)-\(current.roomId)")
@@ -389,7 +407,7 @@ struct PlayerView: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16).padding(.vertical, 12)
-                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .glassEffect(.regular, in: DTVRadius.rect(DTVRadius.card))
                 .allowsHitTesting(false)
             }
             if let playPauseFlash {
@@ -421,7 +439,6 @@ struct PlayerView: View {
         .aspectRatio(videoRatio, contentMode: .fit)
         .frame(maxWidth: .infinity, maxHeight: isFullscreen ? .infinity : nil)
         .clipped()
-        .contentShape(Rectangle())
         .onGeometryChange(for: CGSize.self, of: { $0.size }, action: { videoSize = $0 })
         .background {
             // 隐藏的系统音量视图：右半屏滑动靠它改系统音量，
@@ -430,18 +447,6 @@ struct PlayerView: View {
                 .frame(width: 1, height: 1).opacity(0.01)
                 .accessibilityHidden(true)
         }
-        .gesture(
-            TapGesture(count: 2).onEnded { doubleTapTogglePlay() }
-                .exclusively(before: TapGesture(count: 1).onEnded {
-                    withAnimation { controlsVisible.toggle() }
-                    if controlsVisible { scheduleHideControls() }
-                })
-        )
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { handleAdjustDrag($0) }
-                .onEnded { _ in endAdjustDrag() }
-        )
     }
 
     /// 礼物/进场/醒目留言小提示：视频左下最近 3 条；普通 5 秒淡出，
@@ -540,7 +545,12 @@ struct PlayerView: View {
                 danmakuEnabled.toggle()
                 scheduleHideControls()
             }
-            barButton("小窗", "pip") { engine.startPiP() }
+            // 小窗：只有 VLC（FLV）这条走视频通话小窗能手动起；
+            // HLS 的 AVPlayerViewController 是离开应用时自动小窗，
+            // 这里不放一颗点了没反应的按钮。
+            if engine.kind == .vlc {
+                barButton("小窗", "pip") { engine.startPiP() }
+            }
             barButton("播放设置", "slider.horizontal.3") { showSettings = true }
             barButton(isFullscreen ? "退出全屏" : "全屏",
                       isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
@@ -551,7 +561,7 @@ struct PlayerView: View {
         .foregroundStyle(.white)
         .frame(height: 44)
         .padding(.horizontal, 6)
-        .glassEffect(.regular.interactive(), in: Capsule())
+        .glassEffect(.regular, in: Capsule())
         .padding(.horizontal, 10).padding(.bottom, 8)
     }
 
@@ -599,7 +609,7 @@ struct PlayerView: View {
         }
         .padding(12)
         .background(Color(.secondarySystemGroupedBackground),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    in: DTVRadius.rect(DTVRadius.card))
         .padding(.horizontal)
     }
 

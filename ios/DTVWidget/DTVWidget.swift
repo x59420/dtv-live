@@ -137,7 +137,7 @@ struct DTVPlaybackActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    ActivityAvatar(fileName: context.state.avatarFileName, size: 36)
+                    ActivityAvatar(fileName: context.state.avatarFileName, avatarData: context.state.avatarData, size: 36)
                 }
                 DynamicIslandExpandedRegion(.center) {
                     VStack(alignment: .leading, spacing: 2) {
@@ -155,11 +155,11 @@ struct DTVPlaybackActivity: Widget {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             } compactLeading: {
-                ActivityAvatar(fileName: context.state.avatarFileName, size: 20)
+                ActivityAvatar(fileName: context.state.avatarFileName, avatarData: context.state.avatarData, size: 20)
             } compactTrailing: {
                 Image(systemName: context.state.isPlaying ? "pause.fill" : "play.fill")
             } minimal: {
-                ActivityAvatar(fileName: context.state.avatarFileName, size: 20)
+                ActivityAvatar(fileName: context.state.avatarFileName, avatarData: context.state.avatarData, size: 20)
             }
             .widgetURL(deepLink(context.attributes))
         }
@@ -184,12 +184,23 @@ struct DTVPlaybackActivity: Widget {
 /// 头像+主播名+标题+播放暂停控件，直播没有进度控件）。
 struct ActivityAvatar: View {
     var fileName: String?
+    /// 随状态带过来的小头像：App Group 读不到文件时用它兜底。
+    var avatarData: Data? = nil
     var size: CGFloat
+    private var image: UIImage? {
+        if let fileName,
+           let url = LiveActivityAvatarStore.fileURL(fileName: fileName),
+           let shared = UIImage(contentsOfFile: url.path) {
+            return shared
+        }
+        if let avatarData {
+            return UIImage(data: avatarData)
+        }
+        return nil
+    }
     var body: some View {
         Group {
-            if let fileName,
-               let url = LiveActivityAvatarStore.fileURL(fileName: fileName),
-               let image = UIImage(contentsOfFile: url.path) {
+            if let image {
                 Image(uiImage: image).resizable().scaledToFill()
             } else {
                 Circle().fill(.quaternary)
@@ -222,7 +233,7 @@ struct PlaybackActivityLockView: View {
     var context: ActivityViewContext<PlaybackActivityAttributes>
     var body: some View {
         HStack(spacing: 10) {
-            ActivityAvatar(fileName: context.state.avatarFileName, size: 40)
+            ActivityAvatar(fileName: context.state.avatarFileName, avatarData: context.state.avatarData, size: 40)
             VStack(alignment: .leading, spacing: 2) {
                 Text(context.attributes.streamerName)
                     .font(.headline).lineLimit(1)

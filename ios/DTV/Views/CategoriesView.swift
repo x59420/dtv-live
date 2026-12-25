@@ -26,7 +26,7 @@ struct CategorySheet: View {
     }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
-    @ScaledMetric(relativeTo: .subheadline) private var parentWidth: CGFloat = 104
+    @ScaledMetric(relativeTo: .body) private var parentWidth: CGFloat = 128
     @State private var categories: [LiveCategory] = []
     @State private var error: String?
     @State private var loading = false
@@ -122,23 +122,36 @@ struct CategorySheet: View {
         .presentationDetents([.large])
     }
 
+    /// 「全部」就是 nil 选择：和一级分类共用同一个选择绑定，
+    /// 标准 List 侧栏 + 系统选中态（勾/底色都由系统画），不再放一颗自绘按钮。
+    private var parentSelection: Binding<String?> {
+        Binding(
+            get: { selectedParentId },
+            set: { newValue in
+                if let newValue {
+                    selectedParentId = newValue
+                } else {
+                    selectedParentId = nil
+                    onSelect(nil, platform)
+                }
+            })
+    }
+
     /// 左侧一级分类：标准 List 侧栏 + 系统选择态，不再手搓选中底色和左侧竖条。
     private var parentList: some View {
-        List(selection: $selectedParentId) {
-            Button {
-                onSelect(nil, platform)
-            } label: {
-                Text("全部")
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
+        List(selection: parentSelection) {
+            Text("全部")
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .tag(String?.none)
             ForEach(visibleParents) { category in
+                // 分类名比栏目宽：允许两行完整显示，不截断成「英雄联…」。
                 Text(category.name)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .tag(Optional(category.id))
-                    .contentShape(Rectangle())
             }
         }
         .listStyle(.sidebar)
@@ -197,13 +210,14 @@ struct CategorySheet: View {
         }
     }
 
-    /// 右侧网格列数：iPad 多列、大字体少列，手机默认三列。
+    /// 右侧网格列数：按可用宽度自适应（手机两列、iPad 多列），
+    /// 每格留够写字宽度，分类名两行完整显示，不再三列挤到截断。
     private var gridColumns: [GridItem] {
-        let count: Int
-        if dynamicType.isAccessibilitySize { count = 2 }
-        else if sizeClass == .regular { count = dynamicType >= .xxLarge ? 4 : 5 }
-        else { count = dynamicType >= .xxLarge ? 2 : 3 }
-        return Array(repeating: GridItem(.flexible(), spacing: 10), count: count)
+        let minWidth: CGFloat
+        if dynamicType.isAccessibilitySize { minWidth = 140 }
+        else if sizeClass == .regular { minWidth = dynamicType >= .xxLarge ? 120 : 96 }
+        else { minWidth = dynamicType >= .xxLarge ? 110 : 84 }
+        return [GridItem(.adaptive(minimum: minWidth), spacing: 10)]
     }
 
     private func childCell(parent: LiveCategory, child: LiveCategory) -> some View {
@@ -242,8 +256,10 @@ struct CategorySheet: View {
         Button(action: action) {
             HStack(spacing: 3) {
                 Text(name)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
                 if selected {
                     Image(systemName: "checkmark").font(.caption.weight(.bold))
                 } else if chevron {
@@ -251,6 +267,7 @@ struct CategorySheet: View {
                 }
             }
             .frame(maxWidth: .infinity, minHeight: 44)
+            .padding(.vertical, 4)
             .contentShape(Rectangle())
         }
     }
