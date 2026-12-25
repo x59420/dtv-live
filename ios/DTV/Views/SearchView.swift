@@ -138,6 +138,7 @@ struct SearchView: View {
                                     Text("\(displayedFailedPlatforms.map(\.rawValue).joined(separator: "、"))搜索失败，其他平台结果不受影响")
                                     Spacer()
                                     Button("重试") { startSearch() }
+                                        .buttonStyle(.glass).controlSize(.small)
                                 }
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
@@ -145,6 +146,7 @@ struct SearchView: View {
                         }
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
                         }
+                        .refreshable { await search() }
                     }
                 } else if !searched && !history.isEmpty {
                     List {
@@ -170,7 +172,7 @@ struct SearchView: View {
             .themedPageBackground()
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
-            .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索五平台主播/标题")
+            .searchable(text: $keyword, prompt: "搜索五平台主播/标题")
             .searchToolbarBehavior(.minimize)
             // 不用 searchSuggestions：它会在搜索框下多渲染一条黑底建议条，
             // 和页面里的搜索历史列表重复。历史只留列表一处。
@@ -188,6 +190,7 @@ struct SearchView: View {
                     } label: {
                         Label("切换平台", systemImage: "rectangle.stack")
                     }
+                    .labelStyle(.iconOnly)
                     .accessibilityLabel("切换平台，当前\(selectedPlatform?.rawValue ?? "全部")")
                 }
                 if !history.isEmpty && resultSections.isEmpty && !searched {
@@ -311,13 +314,13 @@ struct CompactRecentRow: View {
                     AsyncImage(url: streamer.coverURL ?? streamer.avatarURL) { image in
                         image.resizable().scaledToFill()
                     } placeholder: {
-                        RoundedRectangle(cornerRadius: 8).fill(.quaternary)
+                        RoundedRectangle(cornerRadius: 8, style: .continuous).fill(.quaternary)
                             .overlay { Image(systemName: "play.rectangle").foregroundStyle(.secondary) }
                     }
                 }
                 .frame(width: coverWidth, height: coverWidth * 9 / 16)
                 .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 4) {
                     StreamerAvatar(streamer: streamer)
@@ -449,6 +452,7 @@ struct LibraryView: View {
             }
             .themedPageBackground()
             .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
+            .searchToolbarBehavior(.minimize)
             .navigationTitle(kind == .recent ? "最近" : "关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {

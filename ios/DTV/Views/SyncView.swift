@@ -613,6 +613,7 @@ struct SyncView: View {
                 }
             }
             .navigationTitle("数据同步")
+            .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) { Button("完成") { self.dismiss() } }
             }
@@ -774,7 +775,6 @@ struct SyncView: View {
                 } label: {
                     Label("开始局域网共享", systemImage: "wifi")
                 }
-                EmptyView()
             }
         }
     }
@@ -793,19 +793,17 @@ struct SyncView: View {
             }
             .disabled(searching || importing)
             ForEach(peers) { peer in
-                HStack {
-                    Button {
-                        Task { await self.importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
-                    } label: {
-                        Label(peer.name, systemImage: "iphone")
-                    }
-                    Spacer()
+                Button {
+                    Task { await self.importFrom(baseUrl: peer.baseUrl, token: peer.token ?? LanSync.defaultToken) }
+                } label: {
+                    Label(peer.name, systemImage: "iphone")
+                }
+                .disabled(importing)
+                .swipeActions {
                     Button("互推我的关注") {
                         Task { await self.pushTo(peer: peer) }
                     }
-                    .font(.footnote)
                 }
-                .disabled(importing)
             }
         }
         Section {

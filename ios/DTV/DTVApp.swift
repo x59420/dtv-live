@@ -78,6 +78,8 @@ struct RootView: View {
         .background { themedBackground }
         .scrollContentBackground(doraemon ? .hidden : .automatic)
         .tabViewStyle(.sidebarAdaptable)
+        // iOS 27：滚动时系统自动收起底栏（液态玻璃标准行为）。
+        .tabBarMinimizeBehavior(.onScrollDown)
         .task { await LoginService.shared.refreshDouyuCookie() }
         .tint(doraemon ? doraemonBlue : .blue)
         .onAppear { applyPendingTab() }
@@ -96,7 +98,7 @@ struct RootView: View {
             }
         }
         .sheet(item: $deepLinkStreamer) { streamer in
-            NavigationStack { PlayerView(streamer: streamer) }
+            NavigationStack { PlayerView(streamer: streamer, modal: true) }
         }
     }
 

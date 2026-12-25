@@ -8,7 +8,7 @@ struct StreamerRow: View {
         HStack(spacing: 12) {
             CoverImage(streamer: streamer)
                 .frame(width: coverWidth, height: coverWidth * 9 / 16)
-                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
             VStack(alignment: .leading, spacing: 4) {
                 Text(streamer.title.isEmpty ? streamer.name : streamer.title)
                     .font(.body.weight(.semibold)).lineLimit(2)
@@ -82,7 +82,7 @@ struct StreamerCard: View {
             CoverImage(streamer: streamer)
                 .aspectRatio(16 / 9, contentMode: .fit)
                 .frame(maxWidth: .infinity)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(alignment: .topLeading) {
                     HStack(spacing: 4) {
                         Circle().fill(streamer.isLive ? .red : .gray).frame(width: 6, height: 6)
@@ -250,7 +250,7 @@ struct HomeView: View {
                     ProgressView().padding()
                 } else if loadMoreError != nil, !items.isEmpty {
                     Button("加载更多失败，点按重试") { Task { await loadMore() } }
-                        .font(.footnote).padding()
+                        .buttonStyle(.glass).controlSize(.small).padding()
                 }
             }
             .themedPageBackground()
@@ -265,6 +265,7 @@ struct HomeView: View {
                     } label: {
                         Label("切换平台", systemImage: "rectangle.stack")
                     }
+                    .labelStyle(.iconOnly)
                     .accessibilityLabel("切换平台，当前\(platform.rawValue)")
                 }
                 ToolbarItemGroup(placement: .topBarTrailing) {
@@ -308,7 +309,7 @@ struct HomeView: View {
                 .presentationDetents([.medium])
             }
             .sheet(item: $openedStreamer) { streamer in
-                NavigationStack { PlayerView(streamer: streamer) }
+                NavigationStack { PlayerView(streamer: streamer, modal: true) }
             }
             .sheet(isPresented: $showCategories) {
                 CategorySheet(platform: platform, current: selectedCategory) { selection, chosen in
@@ -630,6 +631,7 @@ struct FollowsView: View {
             }
             .themedPageBackground()
             .searchable(text: $filterText, prompt: "过滤主播/标题/备注")
+            .searchToolbarBehavior(.minimize)
             .navigationTitle("关注")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .toolbar {

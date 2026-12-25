@@ -63,13 +63,13 @@ struct ThemeView: View {
         }
         .navigationTitle("主题")
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbarVisibility(.hidden, for: .tabBar)
     }
 
     private var systemCard: some View {
         VStack(alignment: .leading, spacing: 12) {
             ZStack {
-                RoundedRectangle(cornerRadius: 16).fill(Color(.secondarySystemGroupedBackground))
+                RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground))
                 HStack(spacing: 14) {
                     Image(systemName: "house.fill")
                     Image(systemName: "heart.fill")
@@ -121,7 +121,7 @@ struct ThemeView: View {
                     Image(uiImage: ui).resizable().scaledToFill()
                 } else {
                     ZStack {
-                        RoundedRectangle(cornerRadius: 16).fill(Color(.secondarySystemGroupedBackground))
+                        RoundedRectangle(cornerRadius: 16, style: .continuous).fill(Color(.secondarySystemGroupedBackground))
                         Image(systemName: "photo").font(.largeTitle).foregroundStyle(.secondary)
                     }
                 }
@@ -130,7 +130,7 @@ struct ThemeView: View {
                 }
             }
             .frame(height: 120)
-            .clipShape(RoundedRectangle(cornerRadius: 16))
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             VStack(alignment: .leading, spacing: 2) {
                 Text("哆啦A梦").font(.headline)
                 Text("换 tab 图标、文字（天天开心。）和页面背景").font(.footnote).foregroundStyle(.secondary)

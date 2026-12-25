@@ -67,8 +67,8 @@ struct CategorySheet: View {
             }
             .navigationTitle("\(platform.rawValue)分类")
             .navigationBarTitleDisplayMode(.inline)
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "搜索分类")
+            .searchable(text: $query, prompt: "搜索分类")
+            .searchToolbarBehavior(.minimize)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Menu {
@@ -78,9 +78,10 @@ struct CategorySheet: View {
                     } label: {
                         Label("切换平台", systemImage: "rectangle.stack")
                     }
+                    .labelStyle(.iconOnly)
                     .accessibilityLabel("切换平台，当前\(platform.rawValue)")
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .topBarTrailing) { Button("取消") { dismiss() } }
             }
             .overlay {
                 if loading && categories.isEmpty {
@@ -252,13 +253,13 @@ struct CategorySheet: View {
                 }
             }
             .foregroundStyle(selected ? Color.accentColor : .primary)
-            .frame(maxWidth: .infinity, minHeight: 40)
+            .frame(maxWidth: .infinity, minHeight: 44)
             .padding(.horizontal, 4)
             .background(selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 10))
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             .overlay {
                 if selected {
-                    RoundedRectangle(cornerRadius: 10)
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
                         .stroke(Color.accentColor, lineWidth: 1)
                 }
             }

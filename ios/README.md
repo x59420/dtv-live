@@ -9,6 +9,15 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - 内容层保留的非玻璃自绘：直播封面圆角缩略图、视频区 ZStack + 弹幕文字层、登录二维码图——都是内容本身，不是界面框架。
 - 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；分类页手搓搜索框改 `.searchable`；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController；圆角统一连续曲率 `.continuous`。
 
+## build 86 规范第二轮
+- 搜索栏统一用工具栏集成形态（去掉旧的 `.navigationBarDrawer` 手搓抽屉位置），`.searchToolbarBehavior(.minimize)` 在搜索页/分类页/关注页/最近页全部生效。
+- 底栏加 `.tabBarMinimizeBehavior(.onScrollDown)`（iOS 27 滚动自动收起液态玻璃底栏）；子页隐藏底栏统一 `.toolbarVisibility(.hidden, for: .tabBar)`。
+- 触控区补齐 44pt：播放页控件条图标按钮由 34x38 放大到 44x44，控件条用 `.glassEffect(.regular.interactive())`；分类格子最小高度 40→44。
+- 其余圆角全部补 `.continuous`（封面、平台图标、主题预览、分类格子、最近行）；醒目留言由手搓橙底改 `.glassEffect(.regular.tint(.orange))`。
+- 去掉列表行里手搓的 `chevron.right`（数据同步行、账号行），平台图标黄色底改黑图标保证对比度；数据同步页补 inline 标题、局域网设备行改标准 swipeActions。
+- 弹层打开的播放页（深链 / 粘贴链接）导航栏左上角补标准「关闭」按钮，不再只能手势下滑；搜索失败/加载更多失败按钮改系统玻璃样式；搜索结果补下拉重新搜索。
+- 亮度调节改用前台窗口场景的屏幕（`UIScreen.main` 在 iOS 26 起废弃）。
+
 ## build 85 闪退加固
 - 弹幕 WebSocket 握手状态加锁：continuation 只恢复一次（之前 delegate 后台队列与主执行器竞态，可能重复恢复/漏恢复直接崩）；连接失败早于 `waitOpen` 到达时立刻抛出，不再挂起。
 - TARS/JCE 解析（`TarsInput`）与抖音 protobuf（`DouyinProto.Reader`）对不可信长度/计数加边界与负数保护（`0..<负数` 会当场 trap），不再越界闪退。

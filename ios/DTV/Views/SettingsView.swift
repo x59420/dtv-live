@@ -380,12 +380,7 @@ struct MoreView: View {
                         Label("设置", systemImage: "gearshape")
                     }
                     Button { showSync = true } label: {
-                        HStack {
-                            Label("数据同步（导入 / 共享）", systemImage: "arrow.triangle.2.circlepath")
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                        }
+                        Label("数据同步（导入 / 共享）", systemImage: "arrow.triangle.2.circlepath")
                     }
                     .foregroundStyle(.primary)
                     Button(role: .destructive) { confirmClearCache = true } label: {
@@ -433,15 +428,14 @@ struct MoreView: View {
         Button { loginPlatform = platform } label: {
             HStack(spacing: 12) {
                 Image(systemName: icon(platform))
-                    .font(.body.weight(.semibold)).foregroundStyle(.white)
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(platform == .huya ? Color.black : Color.white)
                     .frame(width: 30, height: 30)
-                    .background(color(platform), in: RoundedRectangle(cornerRadius: 7))
+                    .background(color(platform), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
                     .accessibilityHidden(true)
                 Text("\(platform.rawValue)账号")
                 Spacer()
                 Text(status(platform)).foregroundStyle(.secondary)
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
             }
         }
         .foregroundStyle(.primary)

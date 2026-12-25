@@ -6,6 +6,9 @@ import UIKit
 
 struct PlayerView: View {
     let streamer: Streamer
+    /// 以弹层方式打开（深链 / 粘贴链接）时，导航栏左上角给关闭按钮。
+    var modal = false
+    @Environment(\.dismiss) private var dismiss
     @Environment(LibraryStore.self) private var library
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
@@ -57,9 +60,17 @@ struct PlayerView: View {
     private struct DragAdjust { let kind: AdjustKind; let startValue: CGFloat }
     private struct AdjustIndicator { let kind: AdjustKind; let value: CGFloat }
 
-    init(streamer: Streamer) {
+    init(streamer: Streamer, modal: Bool = false) {
         self.streamer = streamer
+        self.modal = modal
         _current = State(initialValue: streamer)
+    }
+
+    /// 当前窗口所在屏幕：iOS 26 起 UIScreen.main 废弃，按前台窗口场景取屏。
+    private var activeScreen: UIScreen? {
+        UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first { $0.activationState == .foregroundActive }?.screen
     }
 
     private var currentLine: PlaybackLine? { options?.line(lineId) }
@@ -129,8 +140,15 @@ struct PlayerView: View {
         .ignoresSafeArea(edges: isFullscreen ? .all : [])
         .navigationTitle(current.name)
         .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.hidden, for: .tabBar)
+        .toolbarVisibility(.hidden, for: .tabBar)
         .toolbar(isFullscreen ? .hidden : .visible, for: .navigationBar)
+        .toolbar {
+            if modal {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("关闭") { dismiss() }
+                }
+            }
+        }
         .statusBarHidden(isFullscreen)
         .sheet(isPresented: $showSettings) {
             NavigationStack {
@@ -274,7 +292,7 @@ struct PlayerView: View {
         }
         .onDisappear {
             // 亮度手势只在播放页内生效，离开恢复进页前的系统亮度。
-            if let originalBrightness { UIScreen.main.brightness = originalBrightness }
+            if let originalBrightness { activeScreen?.brightness = originalBrightness }
             originalBrightness = nil
             recoveryTask?.cancel(); recoveryTask = nil
             sleepTask?.cancel(); sleepTask = nil
@@ -466,24 +484,33 @@ struct PlayerView: View {
         .font(.caption.weight(.semibold)).foregroundStyle(.white)
         .padding(.horizontal, 10).padding(.vertical, 6)
         if notice.kind == .superChat {
-            row.background(Color.orange.opacity(0.9), in: Capsule())
+            row.glassEffect(.regular.tint(.orange), in: Capsule())
         } else {
             row.glassEffect(.regular, in: Capsule())
         }
     }
 
+    /// 控件条图标按钮：统一 44pt 触控区（HIG 最小点按尺寸）+ 系统图标样式。
+    private func barButton(_ title: String, _ systemImage: String,
+                           action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .labelStyle(.iconOnly)
+                .frame(width: 44, height: 44)
+                .contentShape(Rectangle())
+        }
+    }
+
     private var controlsBar: some View {
-        // 胶囊矮版：图标按钮 34x38、间距收紧。
+        // 胶囊控件条：图标按钮 44pt 触控区（HIG 最小点按尺寸），间距收紧。
         // 控件条只显示清晰度文字，线路在播放设置里选；
         // 清晰度限宽截断，整条不许被长文字撑出屏幕。
-        HStack(spacing: 2) {
-            Button(engine.isPlaying ? "暂停" : "播放",
-                   systemImage: engine.isPlaying ? "pause.fill" : "play.fill") {
+        HStack(spacing: 0) {
+            barButton(engine.isPlaying ? "暂停" : "播放",
+                      engine.isPlaying ? "pause.fill" : "play.fill") {
                 engine.togglePlay()
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly)
-            .frame(width: 34, height: 38)
             if let line = currentLine, !line.qualities.isEmpty {
                 Menu {
                     Picker("画质", selection: qualityBinding) {
@@ -495,38 +522,34 @@ struct PlayerView: View {
                         .lineLimit(1)
                         .truncationMode(.tail)
                         .frame(maxWidth: 76)
+                        .frame(height: 44)
+                        .contentShape(Rectangle())
                 }
-                .frame(height: 38)
                 .layoutPriority(1)
                 .disabled(switching)
             }
             Spacer(minLength: 4)
-            Button("发弹幕", systemImage: "paperplane") {
+            barButton("发弹幕", "paperplane") {
                 showSendDanmaku = true
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly).frame(width: 34, height: 38)
-            Button(danmakuEnabled ? "关弹幕" : "开弹幕",
-                   systemImage: danmakuEnabled ? "captions.bubble.fill" : "captions.bubble") {
+            barButton(danmakuEnabled ? "关弹幕" : "开弹幕",
+                      danmakuEnabled ? "captions.bubble.fill" : "captions.bubble") {
                 danmakuEnabled.toggle()
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly).frame(width: 34, height: 38)
-            Button("小窗", systemImage: "pip") { engine.startPiP() }
-                .labelStyle(.iconOnly).frame(width: 34, height: 38)
-            Button("播放设置", systemImage: "slider.horizontal.3") { showSettings = true }
-                .labelStyle(.iconOnly).frame(width: 34, height: 38)
-            Button(isFullscreen ? "退出全屏" : "全屏",
-                   systemImage: isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
+            barButton("小窗", "pip") { engine.startPiP() }
+            barButton("播放设置", "slider.horizontal.3") { showSettings = true }
+            barButton(isFullscreen ? "退出全屏" : "全屏",
+                      isFullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right") {
                 setFullscreen(!isFullscreen)
                 scheduleHideControls()
             }
-            .labelStyle(.iconOnly).frame(width: 34, height: 38)
         }
         .foregroundStyle(.white)
-        .frame(height: 38)
+        .frame(height: 44)
         .padding(.horizontal, 6)
-        .glassEffect(.regular, in: Capsule())
+        .glassEffect(.regular.interactive(), in: Capsule())
         .padding(.horizontal, 10).padding(.bottom, 8)
     }
 
@@ -598,6 +621,7 @@ struct PlayerView: View {
                 ProgressView().frame(maxWidth: .infinity)
             } else if recommendationLoadMoreError != nil {
                 Button("加载更多失败，点按重试") { Task { await loadMoreRecommendations() } }
+                    .buttonStyle(.glass).controlSize(.small)
                     .frame(maxWidth: .infinity)
             }
         }
@@ -627,10 +651,10 @@ struct PlayerView: View {
             guard abs(value.translation.height) > abs(value.translation.width) else { return }
             let kind: AdjustKind = value.startLocation.x < videoSize.width / 2 ? .brightness : .volume
             let current: CGFloat = kind == .brightness
-                ? UIScreen.main.brightness
+                ? (activeScreen?.brightness ?? 0.5)
                 : CGFloat(AVAudioSession.sharedInstance().outputVolume)
             if kind == .brightness, originalBrightness == nil {
-                originalBrightness = UIScreen.main.brightness
+                originalBrightness = activeScreen?.brightness
             }
             // 锁定前手指已经滑了一段，把这段算进起点，数值不跳。
             dragAdjust = DragAdjust(kind: kind,
@@ -639,7 +663,7 @@ struct PlayerView: View {
         guard let dragAdjust else { return }
         let newValue = min(max(dragAdjust.startValue - value.translation.height / range, 0), 1)
         switch dragAdjust.kind {
-        case .brightness: UIScreen.main.brightness = newValue
+        case .brightness: activeScreen?.brightness = newValue
         case .volume: volumeControl.setVolume(Float(newValue))
         }
         indicatorTask?.cancel()
