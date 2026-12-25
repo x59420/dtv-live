@@ -700,8 +700,12 @@ struct PlayerView: View {
     private func applyOrientation() {
         let landscape = isFullscreen && engine.videoAspect > 1
         let mask: UIInterfaceOrientationMask = landscape ? .landscape : .portrait
+        // 方向没变就不发请求：重复/退后台时发 requestGeometryUpdate 容易踩
+        // UIKit 的场景断言。只在真的换方向、且场景在前台时才动。
+        guard AppDelegate.orientationMask != mask else { return }
         AppDelegate.orientationMask = mask
         for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            guard scene.activationState == .foregroundActive else { continue }
             scene.keyWindow?.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
         }

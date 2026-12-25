@@ -234,8 +234,10 @@ final class PlayerEngine {
         if let pending = pendingVLC {
             pendingVLC = nil
             startVLC(pending)
-        } else if isNewDrawable, player.media != nil {
+        } else if isNewDrawable, player.media != nil, isPlaying {
             // drawable 换了新 view：强制重播让 vout 建在新 view 上。
+            // 必须带 isPlaying：stop() 里关小窗会再走一次 attach，
+            // 没有这个条件会在停播后又被重新起播（退出播放页还出声）。
             let media = player.media
             player.stop()
             player.media = media
@@ -347,9 +349,9 @@ final class PlayerEngine {
         guard !remoteConfigured else { return }
         remoteConfigured = true
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget(Self.remoteHandler { [weak self] in self?.resume() })
-        center.pauseCommand.addTarget(Self.remoteHandler { [weak self] in self?.pause() })
-        center.togglePlayPauseCommand.addTarget(Self.remoteHandler { [weak self] in self?.togglePlay() })
+        center.playCommand.addTarget(handler: Self.remoteHandler { [weak self] in self?.resume() })
+        center.pauseCommand.addTarget(handler: Self.remoteHandler { [weak self] in self?.pause() })
+        center.togglePlayPauseCommand.addTarget(handler: Self.remoteHandler { [weak self] in self?.togglePlay() })
         // 直播没有切歌/进度，关掉免得锁屏出现点了没反应的按钮。
         center.nextTrackCommand.isEnabled = false
         center.previousTrackCommand.isEnabled = false
