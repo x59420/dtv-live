@@ -150,7 +150,6 @@ struct KuaishouService {
     /// 也容忍裸 subId（按综合 non-gameboard 处理）。
     func categoryRooms(childId: String, page: Int) async throws -> [Streamer] {
         let parts = childId.split(separator: "|").map(String.init)
-        let type = parts.count >= 3 ? (Int(parts[0]) ?? 7) : 7
         let subId = parts.count >= 3 ? parts[1] : childId
         // 上游 focuslive：live_api/gameboard|non-gameboard/list（无 category 段），
         // 按子分类 id 长度选 board（<7 游戏类），参数 filterType/pageSize/gameId/page。

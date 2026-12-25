@@ -99,7 +99,6 @@ struct PlatformService {
     }
 
     func search(_ platform: Platform, keyword: String) async throws -> [Streamer] {
-        let query = keyword.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? keyword
         switch platform {
         case .bilibili:
             return try await bilibiliSearch(keyword: keyword)

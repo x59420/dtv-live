@@ -269,7 +269,8 @@ enum LanSync {
             var hostname = [CChar](repeating: 0, count: Int(NI_MAXHOST))
             if getnameinfo(address, socklen_t(address.pointee.sa_len),
                            &hostname, socklen_t(hostname.count), nil, 0, NI_NUMERICHOST) == 0 {
-                let ip = String(cString: hostname)
+                let ip = String(decoding: hostname.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) },
+                                as: UTF8.self)
                 if ip != "127.0.0.1" { hosts.append(ip) }
             }
         }

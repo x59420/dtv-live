@@ -1171,6 +1171,9 @@ struct DanmakuOverlay: View {
 
 /// 系统音量控制：持有隐藏的 MPVolumeView，滑动时改它的 slider，
 /// 系统音量随之变化且不弹系统 HUD。引用不进观察状态，不触发重绘。
+/// 标 @MainActor：里面碰的是 UIKit（slider 的 setValue/sendActions），
+/// 之前是普通类，Swift 6 下报「非隔离上下文访问主线程属性」告警。
+@MainActor
 final class SystemVolumeControl {
     weak var volumeView: MPVolumeView?
 
