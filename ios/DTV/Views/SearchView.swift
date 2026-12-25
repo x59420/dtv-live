@@ -171,10 +171,25 @@ struct SearchView: View {
             .navigationTitle("搜索")
             .navigationDestination(for: Streamer.self) { PlayerView(streamer: $0) }
             .searchable(text: $keyword, placement: .navigationBarDrawer(displayMode: .always), prompt: "搜索五平台主播/标题")
+            .searchToolbarBehavior(.minimize)
             // 不用 searchSuggestions：它会在搜索框下多渲染一条黑底建议条，
             // 和页面里的搜索历史列表重复。历史只留列表一处。
             .onSubmit(of: .search) { startSearch() }
             .toolbar {
+                // 全平台入口：规范放导航栏左上角，Menu 里 Picker 选平台（带选中勾）。
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("平台", selection: $selectedPlatform) {
+                            Text("全部").tag(Platform?.none)
+                            ForEach(Self.segmentedPlatforms) { platform in
+                                Text(platform.rawValue).tag(Platform?.some(platform))
+                            }
+                        }
+                    } label: {
+                        Label("切换平台", systemImage: "rectangle.stack")
+                    }
+                    .accessibilityLabel("切换平台，当前\(selectedPlatform?.rawValue ?? "全部")")
+                }
                 if !history.isEmpty && resultSections.isEmpty && !searched {
                     ToolbarItem(placement: .topBarTrailing) {
                         clearHistoryButton

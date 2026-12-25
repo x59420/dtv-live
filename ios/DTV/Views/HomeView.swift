@@ -90,7 +90,7 @@ struct StreamerCard: View {
                     }
                     .font(.caption2.weight(.semibold))
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(.ultraThinMaterial, in: Capsule())
+                    .glassEffect(.regular, in: Capsule())
                     .padding(8)
                 }
             Text(streamer.title.isEmpty ? streamer.name : streamer.title)
@@ -311,7 +311,8 @@ struct HomeView: View {
                 NavigationStack { PlayerView(streamer: streamer) }
             }
             .sheet(isPresented: $showCategories) {
-                CategorySheet(platform: platform, current: selectedCategory) { selection in
+                CategorySheet(platform: platform, current: selectedCategory) { selection, chosen in
+                    platform = chosen
                     selectedCategory = selection
                     showCategories = false
                 }
@@ -499,7 +500,7 @@ private struct PinnedAvatarItem: View {
                     Image(systemName: "star.fill")
                         .font(.caption2).foregroundStyle(.yellow)
                         .padding(3)
-                        .background(.ultraThinMaterial, in: Circle())
+                        .glassEffect(.regular, in: Circle())
                         .offset(x: 4, y: -4)
                 }
             }

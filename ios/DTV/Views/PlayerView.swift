@@ -347,7 +347,7 @@ struct PlayerView: View {
                     Text(toast)
                         .font(.caption.weight(.semibold)).foregroundStyle(.white)
                         .padding(.horizontal, 12).padding(.vertical, 7)
-                        .background(.ultraThinMaterial, in: Capsule())
+                        .glassEffect(.regular, in: Capsule())
                         .padding(.top, 10)
                     Spacer()
                 }
@@ -369,7 +369,7 @@ struct PlayerView: View {
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 16).padding(.vertical, 12)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .allowsHitTesting(false)
             }
             if let playPauseFlash {
@@ -434,35 +434,42 @@ struct PlayerView: View {
             }.suffix(3)
             VStack(alignment: .leading, spacing: 6) {
                 ForEach(Array(visible)) { notice in
-                    HStack(spacing: 6) {
-                        if let iconURL = notice.iconURL {
-                            AsyncImage(url: iconURL) { image in
-                                image.resizable().scaledToFit()
-                            } placeholder: {
-                                Image(systemName: "gift.fill").foregroundStyle(.pink)
-                            }
-                            .frame(width: 18, height: 18)
-                        } else {
-                            Image(systemName: notice.kind == .gift ? "gift.fill"
-                                  : notice.kind == .superChat ? "megaphone.fill"
-                                  : "person.fill.checkmark")
-                                .foregroundStyle(notice.kind == .gift ? .pink
-                                                 : notice.kind == .superChat ? .white : .green)
-                        }
-                        Text("\(notice.user) \(notice.content)")
-                            .lineLimit(notice.kind == .superChat ? 2 : 1)
-                    }
-                    .font(.caption.weight(.semibold)).foregroundStyle(.white)
-                    .padding(.horizontal, 10).padding(.vertical, 6)
-                    .background(notice.kind == .superChat
-                                ? AnyShapeStyle(Color.orange.opacity(0.9))
-                                : AnyShapeStyle(.ultraThinMaterial),
-                                in: Capsule())
+                    noticeRow(notice)
                 }
             }
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    /// 单条礼物/进场/醒目留言提示：醒目留言橙底突出，其余用系统液态玻璃。
+    @ViewBuilder
+    private func noticeRow(_ notice: DanmakuMessage) -> some View {
+        let row = HStack(spacing: 6) {
+            if let iconURL = notice.iconURL {
+                AsyncImage(url: iconURL) { image in
+                    image.resizable().scaledToFit()
+                } placeholder: {
+                    Image(systemName: "gift.fill").foregroundStyle(.pink)
+                }
+                .frame(width: 18, height: 18)
+            } else {
+                Image(systemName: notice.kind == .gift ? "gift.fill"
+                      : notice.kind == .superChat ? "megaphone.fill"
+                      : "person.fill.checkmark")
+                    .foregroundStyle(notice.kind == .gift ? .pink
+                                     : notice.kind == .superChat ? .white : .green)
+            }
+            Text("\(notice.user) \(notice.content)")
+                .lineLimit(notice.kind == .superChat ? 2 : 1)
+        }
+        .font(.caption.weight(.semibold)).foregroundStyle(.white)
+        .padding(.horizontal, 10).padding(.vertical, 6)
+        if notice.kind == .superChat {
+            row.background(Color.orange.opacity(0.9), in: Capsule())
+        } else {
+            row.glassEffect(.regular, in: Capsule())
+        }
     }
 
     private var controlsBar: some View {
@@ -519,7 +526,7 @@ struct PlayerView: View {
         .foregroundStyle(.white)
         .frame(height: 38)
         .padding(.horizontal, 6)
-        .background(.ultraThinMaterial, in: Capsule())
+        .glassEffect(.regular, in: Capsule())
         .padding(.horizontal, 10).padding(.bottom, 8)
     }
 
@@ -556,13 +563,13 @@ struct PlayerView: View {
             switch library.followState(current) {
             case .none:
                 Button("关注") { library.cycleFollowState(current) }
-                    .buttonStyle(.borderedProminent).controlSize(.small)
+                    .buttonStyle(.glassProminent).controlSize(.small)
             case .following:
                 Button("已关注", systemImage: "heart.fill") { library.cycleFollowState(current) }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.glass).controlSize(.small)
             case .special:
                 Button("特别关注", systemImage: "star.fill") { library.cycleFollowState(current) }
-                    .buttonStyle(.bordered).controlSize(.small)
+                    .buttonStyle(.glass).controlSize(.small)
             }
         }
         .padding(12)
@@ -775,15 +782,25 @@ struct PlayerView: View {
         engine.updateStreamerInfo(updated)
     }
 
+    /// 任务取消（切房间/退出页面）引起的失败不是播放错误，不能弹错误、
+    /// 更不能触发自愈循环（否则页面走了还在后台反复取流起播）。
+    private func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return Task.isCancelled
+    }
+
     private func load() async {
         library.record(current)
         error = nil
         if danmakuEnabled { danmakuService.start(current) }
         do {
             let fetched = try await PlaybackService.shared.fetchOptions(current)
+            if Task.isCancelled { return }
             options = fetched
             await switchPlayback(qualityId: fetched.defaultQualityId, lineId: fetched.defaultLineId)
         } catch {
+            if isCancellation(error) { return }
             let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             self.error = "暂时拿不到播放地址：\(detail)"
             scheduleRecovery()
@@ -920,15 +937,18 @@ struct PlayerView: View {
                 resolved = try await PlaybackService.shared.resolve(
                     current, qualityId: newQualityId, lineId: newLineId)
             } catch {
+                if isCancellation(error) { return }
                 resolved = try await PlaybackService.shared.resolve(
                     current, qualityId: nil, lineId: nil)
             }
+            if Task.isCancelled { return }
             qualityId = resolved.qualityId ?? newQualityId
             lineId = resolved.lineId ?? newLineId
             error = nil
             engine.play(resolved, streamer: current)
             if audioOnly { engine.setAudioOnly(true) }
         } catch {
+            if isCancellation(error) { return }
             let detail = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
             self.error = "播放失败：\(detail)"
         }

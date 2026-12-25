@@ -5,16 +5,25 @@ struct CategorySelection: Equatable {
     var childId: String
     var subId: String?
     var name: String
+    /// 分类所属平台（分类页左上角切换平台后回传，首页跟着切）。
+    var platform: Platform? = nil
     var id: String { "\(parentId)-\(childId)-\(subId ?? "")" }
 }
 
 /// 分类弹层（按预览）：顶部搜索，左一级列表，右二级网格；
 /// 斗鱼点二级在右侧展开三级网格，其余直选。选中打勾，左上「全部」清除。
 struct CategorySheet: View {
-    let platform: Platform
+    /// 当前平台：规范的全平台入口在导航栏左上角，分类页里切平台会重新拉分类。
+    @State private var platform: Platform
     let current: CategorySelection?
-    let onSelect: (CategorySelection?) -> Void
+    let onSelect: (CategorySelection?, Platform) -> Void
     @Environment(\.dismiss) private var dismiss
+    init(platform: Platform, current: CategorySelection?,
+         onSelect: @escaping (CategorySelection?, Platform) -> Void) {
+        _platform = State(initialValue: platform)
+        self.current = current
+        self.onSelect = onSelect
+    }
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.dynamicTypeSize) private var dynamicType
     @ScaledMetric(relativeTo: .subheadline) private var parentWidth: CGFloat = 104
@@ -49,8 +58,6 @@ struct CategorySheet: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                searchField
-                Divider()
                 HStack(alignment: .top, spacing: 0) {
                     parentList
                         .frame(width: parentWidth)
@@ -60,8 +67,20 @@ struct CategorySheet: View {
             }
             .navigationTitle("\(platform.rawValue)分类")
             .navigationBarTitleDisplayMode(.inline)
+            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
+                        prompt: "搜索分类")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    Menu {
+                        Picker("平台", selection: $platform) {
+                            ForEach(Platform.allCases) { item in Text(item.rawValue).tag(item) }
+                        }
+                    } label: {
+                        Label("切换平台", systemImage: "rectangle.stack")
+                    }
+                    .accessibilityLabel("切换平台，当前\(platform.rawValue)")
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("取消") { dismiss() } }
             }
             .overlay {
                 if loading && categories.isEmpty {
@@ -81,6 +100,15 @@ struct CategorySheet: View {
                 }
             }
             .task { await load() }
+            .onChange(of: platform) {
+                categories = []
+                selectedParentId = nil
+                expandedChild = nil
+                subs = []
+                query = ""
+                error = nil
+                Task { await load() }
+            }
             .onChange(of: query) {
                 // 搜索后左栏自动定位到第一个命中的一级，右侧直接看命中二级。
                 expandedChild = nil
@@ -93,28 +121,11 @@ struct CategorySheet: View {
         .presentationDetents([.large])
     }
 
-    private var searchField: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("搜索分类", text: $query)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-            if !query.isEmpty {
-                Button("清除", systemImage: "xmark.circle.fill") { query = "" }
-                    .labelStyle(.iconOnly)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.horizontal, 12).padding(.vertical, 8)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 16).padding(.vertical, 10)
-    }
-
     private var parentList: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 parentRow(id: nil, name: "全部", selected: current == nil && expandedChild == nil) {
-                    onSelect(nil)
+                    onSelect(nil, platform)
                 }
                 ForEach(visibleParents) { category in
                     parentRow(id: category.id, name: category.name,
@@ -178,12 +189,14 @@ struct CategorySheet: View {
                             gridCell(name: "全部",
                                      selected: current?.childId == expandedChild.id && current?.subId == nil) {
                                 onSelect(CategorySelection(parentId: parent.id, childId: expandedChild.id,
-                                                           subId: nil, name: expandedChild.name))
+                                                           subId: nil, name: expandedChild.name, platform: platform),
+                                         platform)
                             }
                             ForEach(subs) { sub in
                                 gridCell(name: sub.name, selected: current?.subId == sub.id) {
                                     onSelect(CategorySelection(parentId: parent.id, childId: expandedChild.id,
-                                                               subId: sub.id, name: sub.name))
+                                                               subId: sub.id, name: sub.name, platform: platform),
+                                         platform)
                                 }
                             }
                         }
@@ -218,7 +231,8 @@ struct CategorySheet: View {
                 Task { await loadSubs(child: child) }
             } else {
                 onSelect(CategorySelection(parentId: parent.id, childId: child.id,
-                                           subId: nil, name: child.name))
+                                           subId: nil, name: child.name, platform: platform),
+                         platform)
             }
         }
     }
@@ -260,7 +274,7 @@ struct CategorySheet: View {
         do {
             categories = try await PlatformService.shared.categories(platform)
             error = nil
-            if let current {
+            if let current, current.platform == nil || current.platform == platform {
                 selectedParentId = current.parentId
             } else {
                 selectedParentId = categories.first?.id

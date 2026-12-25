@@ -86,7 +86,7 @@ struct ThemeView: View {
                     .lineLimit(2, reservesSpace: true)
             }
             Button(appTheme == "system" ? "使用中" : "应用") { appTheme = "system" }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(.glassProminent)
                 .disabled(appTheme == "system")
                 .frame(maxWidth: .infinity)
         }
@@ -111,7 +111,7 @@ struct ThemeView: View {
         }
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
-        .background(.regularMaterial, in: Capsule())
+        .glassEffect(.regular, in: Capsule())
     }
 
     private var doraemonCard: some View {
@@ -140,11 +140,11 @@ struct ThemeView: View {
                 ProgressView().frame(maxWidth: .infinity)
             } else if !downloaded {
                 Button("下载") { Task { await download() } }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .frame(maxWidth: .infinity)
             } else {
                 Button(appTheme == "doraemon" ? "使用中" : "应用") { appTheme = "doraemon" }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                     .disabled(appTheme == "doraemon")
                     .frame(maxWidth: .infinity)
             }

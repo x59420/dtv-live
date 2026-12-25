@@ -47,7 +47,7 @@ private struct DestructiveConfirmationSheet: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 16)
             .background(Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 16))
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             Button(role: .destructive) {
                 action()
@@ -58,7 +58,7 @@ private struct DestructiveConfirmationSheet: View {
                     .padding(.vertical, 16)
             }
             .background(Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 16))
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
 
             Button {
                 isPresented = false
@@ -70,7 +70,7 @@ private struct DestructiveConfirmationSheet: View {
             }
             .foregroundStyle(.primary)
             .background(Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 16))
+                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)

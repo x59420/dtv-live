@@ -476,6 +476,7 @@ final class DanmakuService {
     }
 
     private func runSession(_ streamer: Streamer, generation: Int) async throws {
+        CrashLog.log("弹幕连接开始 \(streamer.platform.rawValue) \(streamer.roomId)")
         switch streamer.platform {
         case .bilibili: try await bilibiliSession(roomId: streamer.roomId)
         case .douyu: try await douyuSession(roomId: streamer.roomId)
@@ -503,8 +504,14 @@ final class DanmakuService {
 final class DanmakuSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     private var session: URLSession!
     private var task: URLSessionWebSocketTask!
+    /// delegate 回调在 URLSession 的后台队列，waitOpen 在主执行器，
+    /// 状态统一用锁保护：continuation 只允许恢复一次（重复恢复会直接
+    /// 崩在 SWIFT TASK CONTINUATION MISUSE），连接失败先于 waitOpen
+    /// 到达时记下错误，waitOpen 立刻抛出而不是永远挂起。
+    private let lock = NSLock()
     private var openContinuation: CheckedContinuation<Void, Error>?
     private var opened = false
+    private var openError: Error?
 
     init(request: URLRequest, protocols: [String]? = nil) {
         let config = URLSessionConfiguration.ephemeral
@@ -524,20 +531,36 @@ final class DanmakuSocket: NSObject, URLSessionWebSocketDelegate, @unchecked Sen
     }
     func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask,
                     didOpenWithProtocol protocol: String?) {
+        lock.lock()
         opened = true
-        openContinuation?.resume()
+        let cont = openContinuation
         openContinuation = nil
+        lock.unlock()
+        cont?.resume()
     }
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        if !opened, let error {
-            openContinuation?.resume(throwing: error)
-            openContinuation = nil
-        }
+        lock.lock()
+        let cont = openContinuation
+        openContinuation = nil
+        if !opened, openError == nil { openError = error ?? URLError(.cannotConnectToHost) }
+        lock.unlock()
+        if let cont { cont.resume(throwing: error ?? URLError(.cannotConnectToHost)) }
     }
     /// 等握手完成才算连接（斗鱼/虎牙/抖音 ready 时机照安卓 onOpen）。
     func waitOpen() async throws {
-        if opened { return }
-        try await withCheckedThrowingContinuation { openContinuation = $0 }
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            self.lock.lock()
+            if self.opened {
+                self.lock.unlock()
+                cont.resume()
+            } else if let err = self.openError {
+                self.lock.unlock()
+                cont.resume(throwing: err)
+            } else {
+                self.openContinuation = cont
+                self.lock.unlock()
+            }
+        }
     }
     func resume() { task.resume() }
     func cancel() { task.cancel(with: .normalClosure, reason: nil) }
@@ -1489,25 +1512,41 @@ struct TarsInput {
     }
     private mutating func skipField(type: Int) -> Bool {
         switch type {
-        case 0: pos += 1
-        case 1: pos += 2
-        case 2: pos += 4
-        case 3: pos += 8
-        case 4: pos += 4
-        case 5: pos += 8
+        case 0:
+            guard pos + 1 <= bytes.count else { return false }
+            pos += 1
+        case 1:
+            guard pos + 2 <= bytes.count else { return false }
+            pos += 2
+        case 2:
+            guard pos + 4 <= bytes.count else { return false }
+            pos += 4
+        case 3:
+            guard pos + 8 <= bytes.count else { return false }
+            pos += 8
+        case 4:
+            guard pos + 4 <= bytes.count else { return false }
+            pos += 4
+        case 5:
+            guard pos + 8 <= bytes.count else { return false }
+            pos += 8
         case 6:
             guard pos < bytes.count else { return false }
-            pos += 1 + Int(bytes[pos])
+            let length = 1 + Int(bytes[pos])
+            guard pos + length <= bytes.count else { return false }
+            pos += length
         case 7:
-            guard let len = readI32Raw() else { return false }
+            guard let len = readI32Raw(), len >= 0, len <= bytes.count - pos else { return false }
             pos += len
         case 8: // map
-            guard let count = readInt32Value(tag: 0) else { return false }
+            // count 来自不可信数据：负数或超大值直接判坏，不能拿去建 Range
+            // （0..<负数 会当场 trap 闪退）。
+            guard let count = readInt32Value(tag: 0), count >= 0, count < 100_000 else { return false }
             for _ in 0..<(count * 2) {
                 guard let head = readHead(), skipField(type: head.type) else { return false }
             }
         case 9:
-            guard let count = readInt32Value(tag: 0) else { return false }
+            guard let count = readInt32Value(tag: 0), count >= 0, count < 100_000 else { return false }
             for _ in 0..<count {
                 guard let head = readHead(), skipField(type: head.type) else { return false }
             }
@@ -1519,7 +1558,8 @@ struct TarsInput {
             return false
         case 12: break
         case 13:
-            guard let elem = readHead(), elem.type == 0, let len = readInt32Value(tag: 0) else { return false }
+            guard let elem = readHead(), elem.type == 0, let len = readInt32Value(tag: 0),
+                  len >= 0, len <= bytes.count - pos else { return false }
             pos += len
         default: return false
         }
@@ -1597,7 +1637,8 @@ struct TarsInput {
             return Data(bytes[pos..<(pos + len)])
         }
         if type == 9 {
-            guard let count = readInt32Value(tag: 0) else { return Data() }
+            guard let count = readInt32Value(tag: 0), count >= 0,
+                  count <= bytes.count - pos else { return Data() }
             var out = Data()
             for _ in 0..<count {
                 guard let head = readHead(), head.type == 0, pos < bytes.count else { return Data() }
@@ -1943,7 +1984,8 @@ enum DouyinProto {
             return (Int(key >> 3), Int(key & 0x07))
         }
         mutating func bytesValue() -> Data? {
-            guard let len = varint(), len >= 0, pos + Int(len) <= bytes.count else { return nil }
+            guard let len = varint(), len >= 0, pos <= bytes.count,
+                  len <= Int64(bytes.count - pos) else { return nil }
             defer { pos += Int(len) }
             return Data(bytes[pos..<(pos + Int(len))])
         }
@@ -1953,11 +1995,16 @@ enum DouyinProto {
         mutating func skip(wire: Int) -> Bool {
             switch wire {
             case 0: return varint() != nil
-            case 1: pos += 8; return pos <= bytes.count
+            case 1:
+                guard pos + 8 <= bytes.count else { return false }
+                pos += 8; return true
             case 2:
-                guard let len = varint(), len >= 0 else { return false }
-                pos += Int(len); return pos <= bytes.count
-            case 5: pos += 4; return pos <= bytes.count
+                guard let len = varint(), len >= 0, pos <= bytes.count,
+                      len <= Int64(bytes.count - pos) else { return false }
+                pos += Int(len); return true
+            case 5:
+                guard pos + 4 <= bytes.count else { return false }
+                pos += 4; return true
             default: return false
             }
         }

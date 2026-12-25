@@ -4,10 +4,16 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 
 ## iOS 27 规范（审计结论）
 - 标准组件优先：TabView（搜索 tab 用 `role: .search`）/ NavigationStack / List / Form / sheet / Menu / toolbar / searchable / refreshable / swipeActions / Picker / Toggle / Slider / ShareLink / fileImporter / ContentUnavailableView / ProgressView，均为系统组件。
-- 液态玻璃只在功能层：底栏、导航栏、工具栏、菜单、弹层全靠系统组件自带玻璃；代码里只有登录页刷新按钮一处 `.glassProminent`。无手搓毛玻璃（无 Material/blur/glassEffect）、无自定义底栏、无自定义弹层、无自定义卡片玻璃。
-- 全平台入口在平台页（首页/分类/搜索）导航栏左上角：toolbar `topBarLeading` 按钮，Menu 里 Picker 选平台（带选中勾）。
+- 液态玻璃只在功能层：底栏、导航栏、工具栏、菜单、弹层全靠系统组件自带玻璃；其余覆盖层/角标一律用系统 `.glassEffect`（build 85 已把 `.ultraThinMaterial` / `.regularMaterial` 全部替换掉），按钮统一 `.glassProminent` / `.glass`。无手搓毛玻璃、无自定义底栏、无自定义弹层、无自定义卡片玻璃。
+- 全平台入口在平台页（首页/分类/搜索）导航栏左上角：toolbar `topBarLeading` 按钮，Menu 里 Picker 选平台（带选中勾）。分类页切平台会重新拉分类并把平台回传首页；搜索页搜索栏用 `.searchToolbarBehavior(.minimize)`。
 - 内容层保留的非玻璃自绘：直播封面圆角缩略图、视频区 ZStack + 弹幕文字层、登录二维码图——都是内容本身，不是界面框架。
-- 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController。
+- 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；分类页手搓搜索框改 `.searchable`；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController；圆角统一连续曲率 `.continuous`。
+
+## build 85 闪退加固
+- 弹幕 WebSocket 握手状态加锁：continuation 只恢复一次（之前 delegate 后台队列与主执行器竞态，可能重复恢复/漏恢复直接崩）；连接失败早于 `waitOpen` 到达时立刻抛出，不再挂起。
+- TARS/JCE 解析（`TarsInput`）与抖音 protobuf（`DouyinProto.Reader`）对不可信长度/计数加边界与负数保护（`0..<负数` 会当场 trap），不再越界闪退。
+- 播放取流被取消（切房间/退出页面）不再报错、不再触发自愈循环（避免退出后还在后台反复取流起播）。
+- 封面缩图尺寸下限 1px；`stop()` 取消状态监听任务；弹幕连接/起播内核补日志面包屑，下次闪退看 More → 日志最后一行即可定位。
 
 ## 已做
 - 首页五平台切换 + 分页加载 + 下拉刷新；哔哩哔哩、斗鱼、虎牙、抖音列表接口照安卓版移植（抖音 a_bogus 签名已移植）。

@@ -92,6 +92,7 @@ final class PlayerEngine {
     }
 
     private func playWithAVPlayer(_ resolved: ResolvedPlayback) {
+        CrashLog.log("起播内核 AVPlayer")
         #if canImport(VLCKit)
         vlcPlayer?.stop()
         #endif
@@ -123,6 +124,7 @@ final class PlayerEngine {
 
     private func playWithVLC(_ resolved: ResolvedPlayback) {
         #if canImport(VLCKit)
+        CrashLog.log("起播内核 VLCKit")
         avPlayer?.pause()
         kind = .vlc
         note = nil
@@ -317,8 +319,10 @@ final class PlayerEngine {
             // 缩到 512 内再给系统：原图过大/异常尺寸时 Now Playing
             // 封面处理可能陷阱崩溃，锁屏/灵动岛也用不上大图。
             let scale = min(1, 512 / max(image.size.width, image.size.height))
-            let target = CGSize(width: image.size.width * scale,
-                                height: image.size.height * scale)
+            // 极端宽高比缩完可能不足 1 像素：UIGraphicsImageRenderer 尺寸
+            // 必须至少 1x1，否则拿到的图无效。
+            let target = CGSize(width: max(image.size.width * scale, 1),
+                                height: max(image.size.height * scale, 1))
             let resized = UIGraphicsImageRenderer(size: target).image { _ in
                 image.draw(in: CGRect(origin: .zero, size: target))
             }
@@ -666,6 +670,10 @@ final class PlayerEngine {
     func stop() {
         CrashLog.log("停播")
         UserDefaults.standard.set(false, forKey: "liveActivityRequestPending")
+        statusTask?.cancel()
+        statusTask = nil
+        watchdogTask?.cancel()
+        watchdogTask = nil
         if Self.activeRoomKey == streamer?.id { Self.activeRoomKey = nil }
         if pipController?.isPictureInPictureActive == true {
             pipController?.stopPictureInPicture()
