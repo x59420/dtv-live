@@ -219,6 +219,8 @@ struct PlayerView: View {
                                 ForEach(Self.danmakuEmojis, id: \.self) { emoji in
                                     Button(emoji) { danmakuDraft += emoji }
                                         .font(.title3)
+                                        .frame(width: 44, height: 44)
+                                        .contentShape(Rectangle())
                                 }
                             }
                         }
@@ -395,7 +397,7 @@ struct PlayerView: View {
                     .font(.largeTitle)
                     .foregroundStyle(.white)
                     .padding(22)
-                    .background(.black.opacity(0.45), in: Circle())
+                    .glassEffect(.regular, in: Circle())
                     .transition(.opacity.combined(with: .scale(scale: 0.8)))
                     .allowsHitTesting(false)
             }

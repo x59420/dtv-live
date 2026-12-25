@@ -9,6 +9,38 @@ SwiftUI / iOS 27。将来到仓库时放 `ios/`，workflow 草稿在 `.github/wo
 - 内容层保留的非玻璃自绘：直播封面圆角缩略图、视频区 ZStack + 弹幕文字层、登录二维码图——都是内容本身，不是界面框架。
 - 审计修正：斗鱼三级分类筛选由手搓 chips 横滚条改标准 Picker 菜单；分类页手搓搜索框改 `.searchable`；设置页 Slider 去固定宽度改整行带数值；搜索页补初始/加载/空结果状态；关注/置顶补 swipeActions；自动小窗开关接线到 AVPlayerViewController；圆角统一连续曲率 `.continuous`。
 
+## build 87 闪退定位 + 规范第三轮
+
+### 播放闪退（SIGTRAP，起播即崩）
+日志里每次都是 `=== 信号崩溃 signal=05`，且最后一行总落在「封面图拉到 / 灵动岛头像共享区不可用」之后。
+signal 05 = SIGTRAP，是 Swift 运行时断言，不是原生解码崩。真因：
+- `MPMediaItemArtwork(boundsSize:requestHandler:)` 的 requestHandler 由系统（MediaPlayer）在**后台队列**回调；
+  Swift 6 下在 `@MainActor` 里写的闭包会继承主线程隔离，系统一回调就 `dispatch_assert_queue`
+  断言失败 → SIGTRAP。播放一开始设 Now Playing 封面就必崩，五平台全中。
+- 修法：所有交给系统的闭包改在 `nonisolated` 函数里建（`makeArtwork` / `remoteHandler` /
+  `generateFrameImage`），闭包不再绑主执行器。同类坑一并处理：
+  - `MPRemoteCommandCenter` 播放/暂停/切换回调（锁屏、耳机、CarPlay）
+  - `AVAssetImageGenerator.generateCGImageAsynchronously` 截帧回调（截图功能）
+  - `AVCaptureDevice.requestAccess` 权限回调（扫码导入）改 async 版
+- 顺带修好 VLC 出错上报：`mediaPlayerStateChanged` 参数以前写成 `Notification`，只算「近似匹配」，
+  delegate 从来没被调过（FLV 播失败不上报）。改成头文件里的 `VLCMediaPlayerState`，且回调在
+  libVLC 线程，只取状态再切主执行器上报。
+- 日志补两条面包屑：`锁屏封面已设`、`弹幕首条到达`，下次真出问题能一眼定位到哪一步。
+
+### iOS 27 规范第三轮
+- 搜索页去掉页内第二套平台分段控件：平台入口只留导航栏左上角菜单（全平台入口一处）。
+- 分类页左栏从手搓 ScrollView + 自绘选中条改标准 `List(.sidebar)` + 系统选择态；
+  分类格子改系统 `.glass` / `.glassProminent` 按钮，去掉自绘底色与描边。
+- 双击播放提示从 `.black.opacity(0.45)` 圆形底改 `.glassEffect(.regular, in: Circle())`。
+- 底部确认单的确认/取消按钮改系统 `.glassProminent`(红) / `.glass`，不再自绘圆角块。
+- 关注/置顶编辑态的小图标按钮（取消关注、上移、下移）补齐 44pt 触控区。
+- 发弹幕的表情按钮补 44pt 触控区。
+- 鸣谢页去掉手搓外链箭头，链接行回到系统 `Link` 着色。
+- 日志清空改为规范底部确认（与其他破坏性操作一致）。
+- 灵动岛锁屏页去掉手搓 `activityBackgroundTint` / `activitySystemActionForegroundColor`，
+  背景交给系统液态玻璃。
+- 播放设置里小窗说明按现状改写（FLV 走视频通话小窗，两条线路都支持）。
+
 ## build 86 规范第二轮
 - 搜索栏统一用工具栏集成形态（去掉旧的 `.navigationBarDrawer` 手搓抽屉位置），`.searchToolbarBehavior(.minimize)` 在搜索页/分类页/关注页/最近页全部生效。
 - 底栏加 `.tabBarMinimizeBehavior(.onScrollDown)`（iOS 27 滚动自动收起液态玻璃底栏）；子页隐藏底栏统一 `.toolbarVisibility(.hidden, for: .tabBar)`。

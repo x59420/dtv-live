@@ -133,7 +133,7 @@ struct SettingsView: View {
             } header: {
                 Text("播放")
             } footer: {
-                Text("自动小窗在离开应用时把画面缩小悬浮；FLV 线路（斗鱼、虎牙）受内核限制不支持小窗，HLS 线路支持。外观跟随系统深浅色。")
+                Text("自动小窗在离开应用时把画面缩小悬浮：HLS 走系统播放器小窗，FLV 走视频通话小窗，两条线路都支持。外观跟随系统深浅色。")
             }
     }
 
@@ -302,7 +302,6 @@ struct CreditsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("\(credit.project) · \(credit.author)")
                     .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
                     .lineLimit(1)
                 Text(credit.description)
                     .font(.caption)
@@ -310,10 +309,6 @@ struct CreditsView: View {
                     .lineLimit(2)
             }
             Spacer()
-            Image(systemName: "arrow.up.right")
-                .font(.caption.weight(.semibold))
-                .foregroundStyle(.tertiary)
-                .accessibilityHidden(true)
         }
         .padding(.vertical, 2)
     }
@@ -474,6 +469,7 @@ struct MoreView: View {
 /// 日志页：闪退后打开看最后一行崩在哪；可分享、可清空。
 struct LogView: View {
     @State private var text = ""
+    @State private var confirmClear = false
     var body: some View {
         ScrollView {
             Text(text.isEmpty ? "暂无日志" : text)
@@ -490,10 +486,12 @@ struct LogView: View {
                 ShareLink(item: text.isEmpty ? "暂无日志" : text) {
                     Image(systemName: "square.and.arrow.up")
                 }
-                Button("清空", role: .destructive) {
-                    CrashLog.clear(); text = ""
-                }
+                Button("清空", role: .destructive) { confirmClear = true }
             }
+        }
+        .destructiveConfirmation("清空日志？", message: "闪退记录会被删掉，删了找不回。",
+                                 confirmTitle: "清空", isPresented: $confirmClear) {
+            CrashLog.clear(); text = ""
         }
         .onAppear { text = CrashLog.read() }
     }

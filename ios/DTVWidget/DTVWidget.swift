@@ -130,10 +130,10 @@ struct DTVFollowsWidget: Widget {
 struct DTVPlaybackActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: PlaybackActivityAttributes.self) { context in
+            // 背景交给系统液态玻璃，不再手搓 activityBackgroundTint；
+            // 文字用 .primary/.secondary 随系统外观自适应。
             PlaybackActivityLockView(context: context)
                 .widgetURL(deepLink(context.attributes))
-                .activityBackgroundTint(.black.opacity(0.6))
-                .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {

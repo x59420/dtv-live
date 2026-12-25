@@ -48,7 +48,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dtvg.dtv
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "86"  # 每发一版必须递增（或 CI 用 run_number 覆盖），否则侧载同版本号不覆盖旧包
+        CURRENT_PROJECT_VERSION: "87"  # 每发一版必须递增（或 CI 用 run_number 覆盖），否则侧载同版本号不覆盖旧包
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
@@ -94,7 +94,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dtvg.dtv.widget
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "86"  # 每发一版必须递增（或 CI 用 run_number 覆盖），否则侧载同版本号不覆盖旧包
+        CURRENT_PROJECT_VERSION: "87"  # 每发一版必须递增（或 CI 用 run_number 覆盖），否则侧载同版本号不覆盖旧包
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO
@@ -129,7 +129,7 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         SKIP_INSTALL: YES
         MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "86"  # 每发一版必须递增（或 CI 用 run_number 覆盖），否则侧载同版本号不覆盖旧包
+        CURRENT_PROJECT_VERSION: "87"  # 每发一版必须递增（或 CI 用 run_number 覆盖），否则侧载同版本号不覆盖旧包
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         CODE_SIGNING_ALLOWED: NO

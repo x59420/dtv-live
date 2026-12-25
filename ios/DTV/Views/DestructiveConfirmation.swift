@@ -55,10 +55,10 @@ private struct DestructiveConfirmationSheet: View {
             } label: {
                 Text(confirmTitle)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
+                    .padding(.vertical, 14)
             }
-            .background(Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .buttonStyle(.glassProminent)
+            .tint(.red)
 
             Button {
                 isPresented = false
@@ -66,11 +66,9 @@ private struct DestructiveConfirmationSheet: View {
                 Text("取消")
                     .fontWeight(.semibold)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
+                    .padding(.vertical, 14)
             }
-            .foregroundStyle(.primary)
-            .background(Color(uiColor: .secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .buttonStyle(.glass)
         }
         .padding(.horizontal, 16)
         .padding(.top, 16)

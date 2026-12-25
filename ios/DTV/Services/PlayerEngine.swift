@@ -153,15 +153,17 @@ final class PlayerEngine {
     final class VLCDelegate: NSObject, VLCMediaPlayerDelegate {
         weak var engine: PlayerEngine?
         init(engine: PlayerEngine) { self.engine = engine }
-        func mediaPlayerStateChanged(_ aNotification: Notification) {
-            guard let player = aNotification.object as? VLCMediaPlayer else { return }
-            if player.state == .error {
-                // 先取出 engine 再进 Task，避免把非 Sendable 的 delegate(self)
-                // 发送进 @MainActor 闭包（sending 'self' risks data races）。
-                let engine = engine
-                Task { @MainActor in
-                    engine?.reportFailure("播放失败（线路或解码问题），可在播放设置换线路")
-                }
+        /// 签名照 VLCKit 头文件：`- (void)mediaPlayerStateChanged:(VLCMediaPlayerState)newState`。
+        /// 旧写法把参数写成 Notification，只是「近似匹配」，这个回调从来没被调过
+        /// （VLC 出错不上报），编译器还一直告警。VLCKit 默认在 libVLC 自己的线程
+        /// 回调，所以这里只读状态、再切主执行器上报。
+        func mediaPlayerStateChanged(_ newState: VLCMediaPlayerState) {
+            guard newState == .error else { return }
+            // 先取出 engine 再进 Task，避免把非 Sendable 的 delegate(self)
+            // 发送进 @MainActor 闭包（sending 'self' risks data races）。
+            let engine = engine
+            Task { @MainActor in
+                engine?.reportFailure("播放失败（线路或解码问题），可在播放设置换线路")
             }
         }
     }
@@ -326,27 +328,28 @@ final class PlayerEngine {
             let resized = UIGraphicsImageRenderer(size: target).image { _ in
                 image.draw(in: CGRect(origin: .zero, size: target))
             }
-            self.artwork = MPMediaItemArtwork(boundsSize: target) { _ in resized }
+            self.artwork = Self.makeArtwork(resized, bounds: target)
+            CrashLog.log("锁屏封面已设")
             self.updateNowPlaying()
         }
     }
+    /// Now Playing 封面的 requestHandler 由系统（MediaPlayer）在后台队列回调。
+    /// Swift 6 下在 @MainActor 里写的闭包会继承主线程隔离，系统一回调就
+    /// dispatch_assert_queue 断言失败直接 SIGTRAP 闪退（起播必崩）。
+    /// 必须在 nonisolated 函数里建这个闭包，它才不会被绑到主执行器上。
+    nonisolated private static func makeArtwork(_ image: UIImage,
+                                                bounds: CGSize) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: bounds) { _ in image }
+    }
+
     private var remoteConfigured = false
     private func setupRemoteCommands() {
         guard !remoteConfigured else { return }
         remoteConfigured = true
         let center = MPRemoteCommandCenter.shared()
-        center.playCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.resume() }
-            return .success
-        }
-        center.pauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.pause() }
-            return .success
-        }
-        center.togglePlayPauseCommand.addTarget { [weak self] _ in
-            Task { @MainActor in self?.togglePlay() }
-            return .success
-        }
+        center.playCommand.addTarget(Self.remoteHandler { [weak self] in self?.resume() })
+        center.pauseCommand.addTarget(Self.remoteHandler { [weak self] in self?.pause() })
+        center.togglePlayPauseCommand.addTarget(Self.remoteHandler { [weak self] in self?.togglePlay() })
         // 直播没有切歌/进度，关掉免得锁屏出现点了没反应的按钮。
         center.nextTrackCommand.isEnabled = false
         center.previousTrackCommand.isEnabled = false
@@ -391,7 +394,17 @@ final class PlayerEngine {
         }
     }
 
-
+    /// MPRemoteCommand 的回调同样可能被系统在非主线程触发。闭包在
+    /// nonisolated 函数里建，回调里再切回主执行器执行实际动作；
+    /// 直接在 @MainActor 里写会继承隔离，后台回调时撞断言闪退。
+    nonisolated private static func remoteHandler(
+        _ action: @escaping @MainActor () -> Void
+    ) -> (MPRemoteCommandEvent) -> MPRemoteCommandHandlerStatus {
+        { _ in
+            Task { @MainActor in action() }
+            return .success
+        }
+    }
 
     /// 当前活动状态：播放状态 + 已下载好的头像文件名（头像还没
     /// 下载完时为 nil，下载完再 update 一次，头像就出现了）。
@@ -651,10 +664,21 @@ final class PlayerEngine {
         let generator = AVAssetImageGenerator(asset: item.asset)
         generator.appliesPreferredTrackTransform = true
         let time = item.currentTime()
-        return await withCheckedContinuation { continuation in
-            generator.generateCGImageAsynchronously(for: time) { image, _, _ in
-                continuation.resume(returning: image.map { UIImage(cgImage: $0) })
-            }
+        let box = await withCheckedContinuation { (continuation: CheckedContinuation<FrameImageBox, Never>) in
+            Self.generateFrameImage(generator, at: time, continuation)
+        }
+        return box.image
+    }
+
+    /// 取帧完成回调由 AVFoundation 在后台队列触发。闭包必须在 nonisolated
+    /// 函数里建：在 @MainActor 里建会继承主线程隔离，回调一到就撞
+    /// dispatch_assert_queue 断言闪退（同 Now Playing 封面那个坑）。
+    nonisolated private static func generateFrameImage(
+        _ generator: AVAssetImageGenerator, at time: CMTime,
+        _ continuation: CheckedContinuation<FrameImageBox, Never>
+    ) {
+        generator.generateCGImageAsynchronously(for: time) { image, _, _ in
+            continuation.resume(returning: FrameImageBox(image.map { UIImage(cgImage: $0) }))
         }
     }
 
@@ -690,6 +714,13 @@ final class PlayerEngine {
         vlcPlayer?.stop()
         #endif
     }
+}
+
+/// 截帧回调跨并发域带 UIImage 用的盒子：UIImage 不 Sendable，
+/// 但这里是新渲染出来的图、只读一次，标 unchecked 放行。
+struct FrameImageBox: @unchecked Sendable {
+    let image: UIImage?
+    init(_ image: UIImage?) { self.image = image }
 }
 
 struct AVPlayerControllerView: UIViewControllerRepresentable {

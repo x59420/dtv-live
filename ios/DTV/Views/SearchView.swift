@@ -73,18 +73,6 @@ struct SearchView: View {
     private static let segmentedPlatforms: [Platform] = [.bilibili, .douyin, .douyu, .huya, .kuaishou]
 
     /// 平台分段切换：搜出结果后才出现，全部在最左。
-    private var platformSegmented: some View {
-        Picker("平台", selection: $selectedPlatform) {
-            Text("全部").tag(Platform?.none)
-            ForEach(Self.segmentedPlatforms) { platform in
-                Text(platform.rawValue).tag(Platform?.some(platform))
-            }
-        }
-        .pickerStyle(.segmented)
-        .padding(.horizontal, 16)
-        .padding(.top, 8)
-    }
-
     private func sectionView(_ section: PlatformSearchSection) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
@@ -114,9 +102,9 @@ struct SearchView: View {
         NavigationStack(path: $path) {
             Group {
                 if !resultSections.isEmpty {
-                    VStack(spacing: 0) {
-                        platformSegmented
-                        ScrollView {
+                    // 平台切换统一在导航栏左上角的菜单里（全平台入口只留一处），
+                    // 页内不再放第二套分段控件。
+                    ScrollView {
                         LazyVStack(alignment: .leading, spacing: 24) {
                             ForEach(displayedSections) { section in
                                 sectionView(section)
@@ -145,9 +133,8 @@ struct SearchView: View {
                             }
                         }
                         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 24)
-                        }
-                        .refreshable { await search() }
                     }
+                    .refreshable { await search() }
                 } else if !searched && !history.isEmpty {
                     List {
                         Section("搜索历史") {

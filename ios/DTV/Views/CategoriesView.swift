@@ -122,47 +122,31 @@ struct CategorySheet: View {
         .presentationDetents([.large])
     }
 
+    /// 左侧一级分类：标准 List 侧栏 + 系统选择态，不再手搓选中底色和左侧竖条。
     private var parentList: some View {
-        ScrollView {
-            LazyVStack(spacing: 0) {
-                parentRow(id: nil, name: "全部", selected: current == nil && expandedChild == nil) {
-                    onSelect(nil, platform)
-                }
-                ForEach(visibleParents) { category in
-                    parentRow(id: category.id, name: category.name,
-                              selected: selectedParent?.id == category.id) {
-                        selectedParentId = category.id
-                        expandedChild = nil
-                        subs = []
-                    }
-                }
-            }
-        }
-        .background(Color(.secondarySystemBackground))
-    }
-
-    private func parentRow(id: String?, name: String, selected: Bool,
-                           action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack(spacing: 4) {
-                Text(name)
-                    .font(selected ? .subheadline.weight(.semibold) : .subheadline)
-                    .foregroundStyle(selected ? Color.accentColor : .primary)
+        List(selection: $selectedParentId) {
+            Button {
+                onSelect(nil, platform)
+            } label: {
+                Text("全部")
                     .lineLimit(1)
-                Spacer(minLength: 0)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
             }
-            .padding(.horizontal, 12).padding(.vertical, 13)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(selected ? Color(.systemBackground) : .clear)
-            .overlay(alignment: .leading) {
-                if selected {
-                    Rectangle().fill(Color.accentColor).frame(width: 3)
-                }
+            .buttonStyle(.plain)
+            ForEach(visibleParents) { category in
+                Text(category.name)
+                    .lineLimit(1)
+                    .tag(Optional(category.id))
+                    .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
+        .listStyle(.sidebar)
+        .frame(width: parentWidth)
+        .onChange(of: selectedParentId) {
+            expandedChild = nil
+            subs = []
+        }
     }
 
     private var childGrid: some View {
@@ -238,12 +222,26 @@ struct CategorySheet: View {
         }
     }
 
+    /// 网格单元：选中用系统 glassProminent、其余用 glass，不再手搓底色/描边。
     private func gridCell(name: String, selected: Bool, chevron: Bool = false,
                           action: @escaping () -> Void) -> some View {
+        Group {
+            if selected {
+                gridCellButton(name: name, selected: true, chevron: chevron, action: action)
+                    .buttonStyle(.glassProminent)
+            } else {
+                gridCellButton(name: name, selected: false, chevron: chevron, action: action)
+                    .buttonStyle(.glass)
+            }
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private func gridCellButton(name: String, selected: Bool, chevron: Bool,
+                                action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 2) {
+            HStack(spacing: 3) {
                 Text(name)
-                    .font(.subheadline)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if selected {
@@ -252,21 +250,9 @@ struct CategorySheet: View {
                     Image(systemName: "chevron.down").font(.caption2)
                 }
             }
-            .foregroundStyle(selected ? Color.accentColor : .primary)
             .frame(maxWidth: .infinity, minHeight: 44)
-            .padding(.horizontal, 4)
-            .background(selected ? Color.accentColor.opacity(0.12) : Color(.secondarySystemBackground),
-                        in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            .overlay {
-                if selected {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .stroke(Color.accentColor, lineWidth: 1)
-                }
-            }
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private func load() async {

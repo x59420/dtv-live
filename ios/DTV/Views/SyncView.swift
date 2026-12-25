@@ -855,10 +855,14 @@ struct SyncView: View {
         case .authorized:
             scanning = true
         case .notDetermined:
-            AVCaptureDevice.requestAccess(for: .video) { granted in
-                DispatchQueue.main.async {
-                    if granted { self.scanning = true }
-                    else { self.show("没给相机权限，扫不了码。去系统设置里给本应用开相机，或用文件导入", isError: true) }
+            // 用 async 版请求权限：completion 版回调由系统在非主线程触发，
+            // Swift 6 下这个闭包会继承主线程隔离，回调一到就撞断言闪退。
+            Task {
+                let granted = await AVCaptureDevice.requestAccess(for: .video)
+                if granted {
+                    scanning = true
+                } else {
+                    show("没给相机权限，扫不了码。去系统设置里给本应用开相机，或用文件导入", isError: true)
                 }
             }
         default:

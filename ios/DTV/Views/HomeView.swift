@@ -451,6 +451,8 @@ private struct PinnedAvatarItem: View {
                         Image(systemName: "minus.circle.fill")
                             .font(.title3)
                             .foregroundStyle(.white, .red)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
                     .accessibilityLabel("取消关注\(displayName)")
                 }
@@ -593,17 +595,20 @@ struct FollowsView: View {
                                                     Image(systemName: "minus.circle.fill")
                                                         .font(.title3)
                                                         .foregroundStyle(.white, .red)
+                                                        .frame(width: 44, height: 44)
+                                                        .contentShape(Rectangle())
                                                 }
-                                                .padding(6)
                                                 .accessibilityLabel("取消关注\(streamer.name)")
                                             }
                                             .overlay(alignment: .topTrailing) {
-                                                HStack(spacing: 4) {
+                                                HStack(spacing: 0) {
                                                     Button {
                                                         moveFollow(streamer, offset: -1)
                                                     } label: {
                                                         Image(systemName: "arrow.up.circle.fill")
                                                             .font(.title3)
+                                                            .frame(width: 44, height: 44)
+                                                            .contentShape(Rectangle())
                                                     }
                                                     .accessibilityLabel("上移\(streamer.name)")
                                                     Button {
@@ -611,10 +616,11 @@ struct FollowsView: View {
                                                     } label: {
                                                         Image(systemName: "arrow.down.circle.fill")
                                                             .font(.title3)
+                                                            .frame(width: 44, height: 44)
+                                                            .contentShape(Rectangle())
                                                     }
                                                     .accessibilityLabel("下移\(streamer.name)")
                                                 }
-                                                .padding(6)
                                             }
                                     } else {
                                         NavigationLink(value: streamer) { StreamerCard(streamer: streamer) }
