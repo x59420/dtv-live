@@ -51,6 +51,7 @@ struct RootView: View {
     @State private var selection = 0
     @State private var deepLinkStreamer: Streamer?
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(LibraryStore.self) private var library
     private func tabLabel(_ themed: String, _ normal: String, _ icon: String, _ system: String) -> some View {
         Label { Text(tabTitle(themed, normal)) } icon: { tabIcon(icon, system) }
     }
