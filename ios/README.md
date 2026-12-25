@@ -109,3 +109,5 @@ signal 05 = SIGTRAP，是 Swift 运行时断言，不是原生解码崩。真因
 <!-- ci retrigger 2026-12-24 evening: previous run produced no package, rerun -->
 
 <!-- ci retrigger 2026-12-24 21:22 CST: user said continue, rerun iOS build -->
+
+<!-- 重触发编译：2026-12-25 22:06 CST，构建88 提交 ff2774f 未抢到编译机，重新提交触发 -->
